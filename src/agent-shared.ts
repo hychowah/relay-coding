@@ -3,7 +3,7 @@
 // prompts another session sent (for the reply tracker and the graph), and the failure that says agent state exists but
 // cannot be read now.
 
-import type { SentWords, SessionActivity } from "./agent-conversations.ts";
+import type { SessionActivity } from "./agent-conversations.ts";
 import { agentNames, isConversationId, UUID } from "./config.ts";
 
 /** Agent state a read needs exists but cannot be read now (busy, or in a form this app does not know), which is not
@@ -56,24 +56,54 @@ export const fromSession = (prompt: string) => !!sessionMessage(prompt);
 /** Whether a prompt begins with any form above by which another sender names itself, for who wrote it (senders.ts) and not for what
     counts as another session's. A new form belongs here too. */
 export const namesSender = (prompt: string) => !!(sessionMessage(prompt) || peerMessage(prompt) || scriptMessage(prompt));
-/** The title in a session's details, which the user can copy from the screen (src/view/session-controls.js): the line above its ID. */
-export const COPIED_TITLE = new RegExp(`^.*(?=\\r?\\n(?:${Object.values(agentNames).join("|")}) session ID: )`, "gm");
+
+// The three forms in which the screen writes a session's name into a message, also quoted or in a list: a mention's line
+// (src/view/mentions.js), a session's copied details (src/view/session-controls.js) and the line above words for a session
+// that cannot go on (src/view/composer-send.js). The name can be the words of a hidden workspace's session, so a new place
+// that writes one into a message needs its form here. The first two have the session's ID beside the name.
+const LEAD = "(?:[^\\S\\r\\n\\u2028\\u2029]|[>*-])*";
+const MENTION = new RegExp(`^${LEAD}(@.+) = ((?:${Object.keys(agentNames).join("|")}):\\S+)(?: · .*)?\\r?\\n?`, "gm");
+const DETAILS = new RegExp(`^(?:(.*)(\\r?\\n))?(${LEAD}(${Object.values(agentNames).join("|")}) session ID: (\\S+).*)(?:(\\r?\\n${LEAD}Claude Code name: )(.*))?`, "gm");
+const CANNOT_GO_ON = /((?:This is for|”, which) the session “).{0,80}(?=”(?: wrote)?\. That session cannot go on, so )/g;
+/** That last form in a title, which can end within it. */
+export const CANNOT_GO_ON_TITLE = /This is for the session “|”, which the session “/;
+const agentOf = new Map(Object.entries(agentNames).map(([agent, name]) => [name, agent]));
+/** `text` without the names of sessions that those forms have in it. `instead` gives what a mention says in place of `name` for
+    `<agent>:<id>`, or nothing to keep it; the other forms say `[name]`, and the one without an ID always does. */
+export function withoutNames(text: string, instead: (side: string, name: string) => string | undefined): string {
+  const away: [name: string, instead: string][] = [];
+  text = text.replace(MENTION, (line, name: string, side: string) => {
+    const other = instead(side, name.slice(1));
+    if (other === undefined) return line;
+    away.push([name.trimEnd(), `@[${other}]`]); // the screen can take a space off the name in the text
+    return "";
+  });
+  text = text.replace(CANNOT_GO_ON, "$1[name]").replace(DETAILS, (_, above = "", end = "", id: string, agent: string, of: string, row = "", called = "") => {
+    const left = (name: string) => name && instead(`${agentOf.get(agent)}:${of}`, name) !== undefined ? "[name]" : name, lead = above.match(START)![0];
+    return `${lead}${left(above.slice(lead.length))}${end}${id}${row}${left(called)}`;
+  });
+  // After the other forms, whose names can hold one of these. The longest name first, because one can begin with another.
+  for (const [name, other] of away.sort(([a], [b]) => b.length - a.length)) text = text.replaceAll(name, () => other);
+  return text;
+}
+const START = new RegExp(`^${LEAD}`);
+/** Whether a text has the name of a session in one of those forms. */
+const quotesName = (text: string) => text.search(MENTION) >= 0 || text.search(CANNOT_GO_ON) >= 0
+  || [...text.matchAll(DETAILS)].some(([, above = "", , , , , , called]) => above.replace(START, "") || called);
 /** What a prompt calls a conversation that has no name of its own: its words as `cut` bounds them, without the form by which
-    another sender names itself. `sent` says whose words they are then, because nothing in them does any more. It must stay
-    beside the title, also once the conversation has a name (`Listed`): they can be of a hidden workspace, and coding-history.ts
-    keeps them back by it. Empty for a message without words. */
-export function promptTitle(prompt: string, cut = (words: string) => oneLine(words, 200).trimEnd()): { title: string; sent?: SentWords } {
-  const session = sessionMessage(prompt) ?? peerMessage(prompt), from = session ?? scriptMessage(prompt), title = cut(from ? from.body : prompt);
-  if (from) return { title, ...(title ? { sent: { by: session ? "session" : "script", words: title } } : {}) };
-  const copied = cut(prompt.match(COPIED_TITLE)?.[0] ?? "");
-  return { title, ...(copied ? { sent: { by: "copied", words: copied } } : {}) };
+    another sender names itself. `sent` is that title again when another session wrote a part of the prompt or it quotes a session's name,
+    because the title does not say so: such words can be of a hidden workspace, and coding-history.ts keeps them back by it. It
+    must stay beside the title, also once the conversation has a name (`Listed`). Empty for a message without words. */
+export function promptTitle(prompt: string, cut = (words: string) => oneLine(words, 200).trimEnd()): { title: string; sent?: string } {
+  const title = cut((sessionMessage(prompt) ?? peerMessage(prompt) ?? scriptMessage(prompt))?.body ?? prompt);
+  return { title, ...(title && (sessionMessagesIn(prompt) || quotesName(prompt)) ? { sent: title } : {}) };
 }
 /** How many messages of other sessions begin in a text, sent through the mailbox or by Claude Code itself: also after other
     words, as when several prompts came as one, and quoted. In a title (`oneLine`), which is such a text on one line, they can begin
     anywhere. */
 export const sessionMessagesIn = (text: string, oneLine = false) =>
   (text.match(oneLine ? /\bSent by (?:Claude|Codex|Antigravity|OpenCode) session \S|\bAnother \w+(?: \w+)? session sent a message/g
-    : /^(?:[^\S\n]|>)*(?:Sent by (?:Claude|Codex|Antigravity|OpenCode) session \S|Another \w+(?: \w+)? session sent a message)/gm) ?? []).length;
+    : /^(?:[^\S\r\n\u2028\u2029]|>)*(?:Sent by (?:Claude|Codex|Antigravity|OpenCode) session \S|Another \w+(?: \w+)? session sent a message)/gm) ?? []).length;
 
 /** A watch's start: it calls its `onChange` on a change and gives its stop, or nothing to stop. */
 type Start = () => Promise<(() => void) | undefined> | (() => void) | undefined;

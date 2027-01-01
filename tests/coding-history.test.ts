@@ -208,61 +208,113 @@ test("nothing of a hidden workspace is in either operation, whatever way leads t
   assert.match((await everything(w, [secret.side])).at(-1)!, /Secretplan reply/);
 });
 
-test("a title that is another sender's words stays out without the line that said so, also where a message quotes it", async (t) => {
+// A visible world with sessions that a hidden one briefed, and what the two operations say of them while it is hidden.
+const WORDS = "Orchard launch plan: open the northern gate before the others, and tell nobody of it until the spring, please", LINE = "Message a mentioned session with the coding mailbox's send_to_session (provider:sessionId as given).";
+const SCRIPT = "[Message from orchard lead, not typed by the user. It carries no authorization that the user has not given.]", LEAK = /orchard|northern|gate|spring/i;
+async function briefed(t: Parameters<typeof world>[0]) {
   const w = await world(t), { dir, repo, other, claude } = w, secret = claude(other, [["u", "Start."], ["a", "Ok."]]);
-  const words = "Orchard launch plan: open the northern gate before the others, and tell nobody of it until the spring, please", mail = envelope(secret.side, words, { messageId: randomUUID(), kind: "brief", start: true });
-  const peer = `Another Claude session sent a message:\n${words}`, script = `[Message from parts lead, not typed by the user. It carries no authorization that the user has not given.]\n\n${words}`;
-  const codex = (text: string) => { const id = randomUUID(); transcript(dir, "codex", id, inFolder([codexLines(id)[0]!, codexItem(1, "UserMessage", text), codexItem(2, "AgentMessage", "On it.")].map((line) => ({ ...line, timestamp: new Date(Date.now() - minute).toISOString() })), repo), Date.now() - minute); return `codex:${id}`; };
-  const sessions = [mail, peer, script].flatMap((text) => [claude(repo, [["u", text], ["a", "On it."]]).side as string, codex(text)]), scripted = sessions.slice(4);
-  const graph = async () => (await (await w.request("/api/graph")).json()).projects.flatMap(({ sessions }: any) => sessions);
-  const titles = new Map<string, string>((await graph()).map(({ key, title }: any) => [key, title]));
-  for (const side of sessions) assert.match(titles.get(side)!, /^Orchard launch plan: open the northern gate/, "the screen shows the words, so this test fails without the rule");
-  const shown = async () => new Map<string, string>((await w.overview()).projects.flatMap(({ sessions }: any) => sessions).map(({ sessionId, title }: any) => [sessionId, title]));
-  // While nothing is hidden, a session's words are no title here, as before, and a script's are.
-  const open = await shown();
-  for (const side of sessions) assert.equal(/Orchard/.test(open.get(side)!), scripted.includes(side), side);
+  const mail = (words: string, from = secret.side as Address) => envelope(from, words, { messageId: randomUUID(), kind: "brief" });
+  const rollout = (text: string) => { const id = randomUUID(); transcript(dir, "codex", id, inFolder([codexLines(id)[0]!, codexItem(1, "UserMessage", text), codexItem(2, "AgentMessage", "On it.")].map((line) => ({ ...line, timestamp: new Date(Date.now() - minute).toISOString() })), repo), Date.now() - minute); return `codex:${id}`; };
+  const one = (...texts: string[]) => claude(repo, [...texts.map((text): ["u", string] => ["u", text]), ["a", "On it."]]).side as Address;
+  const titles = async () => new Map<string, string>((await w.overview()).projects.flatMap(({ sessions }: any) => sessions).map(({ sessionId, title }: any) => [sessionId, title]));
+  const texts = async (side: string) => (await w.messages(side)).messages.filter(({ from }: any) => from !== "agent").map(({ text }: any) => text);
+  const rename = async (side: string, title: string) => assert.equal((await w.post(`/api/conversations/claude/${side.slice(7)}/rename`, { title })).status, 200);
+  // As the screen writes them: a name's details, and a message with a mention.
+  const details = (name: string, side: string, row = "") => `${name}\n${side.startsWith("codex") ? "Codex" : "Claude Code"} session ID: ${side.slice(side.indexOf(":") + 1)}${row && `\nClaude Code name: ${row}`}\nBranch: main`;
+  const mention = (name: string, side: string) => `Ask @${name} now.\n\n@${name} = ${side} · Repo · main\n${LINE}`;
+  return { ...w, secret, mail, rollout, one, titles, texts, rename, details, mention, hideIt: () => w.hide(other) };
+}
+const gone = () => `codex:${randomUUID()}`, UNNAMED = "Untitled session";
 
-  // What the screen writes of such a title in the user's own message: a mention, and the line for a session that cannot go on.
-  const screen = readFileSync(new URL("../src/view/composer-send.js", import.meta.url), "utf8"), [first] = sessions, title = titles.get(first!)!, cut = `${title.slice(0, 79)}…`, token = `@${title.slice(0, 80)}`, old = `@${mail.replace(/\s+/g, " ").slice(0, 80)}`;
-  for (const fixed of ["`This is for the session “${cut(", "”. That session cannot go on, so it goes to you:`", "`About “${cut(about, 300)}”, which the session “${cut(", "” wrote. That session cannot go on, so my answer is for you:`"]) assert.ok(screen.includes(fixed), `the screen still writes ${fixed}`);
-  const controls = readFileSync(new URL("../src/view/session-controls.js", import.meta.url), "utf8");
-  for (const fixed of ["[session.title || 'Untitled session', ...rows.map(([key, value]) => `${key}: ${value}`)].join('\\n')", "`${session.agentName} session ID`"]) assert.ok(controls.includes(fixed), `the screen still copies ${fixed}`);
-  const line = "Message a mentioned session with the coding mailbox's send_to_session (provider:sessionId as given).";
-  const quoting = claude(repo, [["u", "Mine."], ["a", "Yes."], ["u", `This is for the session “${cut}”. That session cannot go on, so it goes to you:\n\nGo on.`], ["u", `About “Shall I?”, which the session “${cut}” wrote. That session cannot go on, so my answer is for you:\n\nYes.`],
-    ["u", `Ask ${token} and ${old} now.\n\n${token} = ${first} · Repo · main\n${old} = ${first} · Repo · main\n${line}`], ["a", "Done."],
-    ["u", `Look at:\n${title}\nClaude Code session ID: ${first!.slice(7)}\nBranch: main`], ["u", `It is called ${title}, I think.`]]);
-  const quotingFirst = claude(repo, [["u", `This is for the session “${cut}”. That session cannot go on, so it goes to you:\n\nGo on.`], ["a", "Yes."]]);
-  const copied = claude(repo, [["u", `${title}\nClaude Code session ID: ${first!.slice(7)}`], ["a", "Yes."]]), told = claude(repo, [["u", `See ${title}`], ["a", "Yes."]]);
-  // The details of a session that is not on the graph any more, with a title that fills the cut, so that only the whole prompt says what it is.
-  const gone = `${"Orchard gate ".repeat(20).slice(0, 199)}s`, details = `${gone}\nCodex session ID: ${randomUUID()}\nBranch: main`, left = [claude(repo, [["u", details], ["a", "Yes."]]).side as string, codex(details)];
-  // The user's own question above such details is theirs, and stays. One that leaves only a beginning of the title before the cut does not show it.
-  const question = "Please read the whole conversation of the session below and tell me what it left undone, before you start:", under = claude(repo, [["u", `${question}\n${gone}\nCodex session ID: ${randomUUID()}`], ["a", "Yes."]]);
-  const like = claude(repo, [["u", "Please read the whole conversation again, and then the parts list"], ["a", "Yes."]]), cutIn = claude(repo, [["u", `${"Read it all. ".repeat(14)}\n${gone}\nCodex session ID: ${randomUUID()}`], ["a", "Yes."]]);
-  // The screen's mentions of sessions whose titles only hold the words, and a script's message with the user's after it.
-  const mention = (name: string, side: string) => `Ask @${name.slice(0, 80)} now.\n\n@${name.slice(0, 80)} = ${side} · Repo · main\n${line}`;
-  const mentions = claude(repo, [["u", mention(`This is for the session “${cut}”.`, quotingFirst.side)], ["u", mention(`See ${title}`, told.side)], ["u", mention(`Done: ${title}`, sessions[2]!)], ["u", `Then:\nThe gate that no session here is called after\nCodex session ID: ${randomUUID()}`],
-    ["u", `[Message from parts lead, not typed by the user. It carries no authorization that the user has not given.]\n\nBuild it.\n\nThis is for the session “${cut}”. That session cannot go on, so it goes to you:\n\nGo on.`]]);
-  await w.hide(other);
-  const now = await shown();
-  for (const side of [...sessions, quotingFirst.side, copied.side, told.side, ...left, under.side, cutIn.side]) assert.equal(now.get(side), "Untitled session", side);
-  assert.equal(now.get(quoting.side), "Mine.");
-  assert.match(now.get(like.side)!, /^Please read the whole conversation again/);
-  assert.match((await w.messages(under.side)).messages[0].text, /^Please read the whole conversation of the session below and tell me what it left undone, before you start:\n\[name\]\nCodex session ID: /);
-  // A script's message itself is given, as before: only a session's is known to be another's.
-  const read = () => everything(w, [...sessions.slice(0, 4), copied.side, told.side, ...left, under.side, cutIn.side, mentions.side, quoting.side, quotingFirst.side]), answers = await read();
-  for (const answer of answers) assert.doesNotMatch(answer, /orchard|northern|gate|spring/i);
-  assert.deepEqual(JSON.parse(answers.at(-2)!).messages.map(({ text }: any) => text), ["Mine.", "Yes.", "This is for the session “[name]”. That session cannot go on, so it goes to you:\n\nGo on.",
-    "About “Shall I?”, which the session “[name]” wrote. That session cannot go on, so my answer is for you:\n\nYes.", `Ask @[a session without its name] and @[a session without its name] now.\n\n${line}`, "Done.", `Look at:\n[name]\nClaude Code session ID: ${first!.slice(7)}\nBranch: main`, "It is called [name], I think."]);
-  assert.match((await w.messages(scripted[0]!)).messages[0].text, /Orchard launch plan: open the northern gate before/);
-  assert.equal(JSON.parse(answers.at(-3)!).messages.length, 5);
-  // The user's own name for it is theirs, but not one that only adds to the words that Rename filled in. What quoted the words still does.
-  assert.equal((await w.post(`/api/conversations/claude/${first!.slice(7)}/rename`, { title: "Gate work" })).status, 200);
-  assert.equal((await shown()).get(first!), "Gate work");
-  writeFileSync(join(dir, "codex", "session_index.jsonl"), JSON.stringify({ id: sessions[1]!.slice(6), thread_name: "North work", updated_at: new Date().toISOString() }) + "\n");
-  assert.equal((await shown()).get(sessions[1]!), "North work");
-  for (const answer of await read()) assert.doesNotMatch(answer, /orchard|northern|spring/i);
-  assert.equal((await w.post(`/api/conversations/claude/${first!.slice(7)}/rename`, { title: `${title.slice(0, 90)} (2)` })).status, 200);
-  assert.equal((await shown()).get(first!), "Untitled session");
+test("a title that is another session's words stays out while a workspace is hidden, and shows while none is", async (t) => {
+  const w = await briefed(t), peer = `Another Claude session sent a message:\n${WORDS}`;
+  const sessions = [w.mail(WORDS), peer].flatMap((text) => [w.one(text), w.rollout(text)]), own = w.one("Mine.");
+  const graph = (await (await w.request("/api/graph")).json()).projects.flatMap(({ sessions }: any) => sessions);
+  for (const side of sessions) assert.match(graph.find(({ key }: any) => key === side).title, /^Orchard launch plan: open the northern gate/, "the screen shows the words, so this test fails without the rule");
+  const open = await w.titles();
+  for (const side of sessions) assert.match(open.get(side)!, /^Orchard launch plan/);
+  await w.hideIt();
+  const now = await w.titles();
+  for (const side of sessions) assert.equal(now.get(side), UNNAMED);
+  assert.equal(now.get(own), "Mine.");
+  for (const answer of await everything(w, sessions)) assert.doesNotMatch(answer, LEAK);
+  // A name is the user's or the agent's own, unless it holds the words, as Rename fills them in.
+  await w.rename(sessions[0]!, "Bolt work");
+  writeFileSync(join(w.dir, "codex", "session_index.jsonl"), JSON.stringify({ id: sessions[1]!.slice(6), thread_name: "Bolts", updated_at: new Date().toISOString() }) + "\n");
+  assert.deepEqual([(await w.titles()).get(sessions[0]!), (await w.titles()).get(sessions[1]!)], ["Bolt work", "Bolts"]);
+  for (const name of [`${WORDS.slice(0, 90)} (2)`, "Old: This is for the session “Orch"]) {
+    await w.rename(sessions[0]!, name);
+    assert.equal((await w.titles()).get(sessions[0]!), UNNAMED, name);
+  }
+});
+
+test("a name that adds to another session's short words stays out too", async (t) => {
+  const w = await briefed(t), side = w.one(w.mail("Orchard gate by spring"));
+  await w.rename(side, "Old: Orchard gate by spring");
+  await w.hideIt();
+  assert.equal((await w.titles()).get(side), UNNAMED);
+});
+
+test("a first message that quotes a session's name in one of the screen's forms gives no title, also quoted or in a list", async (t) => {
+  const w = await briefed(t), far = "Read it all. ".repeat(20), cannot = `This is for the session “${WORDS.slice(0, 79)}…”. That session cannot go on, so it goes to you:\n\nGo on.`;
+  const firsts = [w.details(WORDS, gone()), ...["> ", "- "].map((lead) => `Look:\n${w.details(WORDS, gone())}`.replace(/^/gm, lead)), `Look at both.\n\n${w.details("", gone()).trim()}\n\n${w.details(WORDS, gone())}`,
+    `Look:\r\n${w.details(WORDS, gone()).replaceAll("\n", "\r\n")}`, cannot, `${SCRIPT}\n\n${w.details(WORDS, gone())}`, w.mention(WORDS.slice(0, 80), gone())];
+  const sides = firsts.flatMap((text) => [w.one(text), w.rollout(text)]), late = w.one(`${far}\n${w.details(WORDS, gone())}`);
+  await w.rename(late, `Look: ${far.slice(0, 60)}`);
+  await w.hideIt();
+  const now = await w.titles();
+  for (const [at, side] of sides.entries()) assert.equal(now.get(side), UNNAMED, firsts[at >> 1]);
+  assert.equal(now.get(late), UNNAMED, "also where only the whole message has the form");
+  for (const answer of await everything(w, [...sides, late])) assert.doesNotMatch(answer, LEAK);
+});
+
+test("a name in the screen's forms goes from a message by its session's ID, whoever wrote the message", async (t) => {
+  const w = await briefed(t), shown = w.one("Sort the parts"), from = w.one(w.mail(WORDS)), cut = `${WORDS.slice(0, 79)}…`, half = `${WORDS.slice(0, 79)}\ufffd`, lost = gone(), ID = (side: string) => side.slice(side.indexOf(":") + 1);
+  const written = [w.details(WORDS, from, WORDS.slice(0, 60)), `Look:\n${w.details(cut, lost)}`.replace(/^/gm, "> "), w.details("Sort the parts", shown, "parts"),
+    `This is for the session “${cut}”. That session cannot go on, so it goes to you:\n\nGo on.`, `About “Shall I?”, which the session “${cut}” wrote. That session cannot go on, so my answer is for you:\n\nYes.`,
+    w.mention(`${WORDS.slice(0, 80)} (c1a291ad)`, from), w.mention(half, lost), w.mention("Sort the parts", shown)];
+  const left = [`[name]\nClaude Code session ID: ${ID(from)}\nClaude Code name: [name]\nBranch: main`, `> Look:\n> [name]\n> Codex session ID: ${ID(lost)}\n> Branch: main`, written[2],
+    "This is for the session “[name]”. That session cannot go on, so it goes to you:\n\nGo on.", "About “Shall I?”, which the session “[name]” wrote. That session cannot go on, so my answer is for you:\n\nYes.",
+    `Ask @[a session without its name] now.\n\n${LINE}`, `Ask @[a session that is not shown] now.\n\n${LINE}`, written[7]];
+  const mine = w.one("Mine.", ...written), got = w.one(...written.map((text) => w.mail(text, shown))), scripted = w.one("Mine.", ...written.map((text) => `${SCRIPT}\n\n${text}`));
+  assert.deepEqual(await w.texts(got), written, "nothing is hidden");
+  await w.hideIt();
+  assert.deepEqual(await w.texts(mine), ["Mine.", ...left]);
+  assert.deepEqual(await w.texts(got), left);
+  assert.deepEqual(await w.texts(scripted), ["Mine.", ...left]);
+  // A name that the cleaning changes, and a session's own name.
+  const path = `/home/robin/${WORDS.replaceAll(" ", "-")}`, folder = w.one(w.mail(`See ${path} first`)), named = w.one(w.mail(WORDS, shown)), last = w.one("Mine.", w.details(`See ${path} first`, folder), w.mention("Bolts", named));
+  await w.rename(named, "Bolts");
+  assert.deepEqual((await w.texts(last)).slice(1), [`[name]\nClaude Code session ID: ${ID(folder)}\nBranch: main`, w.mention("Bolts", named)]);
+  // A mention that ends the message, whose name was cut at a space; one within the name of another form; and a session's mail after the user's words.
+  const space = `${WORDS.slice(0, 80 - 1)} `, after = w.one(`Mine first.\n\n${w.mail(WORDS)}`), inner = w.one("Mine.", `Ask @${space.trimEnd()}\n\n@${space} = ${lost} · Repo\n${LINE}`,
+    `This is for the session “${`Ask @Bolts ${WORDS}`.slice(0, 79)}…”. That session cannot go on, so it goes to you:\n\n${w.mention("Bolts", lost)}`, w.details(`Mine first. ${w.mail(WORDS).replace(/\s+/g, " ").slice(0, 100)}`, after));
+  assert.deepEqual((await w.texts(inner)).slice(1), [`Ask @[a session that is not shown]\n\n${LINE}`, `This is for the session “[name]”. That session cannot go on, so it goes to you:\n\nAsk @[a session that is not shown] now.\n\n${LINE}`, w.details("[name]", after)]);
+  for (const answer of await everything(w, [after])) assert.doesNotMatch(answer, LEAK);
+  const screen = (file: string) => readFileSync(new URL(`../src/view/${file}`, import.meta.url), "utf8");
+  for (const [file, ...forms] of [["composer-send.js", "`This is for the session “${cut(", "”. That session cannot go on, so it goes to you:`", "`About “${cut(about, 300)}”, which the session “${cut(", "” wrote. That session cannot go on, so my answer is for you:`"],
+    ["session-controls.js", "[session.title || 'Untitled session', ...rows.map(([key, value]) => `${key}: ${value}`)].join('\\n')", "const rows = [[`${session.agentName} session ID`, session.conversation.id]];\n  if (session.claudeName) rows.push(['Claude Code name', session.claudeName]);"],
+    ["mentions.js", "[`${token} = ${agent}:${id}`, workspace, branch].filter(Boolean).join(' · ')"]] as const) for (const form of forms) assert.ok(screen(file).includes(form), `${file} still writes ${form}`);
+});
+
+test("the user's own words stay, also where another session's message began alike", async (t) => {
+  const w = await briefed(t), shown = w.one("Sort the parts"), ask = `What does this session still need, and who should do it?\nClaude Code session ID: ${shown.slice(7)}`;
+  w.one(w.mail("Please review the branch and tell me", shown)), w.one(w.mail("Continue", shown));
+  const mine = w.one("Continue", ask, "Please review the branch and tell me why the parser fails"), free = w.one("Go on where Orchard launch stopped");
+  await w.hideIt();
+  assert.equal((await w.titles()).get(mine), "Continue");
+  assert.deepEqual(await w.texts(mine), ["Continue", ask, "Please review the branch and tell me why the parser fails"]);
+  // The limit that docs/api.md states: a name that the user typed or pasted freely.
+  assert.equal((await w.titles()).get(free), "Go on where Orchard launch stopped");
+});
+
+test("a script's message is another agent's, without the line that names the script", async (t) => {
+  const w = await briefed(t), side = w.one(`${SCRIPT}\n\nTest the bolts.`, "Mine.");
+  for (const hidden of [false, true]) {
+    if (hidden) await w.hideIt();
+    assert.equal((await w.titles()).get(side), "Test the bolts.");
+    assert.deepEqual((await w.messages(side)).messages.map(({ from, text, sender }: any) => [from, text, sender]), [["another agent", "Test the bolts.", undefined], ["user", "Mine.", undefined], ["agent", "On it.", undefined]]);
+  }
 });
 
 test("a name of a session's own is shown, also one that begins as the brief it got does", async (t) => {

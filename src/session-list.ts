@@ -1,4 +1,4 @@
-import type { AgentConversations, FirstPrompt, Listed, SentWords, SessionActivity } from "./agent-conversations.ts";
+import type { AgentConversations, FirstPrompt, Listed, SessionActivity } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import type { ConversationNames, ConversationPins, SessionCleanup } from "./store.ts";
@@ -7,7 +7,7 @@ const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 /** A conversation with its activity and this app's name and pin; `running` is its agent's answer: its row shows as active. */
 type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
-  & { agent: Agent; running: boolean; title: string; sent?: SentWords; pinned: boolean };
+  & { agent: Agent; running: boolean; title: string; sent?: string; pinned: boolean };
 // `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach.
 export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, held, pinned, replyRevision }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,

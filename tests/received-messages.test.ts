@@ -115,6 +115,8 @@ test("a session without a name is called after what the first message's sender w
   // agy's preview begins as the prompt does, and is cut. One of the user's own prompt stays.
   assert.deepEqual(await names("antigravity", write("antigravity", [mail(brief)], mail(brief).slice(0, 90))), [name]);
   assert.deepEqual(await names("antigravity", write("antigravity", ["Mine, whole."], "Mine")), ["Mine"]);
+  const quoting = `Bolts\nCodex session ID: ${randomUUID()}`; // not either where it quotes a session's name, which the cut could hide
+  assert.deepEqual(await names("antigravity", write("antigravity", [quoting], "Bol")), [quoting.replace("\n", " ")]);
 
   // A name that an agent or the user gave stays, whatever it begins with.
   const given = `${mail("Hi").split("\n")[0]} Hi`, codex = write("codex", [mail(brief)]), claude = write("claude", [mail(brief)]), renamed = write("codex", [mail(brief)]);

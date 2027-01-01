@@ -1,7 +1,7 @@
 // The graph of all running projects: which sessions it shows, how far each is, who waits on whom, and what waits for
 // the user. Every rule about that is decided here, once, from the sessions' listing, the mailbox's record and the user's
 // own choices; the screen only draws the answer (`Graph`, GET /api/graph). Reading starts and sends nothing.
-import type { Listed, SentWords } from "./agent-conversations.ts";
+import type { Listed } from "./agent-conversations.ts";
 import { agentNames, folderGone, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import { fromSession, roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
@@ -36,7 +36,7 @@ export interface GraphSession {
   key: Side;
   conversation: { agent: Agent; id: string };
   title: string;
-  sent?: SentWords; // its title without a name, when another session or a script wrote those words, also while it has a name
+  sent?: string; // as on a listed conversation (`Listed`)
   agentName: string;
   status: FullRow["status"]; // its process, which decides how a message is sent; draw `state`
   state: GraphState;

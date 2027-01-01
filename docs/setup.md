@@ -130,8 +130,8 @@ is one of agy's modes, else `default`: `default`, `accept-edits`, `plan` or
 `always-proceed` (agy's own `--dangerously-skip-permissions`; a draft started on
 the screen gets it, but a conversation this app never ran never sends in it).
 OpenCode uses it when it is one of its modes, else `own-rules`: `own-rules`
-(OpenCode's own settings decide what it asks), `plan` or `ask-first`. The
-folder is never shown to the agent.
+(OpenCode's own settings decide what it asks), `plan` or `ask-first`. No
+operation or view context shows the agent the folder.
 
 For a local target, `reportApps` lists the exact Relay app IDs whose reports
 should suggest this workspace. For example, set `"reportApps": ["browser"]`

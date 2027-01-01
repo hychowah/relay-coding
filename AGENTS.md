@@ -234,7 +234,7 @@ hosts). The coding mailbox follows its own guide.
   title or folder. Outside the report form above, the view context carries
   only a workspace id, a draft id or
   an opened conversation's agent and id, never paths, titles or messages.
-  What the agent may read about sessions is decided in a later phase.
+  What else the agent may read about sessions is decided in a later phase.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
@@ -281,8 +281,9 @@ hosts). The coding mailbox follows its own guide.
 - A new session's folder comes only from the targets file, or a folder the user
   added on the screen, and the worktrees git reports for them. Relay operations
   and drafts use only the targets file; an added folder is the screen's alone.
-  No folder is ever shown to the agent. The page assistant's session is the one
-  exception: it runs in an empty folder of this app's own in the data folder.
+  No operation or view context shows the agent a folder. The page assistant's
+  session is the one exception: it runs in an empty folder of this app's own in
+  the data folder.
 - The app reads the mailbox log and never writes it. Reading starts and sends
   nothing, and only an orchestrator's start or handover the user allowed (above)
   acts on what it says. The page assistant's check (above) may also be sent because

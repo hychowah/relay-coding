@@ -14,7 +14,7 @@ const instructions = `Hands a written request to a ${agentList} session in a con
 3. Present the returned presentation with app_present. The user reads the request on this app's screen, may edit it, and presses Start or Discard.
 Only the user can start a session. No operation starts one, and presenting a draft does not start it.
 Never say a session has started unless sessions.status reports status "started" for that draftId.
-This app does not read session transcripts or results. Explanations are not supported.`;
+No operation reads session transcripts or results. Explanations are not supported.`;
 
 const text = { type: "string" };
 const operations = [

@@ -5,7 +5,7 @@
 import { watch as watchFile, type FSWatcher } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { FirstPrompt } from "./agent-conversations.ts";
-import { oneLine } from "./agent-shared.ts";
+import { fromSession, oneLine } from "./agent-shared.ts";
 import type { Entry } from "./blocks.ts";
 import { lineBatches, lines, WINDOW, type Line } from "./jsonl.ts";
 import { endsWithQuestion } from "./reply-questions.ts";
@@ -30,13 +30,25 @@ const replyLine = ({ parts }: Entry) => oneLine(parts.flatMap((part) => part.typ
 /**
  * Follows a conversation's entries in order, each at its position, and says what the latest reply among them is and
  * whether it asks (`LatestReply`): the one rule for every agent. `from` leaves out a reply or a time before that position.
+ * `whole`: the entries begin with the conversation, so a turn's start is among them.
  */
-export function replyTracker() {
+export function replyTracker(whole = false) {
   let reply: Entry | undefined, replyAt = 0, answered = false, worked = false, time = 0, timeAt = 0;
+  // Who wrote in the current turn, once `started` says that its start was seen, and what that made of the latest reply.
+  let started = whole, byUser = false, bySession = false, toSession: boolean | undefined;
   return {
     take(entry: Entry, position: number) {
-      if (entry.unread) { reply = entry; replyAt = position; answered = worked = false; }
-      else if (entry.parts.some((part) => part.type === "user")) answered = true;
+      const prompts = entry.parts.flatMap((part) => part.type === "user" ? [part.text] : []);
+      if (entry.unread) {
+        reply = entry; replyAt = position; answered = worked = false;
+        toSession = byUser ? false : started ? bySession : undefined;
+      } else if (prompts.length) {
+        // The first prompt after a reply that ended its turn starts the next one. An error ended nothing: what was
+        // asked before it still waits.
+        if (!answered && !worked && reply?.parts.some((part) => part.type === "text")) { started = true; byUser = bySession = false; }
+        for (const prompt of prompts) if (fromSession(prompt)) bySession = true; else byUser = true;
+        answered = true;
+      } else if (entry.parts.some((part) => part.type === "note" && part.note === "event")) byUser = true; // a command the user typed, or its output
       if (!entry.plan && entry.parts.some((part) => part.type === "call" || part.type === "result")) worked = true;
       if (entry.time) { time = entry.time; timeAt = position; }
     },
@@ -45,7 +57,7 @@ export function replyTracker() {
       return { replyRevision: latest ? replyAt : 0, lastReply: latest ? replyLine(latest) : "", answered,
         hasText: !!latest?.parts.some((part) => part.type === "text"),
         endsAsking: !!latest && !worked && endsWithQuestion(latest.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n")),
-        lastEntryAt: timeAt >= from ? time : 0 };
+        ...(latest && toSession !== undefined ? { toSession } : {}), lastEntryAt: timeAt >= from ? time : 0 };
     },
   };
 }
@@ -69,7 +81,7 @@ export async function page<E extends Entry>(file: TranscriptFile, decoder: () =>
       start = Math.max(0, before - window);
       decoded = 0;
       kept = [];
-      tracker = replyTracker();
+      tracker = replyTracker(start === 0);
       replyAt = 0;
       const decode = decoder();
       for await (const batch of lineBatches(handle, start, before)) for (const line of batch) {
@@ -185,8 +197,9 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
     an agent also adds titles, modes and costs to an idle transcript. `answered`: a prompt came after the reply;
     `hasText`: the agent wrote it, so it is not only a notice of an error;
     `endsAsking`: its text ends with a question (reply-questions.ts), and no tool call or result stands beside or after
-    it, so it is no remark in the middle of a turn. */
-export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number; answered: boolean; hasText: boolean; endsAsking: boolean }
+    it, so it is no remark in the middle of a turn; `toSession`: only messages of other sessions, none of the user's,
+    are in the turn it ends; absent when the entries read do not reach back far enough to say (`answersSession`). */
+export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number; answered: boolean; hasText: boolean; endsAsking: boolean; toSession?: boolean }
 export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "", lastEntryAt: 0, answered: false, hasText: false, endsAsking: false };
 
 /** A described transcript's latest reply, read once, also by listings that overlap (a failed read counts as none and is
@@ -195,6 +208,22 @@ export async function latestReply<E extends Entry>(entry: { reply?: LatestReply;
   entry.reply ??= await (entry.replying ??= page(file, decoder, { bodies: false }).then(({ entries: _, before: _before, ...reply }) => reply, () => undefined)
     .finally(() => { entry.replying = undefined; }));
   return entry.reply ?? NO_REPLY;
+}
+
+/** `toSession` of a transcript's latest reply, read back as far as its turn goes, for one whose page does not say. */
+export async function answersSession(file: TranscriptFile, decoder: () => (line: Line) => Entry | undefined) {
+  const handle = await open(file.path, "r");
+  try {
+    for (let window = 2 * WINDOW; ; window *= 2) {
+      const start = Math.max(0, file.size - window), tracker = replyTracker(start === 0), decode = decoder();
+      for await (const batch of lineBatches(handle, start, file.size)) for (const line of batch) {
+        const entry = decode(line);
+        if (entry) tracker.take(entry, line.at + 1);
+      }
+      const { toSession } = tracker.reply();
+      if (toSession !== undefined || start === 0) return !!toSession;
+    }
+  } finally { await handle.close(); }
 }
 
 /**

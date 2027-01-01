@@ -62,13 +62,14 @@ export function createReplyQuestions({ dismissed, cleanup, closed, pins }: { dis
   return { mayAsk,
     /**
      * The asking part of the activity of a conversation at rest, from its latest reply: nothing when the user has written
-     * since, or marked that reply. `said`: the agent itself says the reply asks. `running`: it still has a process, so
-     * its question counts at any age.
+     * since, or marked that reply. `said`: the agent itself says the reply asks. It says so of any reply that waits for
+     * something, so that counts only when the reply answers the user, not just other sessions, or is only an error, which
+     * nobody else deals with. `running`: it still has a process, so its question counts at any age.
      */
     of(agent: Agent, { id, lastWriteAt, reply }: { id: string; lastWriteAt: number; reply: LatestReply },
       { said = false, running = false } = {}): Pick<SessionActivity, "asking" | "asked"> {
-      const { replyRevision: position, answered, endsAsking } = reply;
-      if (answered || !(said || endsAsking) || !(running || mayAsk(agent, id, lastWriteAt))) return {};
+      const { replyRevision: position, answered, endsAsking, hasText, toSession } = reply;
+      if (answered || !(endsAsking || said && (!toSession || !hasText)) || !(running || mayAsk(agent, id, lastWriteAt))) return {};
       if (!position) return asks({ asking: true }, undefined);
       // Finish and Close hold for the replies there were, so for this one unless it is newer.
       const choice = closed.get(agent, id), ended = Math.max(cleanup.choice(agent, id)?.finishedAtByte ?? 0, choice?.choice === "closed" ? choice.replyRevision : 0);

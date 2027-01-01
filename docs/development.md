@@ -534,7 +534,10 @@ daemon's log shows each start right after a `claude --bg` claimed a worker, neve
 
 Whether Claude Code's list or saved job still says `blocked` once a job's process has exited is not known: 2.1.358, like
 2.1.340, holds its code in a form that cannot be read, and nobody has observed it. So the app keeps what the list last
-said (`ClaudeAsked`), tested only with the stand-in list (`tests/reply-questions.test.ts`). That a closing question in a reply asks, for each
+said (`ClaudeAsked`), tested only with the stand-in list (`tests/reply-questions.test.ts`). That this word
+counts only when the user wrote in the turn is tested there with synthetic transcripts and the mailbox's own message form, also
+in the form in which Claude Code 2.1.358 was seen to store one that arrives while the session works: a `queued_command`
+attachment, as for a prompt the user types then. That a closing question in a reply asks, for each
 agent, is tested there with synthetic transcripts and stores only; answering a stopped session from its card in the graph,
 and dismissing it there, in `tests/browser/reply-questions.test.ts` with a stand-in Claude Code, at a desktop's and a phone's size.
 Known gap: a prompt that was open when its process died keeps a session in the graph only while it counts as unfinished work.

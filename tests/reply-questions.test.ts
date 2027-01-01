@@ -7,12 +7,13 @@ import { test, type TestContext } from "node:test";
 import type { Agent as AnyAgent } from "../src/config.ts";
 
 type Agent = Exclude<AnyAgent, "opencode">; // tests/opencode.test.ts has its own
-import { createReplyQuestions, endsWithQuestion } from "../src/reply-questions.ts";
+import { createReplyQuestions, endsWithQuestion, replyQuestion } from "../src/reply-questions.ts";
 import { createCodexConversations } from "../src/codex/codex-conversations.ts";
 import type { Codex } from "../src/codex/codex.ts";
-import { CodexTitles, DismissedFollowUps, DismissedQuestions, SessionCleanup } from "../src/store.ts";
+import { ClaudeAsked, CodexTitles, DismissedFollowUps, DismissedQuestions, SessionCleanup } from "../src/store.ts";
 import { NO_REPLY } from "../src/transcripts.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
+import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { openLog } from "../packages/coding-mailbox/src/message-log.ts";
 import { agyStep, antigravityStore, at, claudeAgents, claudeLines, codexItem, gitTarget, said, setup, transcript } from "./fixture.ts";
 
@@ -159,6 +160,66 @@ test("Claude Code's own word that a reply asks outlives its process and a restar
   await w.look("claude", later);
   w.roster([]);
   assert.equal((await w.look("claude", later)).asking, false);
+});
+
+/** A message as the mailbox delivers it from another session. */
+const peer = (text: string) => envelope(`claude:${randomUUID()}`, text, { messageId: randomUUID() });
+const WAITS = "The plan has both parts now. I start when the merged commit is here.";
+
+test("Claude Code's word that a reply asks counts only where the user wrote in the turn it ends", async (t) => {
+  const w = await world(t);
+  const user = (text: string) => ({ role: "user" as const, parts: [{ type: "text", text }] }), agent = (...parts: object[]) => ({ role: "assistant" as const, parts });
+  const text = (words: string) => ({ type: "text", text: words }), call = agent({ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } });
+  const result = { role: "user" as const, parts: [{ type: "tool_result", tool_use_id: "t1", content: "a" }] }, ends = agent(text(WAITS));
+  const long = Array.from({ length: 250 }, (_, n) => agent({ type: "thinking", thinking: `${n} ${"x".repeat(3_000)}` }));
+  const before = [user("Fix it."), agent(text("Done."))];
+  // As Claude Code stores a message that arrives while the session works.
+  const midTurn = (prompt: string) => ({ role: "user" as const, parts: [], queued: { type: "queued_command", origin: { kind: "human" }, commandMode: "prompt", humanTurn: true, prompt } });
+  const cases: [string, boolean, { role: "user" | "assistant"; parts: object[]; queued?: object }[]][] = [
+    ["the user's turn", true, [user("Fix it."), ends]],
+    ["another session's turn", false, [...before, user(peer("Add two parts.")), ends]],
+    ["a session that another one started", false, [user(peer("Plan it.")), ends]],
+    ["messages of several sessions", false, [...before, user(peer("Add a part.")), user(peer("And one more.")), ends]],
+    ["a message of a session in the middle of another's turn", false, [...before, user(peer("Add a part.")), agent(text("I look.")), call, result, midTurn(peer("And one more.")), ends]],
+    ["a message of a session in the middle of the user's turn", true, [...before, user("Add a part."), agent(text("I look.")), call, result, midTurn(peer("And one more.")), ends]],
+    ["the user's message in the middle of a session's turn", true, [...before, user(peer("Add a part.")), call, result, midTurn("Keep it short."), call, result, ends]],
+    ["a turn that began with a session's message held back while it worked", false, [...before, midTurn(peer("Add a part.")), ends]],
+    ["the user's message beside a session's", true, [...before, user("Keep it short."), user(peer("Add a part.")), ends]],
+    ["a command the user typed after a session's turn", true, [user(peer("Add a part.")), agent(text("Done.")), user("<command-message>plan</command-message>\n<command-name>/plan</command-name>"), ends]],
+    ["a session's turn after a command's output", false, [...before, user("<local-command-stdout>Set model</local-command-stdout>"), user(peer("Add a part.")), ends]],
+    ["a reply after a background task, in a session's turn", false, [...before, user(peer("Add a part.")), agent(text("The checks run.")), user("<task-notification>done</task-notification>"), ends]],
+    ["the user's turn that an error cut off", true, [user(peer("Plan it.")), agent(text("Done.")), user("Add a part."), { role: "assistant", parts: [text("API Error: Overloaded")] }, user(peer("Go on.")), ends]],
+    ["a session's long turn", false, [...before, user(peer("Add a part.")), ...long, ends]],
+    ["the user's long turn", true, [user(peer("Plan it.")), agent(text("Done.")), user("Add a part."), ...long, ends]],
+    ["a closing question to another session", true, [...before, user(peer("Add a part.")), agent(text("Shall I start?"))]],
+  ];
+  for (const [name, asks, turns] of cases) {
+    const id = randomUUID(), worker = { kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "idle", state: "blocked" };
+    transcript(w.dir, "claude", id, turns.map(({ role, parts, queued }, n) => said(`l${n}`, n % 60, role, parts,
+      { cwd: w.repo, ...(queued ? { type: "attachment", message: undefined, attachment: queued } : {}), ...(JSON.stringify(parts).includes("API Error") ? { error: "overloaded" } : {}) })), w.now() - HOUR);
+    w.roster([worker]);
+    assert.equal((await w.look("claude", id)).asking, asks, name);
+    // What the app keeps of Claude Code's word follows the same rule.
+    w.roster([]);
+    assert.equal((await w.look("claude", id)).asking, asks, `${name}, without a process`);
+  }
+});
+
+test("an error that ends another session's turn still waits for the user", async (t) => {
+  const w = await world(t), id = randomUUID();
+  transcript(w.dir, "claude", id, [said("l0", 1, "user", [{ type: "text", text: peer("Add two parts.") }], { cwd: w.repo }),
+    { ...said("l1", 2, "assistant", [{ type: "text", text: "API Error: Overloaded" }], { cwd: w.repo }), error: "overloaded" }], w.now() - HOUR);
+  w.roster([{ kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "idle", state: "blocked" }]);
+  assert.equal((await w.look("claude", id)).asking, true);
+});
+
+test("a reply to another session that was saved as asking earlier stops counting", async (t) => {
+  const w = await world(t), id = randomUUID();
+  w.write("claude", id, [["user", peer("Add two parts.")], ["agent", WAITS]]);
+  const { replyRevision } = await w.look("claude", id);
+  new ClaudeAsked(join(w.dir, "data")).set("claude", id, replyQuestion(replyRevision));
+  w.restart();
+  assert.equal((await w.look("claude", id)).asking, false);
 });
 
 test("a Codex question call the user set aside does not come back through the reply before it", async (t) => {

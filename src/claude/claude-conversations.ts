@@ -14,7 +14,7 @@ import { phraseOf, type MessageFile, type StartOutcome } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import { replyQuestion, type ReplyQuestions } from "../reply-questions.ts";
 import type { ClaudeAsked } from "../store.ts";
-import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { answersSession, listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -229,6 +229,24 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     try { asked.set("claude", id, replyQuestion(reply.replyRevision)); } catch { console.warn("What a Claude Code session asks could not be saved."); }
   }
 
+  // Claude Code's word counts by whom the reply answers, which a long turn's newest page cannot say. That reply's turn is
+  // then read back once. One that cannot be read counts as the user's.
+  const answers = new Map<string, { replyRevision: number; toSession: Promise<boolean | undefined> }>();
+  async function addressed(file: TranscriptFile, live: claudeCode.Running | undefined, reply: LatestReply): Promise<LatestReply> {
+    const { replyRevision, answered, endsAsking, hasText } = reply;
+    if (!replyRevision || !hasText || reply.toSession !== undefined || answered || endsAsking || live?.busy || !(live?.asking || keptAsking(file.id, reply))) return reply;
+    let known = answers.get(file.id);
+    if (known?.replyRevision !== replyRevision) {
+      const own = known = { replyRevision, toSession: answersSession(file, () => claudeTranscript.decoder()).catch(() => {
+        if (answers.get(file.id) === own) answers.delete(file.id);
+        return undefined;
+      }) };
+      answers.set(file.id, own);
+    }
+    const toSession = await known.toSession;
+    return toSession === undefined ? reply : { ...reply, toSession };
+  }
+
   // Claude Code's rule, from its list of running sessions: a prompt in its own terminal blocks a conversation; else it
   // works, or it is idle while listed and stopped when not. At rest, its latest reply may ask.
   function activity(conversation: Conversation) {
@@ -254,7 +272,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     // One not listed needs its reply only at rest, to tell whether it asks.
     const reply = !listed && (live?.busy || live?.blocked) ? NO_REPLY : await latestReply(entry, file, () => claudeTranscript.decoder());
     keepAsking(file, live, reply);
-    const row = rowOf(conversation(file, about, running, reply));
+    const row = rowOf(conversation(file, about, running, await addressed(file, live, reply)));
     if (!listed) return live || row.activity.asking ? { row, listed } : undefined;
     return { row, listed, messages: messages(entry, file, () => claudeTranscript.decoder()) };
   }
@@ -301,7 +319,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
       const running = await list, live = running?.get(id);
       keepAsking(file, live, newest);
-      const listed = conversation(file, about, running, newest);
+      const listed = conversation(file, about, running, await addressed(file, live, newest));
       const prompt = listed.blocked ? await claudeCode.pendingPrompt(id, live, claudeTranscript.questionTurn(newest.entries)) : undefined;
       const now = activity(listed);
       return { listed: rowOf(listed, now), before: newest.before,
@@ -310,12 +328,12 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
     // Its own fresh list says what runs, and without it nobody can say; a session it does not name has no process.
     async now(id) {
-      const running = await claudeCode.rosterFor(claudePath, id).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); });
+      const running = await claudeCode.rosterFor(claudePath, id).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); }), live = running.get(id);
       const file = await claudeTranscript.newest(id), about = file && await describe(file);
       if (!file || !about) return;
       const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
-      keepAsking(file, running.get(id), newest);
-      const listed = conversation(file, about, running, newest);
+      keepAsking(file, live, newest);
+      const listed = conversation(file, about, running, await addressed(file, live, newest));
       return { folder: about.folder, runs: listed.busy || listed.blocked ? "turn" : listed.running ? "process" : "nothing",
         needsUser: listed.blocked || !!activity(listed).asking, contextUsed: pageBlocks(newest.entries, about.folder).contextUsed };
     },

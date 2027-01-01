@@ -1065,8 +1065,11 @@ A message whose answer did not come back is not sent again: check the conversati
   it ends), and as working while it runs and that turn has not ended. An unanswered synchronous Codex question stays
   **Waiting for your reply** until its call receives an output or the turn ends.
 - **A reply that asks you something.** A session at rest also shows **Waiting for your reply** when its latest reply
-  ends with a question, for every agent, and when Claude Code says that the reply asks. It stays so after the session's
-  process exits and after a restart. Only the end of the last paragraph counts: a question earlier in the reply, in code
+  ends with a question, for every agent, and when Claude Code says that the reply asks. Claude Code also says so when the
+  session waits for another session, so without a question at the end, a reply counts only if you wrote or started something
+  in the turn it ends. A reply to messages from other sessions alone does not wait for you, but an error that
+  ends such a turn does. An error waits only while the session's process runs. Any other reply that counts stays so after
+  the process exits and after a restart. Only the end of the last paragraph counts: a question earlier in the reply, in code
   or in a quoted line does not, nor does text the agent wrote before it went on with a tool. It ends when you write to the session, or when its next reply asks nothing. In a session
   without a process, a question counts until automatic cleanup would finish the session, or for 30 days (your
   cleanup days if more) while cleanup is off or skips it because of a pin. When Claude Code says that a reply without a question mark asks, the app keeps that only

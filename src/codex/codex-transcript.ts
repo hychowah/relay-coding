@@ -318,6 +318,9 @@ export function decoder(byScript = false) {
       const used = isObject(payload.info) ? context(payload.info) : undefined;
       return used && entry([], { context: used });
     }
+    // `task_complete` names the turn's answer, and none after a turn that failed first. No message of its own, so it has no time.
+    if (record.type === "event_msg" && ["task_complete", "turn_aborted", "task_failed"].includes(payload.type))
+      return { time: 0, unread: false, parts: [], replied: payload.type === "task_complete" && !!nonEmpty(payload.last_agent_message) && !payload.error };
     if (record.type === "event_msg" && payload.type === "item_completed" && isObject(payload.item)) {
       const item = payload.item, type = typeof item.type === "string" ? item.type.toLowerCase().replace(/[\s_-]/g, "") : "";
       const said = textOf(item.content ?? item.message ?? item.text);

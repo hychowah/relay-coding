@@ -11,7 +11,7 @@ import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import { QUESTION_DAYS, type ReplyQuestions } from "../reply-questions.ts";
 import type { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { askerOfReply, listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -100,8 +100,8 @@ export async function ranPrivately(id: string, assistantFolder?: string) {
 }
 
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
-/** What a listing keeps of a rollout beside its description: its turn and open follow-up questions, once read. */
-interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
+/** What a listing keeps of a rollout beside its description: its turn, its open follow-up questions and who asked for its latest reply, once read. */
+interface Kept { turn?: codexTranscript.Turn; followUps?: string[]; asker?: Promise<LatestReply["askedBy"]> }
 
 /**
  * `workspaceMode` names the permission mode of the workspace a folder belongs to, if any. A conversation no Codex
@@ -170,10 +170,13 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     entry.turn ??= await codexTranscript.turn(file.path, file.size).catch(() => undefined);
     entry.followUps ??= await codexTranscript.followUps(file.path, file.size).then((questions) => questions.map((question) => question.id), () => undefined);
     const followUps = entry.followUps ?? [];
-    const reply = listed || followed || questions.mayAsk("codex", file.id, file.mtime) ? await latestReply(entry, file, codexTranscript.decoder) : NO_REPLY;
+    const decoder = () => codexTranscript.decoder(entry.about.byScript);
+    const reply = listed || followed || questions.mayAsk("codex", file.id, file.mtime) ? await latestReply(entry, file, decoder) : NO_REPLY;
     const row = rowOf(conversation(file, about, reply, entry.turn, followUps));
     if (!listed) return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || followUps.length || row.activity.asking ? { row, listed } : undefined;
-    return { row, listed, messages: messages(entry, file, codexTranscript.decoder) };
+    // A long turn is read back once. One that cannot be read counts as the user's, and is read again at the next look.
+    const answeredScript = async () => (reply.askedBy ?? await (entry.asker ??= askerOfReply(file, decoder).catch(() => { entry.asker = undefined; return undefined; }))) === "script";
+    return { row, listed, messages: { ...messages(entry, file, decoder), ...(reply.endsTurn ? { answeredScript } : {}) } };
   }
 
   // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header

@@ -23,7 +23,8 @@ const DONE_SHOWN = 12 * HOUR; // how long a merged or closed session stays at mo
  * `asking`: it waits for the user (an open question, a prompt or an approval);
  * `working`: it runs a turn;
  * `waiting`: it is idle until another session replies (`waitsFor`), or its orchestrator told it to wait;
- * `halted`: it is idle with work left or a reply owed, and nothing will wake it. The screen says "Stopped";
+ * `halted`: it is idle with work left or a reply owed, and nothing will wake it. The screen says "Stopped". Not one whose
+ * work only a script asked for and that answered it: whoever runs the script has the reply and decides what is next;
  * `later`: halted, and hidden from the user's list until the next day;
  * `closed`: the user closed it, so it no longer counts and leaves the graph after 12 hours at most; `merged`: its change is in;
  * `asleep`: an orchestrator that is idle, which is no problem; `idle`: any other session at rest.
@@ -176,6 +177,7 @@ export interface GraphFacts {
   /** The mailbox could not be read now, so nobody can say who waits for a reply. */
   incomplete?: boolean;
   gone?: ReadonlySet<string>; // of the folders that a session at rest would start in, those that are not there
+  answeredScript?: ReadonlySet<Side>; // the sessions whose latest reply went to a script (`answeredScript` of a row)
 }
 
 const sideOf = ({ agent, id }: { agent: Agent; id: string }): Side => `${agent}:${id}`;
@@ -264,9 +266,12 @@ function rolesIn(mailbox: MailboxState | undefined, places: Places) {
   return new Map([...mailbox?.orchestrators ?? []].flatMap(([project, session]) => session && !moved.has(project) ? [[session, project] as const] : []));
 }
 
+/** Whether a session can be a change at all: it works in a linked worktree or gave a status. */
+const mayChange = (place: { linked: boolean }, report: Report | undefined) => !!report || place.linked;
+
 /** Each session as those facts make it, also one that no longer shows, and by session the project whose role it holds.
     `sessionOf` makes one of a row that is not among them. */
-function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, incomplete, gone }: Omit<GraphFacts, "hidden" | "takeovers">) {
+function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, incomplete, gone, answeredScript }: Omit<GraphFacts, "hidden" | "takeovers">) {
   const messages = mailbox?.messages ?? [], roleOf = rolesIn(mailbox, places);
   const questions = new Map<Side, AskedQuestion[]>();
   for (const question of mailbox?.questions ?? [])
@@ -300,13 +305,15 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
       && (saved.choice === "closed" || new Date(saved.at).toDateString() === new Date(now).toDateString()) ? saved : undefined;
     const closed = choice?.choice === "closed";
     // A session that gave its role to another has handed its work over.
-    const change = held === undefined && !record?.led && resumedAt === undefined && (!!report || place.linked);
+    const change = held === undefined && !record?.led && resumedAt === undefined && mayChange(place, report);
     const unfinished = change && !merged && !closed;
 
     const waits = own.filter((message) => message.from === key && message.to && message.replyDue), owes = own.filter((message) => message.to === key && message.replyDue);
     const fromOrchestrator = own.findLast((message) => message.from === roleSide(project) && message.to === key && message.delivery !== "failed");
     const toldToWait = held === undefined && fromOrchestrator?.kind === "wait";
     const workLeft = unfinished && (stage === "building" || stage === "fixing-findings");
+    // What the mailbox gave it to change waits for its hand-back there, whoever wrote to it last.
+    const reported = !record?.stage && !!answeredScript?.has(session);
     const otherSigns = [report?.at ?? 0, ...owes.map(({ at }) => at)], lastSign = Math.max(row.lastWriteAt, ...otherSigns);
     // An agent also writes to an idle transcript, so the last message says when it came to rest. Never later than its last write.
     const restedAt = Math.min(row.lastEntryAt || Infinity, row.lastWriteAt);
@@ -315,7 +322,7 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const quiet = !finished && !working && !asks && !open && !row.uncertain && now - lastSign >= QUIET;
     // A brief is due from its session's start until its hand-back, so a session that owes counts only when it waits for
     // nothing itself. An orchestrator that owes counts also while other work of its is out.
-    const stuck = held !== undefined ? owes.length > 0 : !closed && !toldToWait && !waits.length && (workLeft || owes.length > 0);
+    const stuck = held !== undefined ? owes.length > 0 : !closed && !toldToWait && !waits.length && ((workLeft && !reported) || owes.length > 0);
     const halted = quiet && !incomplete && stuck;
     const waitsFor = waits.findLast(({ kind }) => kind !== "brief")?.to;
     const state: GraphState = asks ? "asking" : working ? "working" : closed ? "closed" : merged && !halted ? "merged"
@@ -513,6 +520,12 @@ async function goneOf(rows: Pick<FullRow, "needsFolder" | "folder">[]): Promise<
   const folders = [...new Set(rows.flatMap(({ needsFolder, folder }) => needsFolder ? [folder] : []))], gone = await Promise.all(folders.map(isGone));
   return new Set(folders.filter((_, index) => gone[index]));
 }
+/** The sessions of `rows` with a change whose latest reply went to a script. One at a time, because a long turn is read back. */
+async function answeredScripts(rows: FullRow[], places: Places, mailbox: MailboxState | undefined): Promise<ReadonlySet<Side>> {
+  const found = new Set<Side>();
+  for (const row of rows) if (!row.finished && row.answeredScript && mayChange(places.placeOf(row.folder), mailbox?.reports.get(sideOf(row))) && await row.answeredScript()) found.add(sideOf(row));
+  return found;
+}
 /** Why this session cannot get a message now, if it cannot. `gone` has the folders that are not there. */
 const noMessage = ({ needsFolder, folder }: Pick<FullRow, "needsFolder" | "folder">, gone: ReadonlySet<string> | undefined): NoMessage | undefined => needsFolder && gone?.has(folder) ? "folder-gone" : undefined;
 
@@ -575,8 +588,8 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
     if (again.size) records = new Map([...again, ...log ? recordsOf(log, (session) => again.get(session) ?? kept.get(session)) : []]);
     // Unsaved, it is worked out again from the messages at the next read, for as long as the mailbox has them.
     try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
-    const gone = await goneOf(rows);
-    return { facts: { ...first, rows, gone, recordOf: (session) => records.get(session) ?? kept.get(session) },
+    const [gone, answeredScript] = [await goneOf(rows), await answeredScripts(rows, known, log)];
+    return { facts: { ...first, rows, gone, answeredScript, recordOf: (session) => records.get(session) ?? kept.get(session) },
       ...("unavailable" in found ? { notice: found.unavailable } : {}), ...(warning ? { warning } : {}) };
   }
   return {

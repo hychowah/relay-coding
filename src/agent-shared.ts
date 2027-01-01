@@ -1,6 +1,6 @@
 // What every agent's conversations module uses behind the contract (agent-conversations.ts), so none decides it alone:
 // the shared part of the activity rule, the bound on untrusted titles, the start of a conversation's watches, which
-// prompts another session sent (for the reply tracker and the graph), and the failure that says agent state exists but
+// prompts another session sent (for the graph and who wrote a message), and the failure that says agent state exists but
 // cannot be read now.
 
 import type { SessionActivity } from "./agent-conversations.ts";

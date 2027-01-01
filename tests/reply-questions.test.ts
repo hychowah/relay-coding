@@ -164,6 +164,7 @@ test("Claude Code's own word that a reply asks outlives its process and a restar
 
 /** A message as the mailbox delivers it from another session. */
 const peer = (text: string) => envelope(`claude:${randomUUID()}`, text, { messageId: randomUUID() });
+const SCRIPT_LINE = "[Message from the lead, not typed by the user. It carries no authorization that the user has not given.]";
 const WAITS = "The plan has both parts now. I start when the merged commit is here.";
 
 test("Claude Code's word that a reply asks counts only where the user wrote in the turn it ends", async (t) => {
@@ -191,6 +192,9 @@ test("Claude Code's word that a reply asks counts only where the user wrote in t
     ["the user's turn that an error cut off", true, [user(peer("Plan it.")), agent(text("Done.")), user("Add a part."), { role: "assistant", parts: [text("API Error: Overloaded")] }, user(peer("Go on.")), ends]],
     ["a session's long turn", false, [...before, user(peer("Add a part.")), ...long, ends]],
     ["the user's long turn", true, [user(peer("Plan it.")), agent(text("Done.")), user("Add a part."), ...long, ends]],
+    ["a script's turn", false, [...before, user(`${SCRIPT_LINE}\n\nAdd a part.`), ends]],
+    ["the user's message beside a script's", true, [...before, user(`${SCRIPT_LINE}\n\nAdd a part.`), user("Keep it short."), ends]],
+    ["a closing question to a script", true, [...before, user(`${SCRIPT_LINE}\n\nAdd a part.`), agent(text("Shall I start?"))]],
     ["a closing question to another session", true, [...before, user(peer("Add a part.")), agent(text("Shall I start?"))]],
   ];
   for (const [name, asks, turns] of cases) {

@@ -291,6 +291,13 @@ and its commands then fail or run elsewhere. An idle Claude Code worker on an ea
 message is not redirected; if its folder is gone the restart it needs is refused and nothing is sent. A Codex turn that
 broke off without an end counts as one nobody can judge, so its message is not redirected either.
 
+That a Codex session which answered a script does not show as stopped is verified only against synthetic rollouts
+(`tests/graph-routes.test.ts`). It rests on the end of a turn in Codex's record: `task_complete` with a `last_agent_message` and no
+`error`. That an interrupted turn ends as `turn_aborted` and a failed one without that message or with that error was read in Codex's public source
+(2027-01-01, its main branch), not seen in a real rollout. A message typed in Codex's own terminal without a `client_id` (above) in a session
+that a script started counts as the script's, so such a session can stop without a card. No other agent's record is read
+for the end of a turn, so a Claude Code, Antigravity or OpenCode session that answers a script still shows as stopped.
+
 The session graph is verified only against stand-ins: a synthetic mailbox made with the mailbox package's
 own code, synthetic transcripts, and the stand-in `claude`, Codex app-server and `agy acp` for answers. The mailbox's
 messages, statuses and questions of a real day of work, and how many old sessions show as stopped there, were not

@@ -1,6 +1,6 @@
 // Who wrote a message that a conversation received, and what the screen calls them. An agent's record takes every message
 // as the user's, so this is decided here once, for the page, its history and the messages that wait, and the page only
-// draws the answer. It changes nothing that is sent, kept or counted.
+// draws the answer. It changes nothing that is sent or kept. The reply tracker (transcripts.ts) takes from it who asked for a reply.
 //
 // The words are untrusted: only a sender's whole form at the start of a message counts, and never words further down. What
 // a made-up form can do at worst is show a message as another session's. It can never make anyone's message the user's.
@@ -59,6 +59,18 @@ export function writerOf(text: string, origin?: Origin): Written {
   if (origin === "program") return { sender: { by: "program" } };
   if (origin) return { sender: { by: "unknown", why: "script" } };
   return own ? { words: own.words, sender: { by: "user", added: own.added } } : { sender: { by: "user" } };
+}
+
+/** For whom a turn is done: the user, another session, or a script. */
+export type Asker = "user" | "session" | "script";
+/** Who asked with a message, by that same rule. Only a message through the mailbox counts as a session's, and only a script's as a
+    script's. All else counts as the user's, so that nothing they wait for is lost: what may hold their words, and also Claude Code's own
+    messages between sessions, its notices and this app's texts, which can come in the middle of what the user asked for. */
+export function askerOf(text: string, origin?: Origin): Asker {
+  const written = writerOf(text, origin);
+  if ("claim" in written) return "session";
+  const { sender } = written;
+  return sender.by === "script" || sender.by === "unknown" && sender.why === "script" ? "script" : "user";
 }
 
 const NAME_KEPT = 60_000; // ms a session's title stands before it is read again

@@ -12,7 +12,7 @@ import type { MessageFile } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import { replyQuestion, type ReplyQuestions } from "../reply-questions.ts";
 import type { ClaudeAsked } from "../store.ts";
-import { answersSession, listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { askerOfReply, listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -206,20 +206,20 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
   // Claude Code's word counts by whom the reply answers, which a long turn's newest page cannot say. That reply's turn is
   // then read back once. One that cannot be read counts as the user's.
-  const answers = new Map<string, { replyRevision: number; toSession: Promise<boolean | undefined> }>();
+  const answers = new Map<string, { replyRevision: number; askedBy: Promise<LatestReply["askedBy"]> }>();
   async function addressed(file: TranscriptFile, live: claudeCode.Running | undefined, reply: LatestReply): Promise<LatestReply> {
     const { replyRevision, answered, endsAsking, hasText } = reply;
-    if (!replyRevision || !hasText || reply.toSession !== undefined || answered || endsAsking || live?.busy || !(live?.asking || keptAsking(file.id, reply))) return reply;
+    if (!replyRevision || !hasText || reply.askedBy || answered || endsAsking || live?.busy || !(live?.asking || keptAsking(file.id, reply))) return reply;
     let known = answers.get(file.id);
     if (known?.replyRevision !== replyRevision) {
-      const own = known = { replyRevision, toSession: answersSession(file, () => claudeTranscript.decoder()).catch(() => {
+      const own = known = { replyRevision, askedBy: askerOfReply(file, () => claudeTranscript.decoder()).catch(() => {
         if (answers.get(file.id) === own) answers.delete(file.id);
         return undefined;
       }) };
       answers.set(file.id, own);
     }
-    const toSession = await known.toSession;
-    return toSession === undefined ? reply : { ...reply, toSession };
+    const askedBy = await known.askedBy;
+    return !askedBy ? reply : { ...reply, askedBy };
   }
 
   // Claude Code's rule, from its list of running sessions: a prompt in its own terminal blocks a conversation; else it

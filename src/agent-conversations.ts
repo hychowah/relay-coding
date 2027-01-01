@@ -59,12 +59,16 @@ export interface Candidate {
       A row not listed comes back only while it runs or asks (it counts in its workspace's activity). A row the sidebar
       never shows (a subagent's) never comes back. */
   look(accept: (folder: string) => boolean): Promise<{
-    row: Listed; listed: boolean; messages?: { end: number; since(after: number): Promise<boolean>; firstPrompt: FirstPrompt } } | undefined>;
+    row: Listed; listed: boolean; messages?: { end: number; since(after: number): Promise<boolean>; firstPrompt: FirstPrompt; answeredScript?: AnsweredScript } } | undefined>;
 }
 
 /** When the first prompt after `time` (ms) that `counts` was written, if there is one. `end`: where this look stopped;
     given as `from` to a later look for the same, it reads only what was written since. */
 export type FirstPrompt = (time: number, from: number, counts: (text: string) => boolean) => Promise<{ at?: number; end: number }>;
+
+/** Whether only a script asked for the turn that the latest reply ended, so that reply went to it. Given only when the agent's
+    record says that the reply ended its turn, which only Codex's does. It can read far back in the transcript. */
+export type AnsweredScript = () => Promise<boolean>;
 
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with
     `oneLine` (agent-shared.ts). `sent`: what its title is without a name, when another session wrote those words or they quote a session's name (`promptTitle`), also while it has a name. `startedAt`: when it started (ms), or zero. `replyRevision`: the position of its latest

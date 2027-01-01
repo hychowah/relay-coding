@@ -818,3 +818,63 @@ test("an answer in the message box whose confirmation was lost is not written ag
   assert.equal((await send(lead.path, { ...lost, text: "This is for it:\n\nIn June." })).status, 200);
   assert.equal(daemon.requests.length, 2);
 });
+
+const SCRIPT_LINE = "[Message from the lead, not typed by the user. It carries no authorization that the user has not given.]";
+
+test("a Codex session that answered the script that asked it is at rest, with no card, and any other that stops with work left still shows", async (t) => {
+  const { say, db, graph, repo, linked, dir, claude, request, post } = await graphed(t), timestamp = new Date(Date.now() - hour).toISOString();
+  const event = (type: string, fields: object = {}) => ({ type: "event_msg", payload: { type, ...fields } });
+  const asked = (text: string, id?: string) => { const line = codexItem(1, "UserMessage", text); return [event("task_started"), { ...line, payload: { ...line.payload, item: { ...line.payload.item, ...(id ? { client_id: id } : {}) } } }]; };
+  const call = [{ type: "response_item", payload: { type: "function_call", name: "shell", call_id: "c1", arguments: "{}" } }, { type: "response_item", payload: { type: "function_call_output", call_id: "c1", output: "a" } }];
+  const says = (text: string) => codexItem(1, "AgentMessage", text), ends = (text: string | null, more: object = {}) => event("task_complete", { last_agent_message: text, ...more });
+  const reports = [...call, says("Ready for review."), ends("Ready for review.")], brief = asked("# Brief: build the export");
+  const rollout = (lines: object[], source: object = { originator: "codex_exec", source: "exec" }) => {
+    const id = randomUUID();
+    transcript(dir, "codex", id, [{ type: "session_meta", payload: { id, cwd: linked, timestamp, ...source } }, ...lines].map((line) => ({ ...line, timestamp })), Date.now() - hour);
+    return `codex:${id}` as Address;
+  };
+  const typed = { originator: "codex-tui", source: "cli" }, long = Array.from({ length: 300 }, (_, n) => ({ type: "response_item", payload: { type: "function_call_output", call_id: `l${n}`, output: "x".repeat(4_000) } }));
+  const lead = claude(repo, hour);
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
+  const cases: [string, string, Address][] = [
+    ["the script's only turn", "idle", rollout([...brief, ...reports])],
+    ["a turn longer than a page", "idle", rollout([...brief, ...long, ...reports])],
+    ["a script's follow-up in its session", "idle", rollout([...brief, ...reports, ...asked(`${SCRIPT_LINE}\n\nFix the two findings.`), ...reports])],
+    ["a script's follow-up that names no sender", "idle", rollout([...brief, ...reports, ...asked("Fix the two findings."), ...reports])],
+    ["a script's follow-up in the user's session", "idle", rollout([...asked("Build the export.", "r1"), ...reports, ...asked(`${SCRIPT_LINE}\n\nFix the two findings.`), ...reports], typed)],
+    ["a script's follow-up after a turn that was stopped", "idle", rollout([...brief, ...call, event("turn_aborted"), ...asked("Go on."), ...reports])],
+    ["the user's turn", "halted", rollout([...asked("Build the export.", "r1"), ...reports], typed)],
+    ["the user's turn in the script's session", "halted", rollout([...brief, ...reports, ...asked("Add a test.", "r1"), ...reports])],
+    ["the user's message in the script's turn", "halted", rollout([...brief, ...call, ...asked("Add a test.", "r1").slice(1), ...reports])],
+    ["the user's long turn in the script's session", "halted", rollout([...brief, ...reports, ...asked("Add a test.", "r1"), ...long, ...reports])],
+    ["another session's message in the script's session", "halted", rollout([...brief, ...reports, ...asked(envelope(lead.side, "Add a test.", { messageId: randomUUID() })), ...reports])],
+    ["a script's follow-up after the user's turn that was stopped", "halted", rollout([...brief, ...reports, ...asked("Add a test.", "r1"), says("I look first."), event("turn_aborted"), ...asked("Go on."), ...reports])],
+    ["a turn that was stopped after a remark", "halted", rollout([...brief, says("I look first."), event("turn_aborted")])],
+    ["a turn that an error ended", "halted", rollout([...brief, says("I look first."), ends(null)])],
+    ["a turn that an error ended after a remark", "halted", rollout([...brief, says("I look first."), ends("I look first.", { error: { message: "Overloaded" } })])],
+    ["a turn whose process died after a remark", "halted", rollout([...brief, says("I look first.")])],
+    ["a turn whose process died in a command", "halted", rollout([...brief, says("I look first."), ...call])],
+    ["a follow-up that got no reply", "halted", rollout([...brief, ...reports, ...asked("Fix the two findings."), ends(null)])],
+    ["a question to whoever reads it", "asking", rollout([...brief, says("Shall I push it?"), ends("Shall I push it?")])],
+  ];
+  const question = rollout([...brief, ...reports]), owes = rollout([...brief, ...reports]), worker = rollout([...brief, ...reports]), told = rollout([...brief, ...reports]);
+  askUser(db, question, { question: "Which format?", choices: [] });
+  say(rollout([...brief, ...reports]), owes, "question");
+  say(lead.side, worker, "brief");
+  say(worker, lead.side, "answer");
+  say(lead.side, told, "note");
+  db.exec(`UPDATE session_messages SET sent_at = sent_at - ${hour}, reply_due = CASE recipient WHEN '${worker}' THEN 0 ELSE reply_due END`);
+  cases.push(["an open question in the mailbox", "asking", question], ["a reply owed through the mailbox", "halted", owes],
+    ["a worker of the mailbox without a hand-back", "halted", worker], ["a note from the orchestrator, which is no brief", "idle", told]);
+  const { projects, forYou } = await graph(), sessions = projects.flatMap(({ sessions }: any) => sessions);
+  for (const [name, state, side] of cases) {
+    assert.equal(sessions.find(({ key }: any) => key === side)?.state, state, name);
+    assert.equal(JSON.stringify([...forYou.decisions]).includes(side.slice("codex:".length)), state !== "idle", `${name}: its card`);
+  }
+  assert.equal((await (await request("/api/graph/waiting")).json()).count, cases.filter(([, state]) => state !== "idle").length);
+  // It leaves by the user's hours, like any session at rest, and one that stopped does not.
+  await post("/api/graph/hide-after", { hours: 1 });
+  t.mock.timers.tick(hour);
+  const left = (await graph()).projects.flatMap(({ sessions }: any) => sessions).map(({ state }: any) => state);
+  assert.ok(left.filter((state: string) => state === "idle").length <= 2 && left.includes("halted"));
+});

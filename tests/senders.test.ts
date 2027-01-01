@@ -6,7 +6,7 @@ import { decoder as claudeDecoder } from "../src/claude/claude-transcript.ts";
 import { decoder as codexDecoder } from "../src/codex/codex-transcript.ts";
 import { roleSide } from "../src/mailbox-log.ts";
 import { TEXTS } from "../src/orchestrator.ts";
-import { createSenders, writerOf } from "../src/senders.ts";
+import { askerOf, createSenders, writerOf } from "../src/senders.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { codexItem, said } from "./fixture.ts";
 
@@ -52,6 +52,13 @@ test("this app's own texts are its own, and the line under a start message is to
   for (const text of [TEXTS.request, TEXTS.keep, TEXTS.claim, TEXTS.replace]) assert.deepEqual(writerOf(text), { sender: { by: "app" } });
   for (const line of [TEXTS.claim, TEXTS.replace]) assert.deepEqual(writerOf(`Look after the maps.\n\n${line}`), { words: "Look after the maps.", sender: { by: "user", added: line } });
   assert.deepEqual(writerOf(`${TEXTS.request} Now.`), you);
+});
+
+test("who asked follows who wrote, and what may hold the user's words counts as the user's", () => {
+  const sent = envelope(`codex:${id}`, "Go on.", { messageId });
+  const cases = [["Go on.", undefined, "user"], ["Go on.", "unsigned", "script"], [`${script}\n\nGo on.`, undefined, "script"], [sent, undefined, "session"], [sent, "unsigned", "session"],
+    [`${sent}\n\nMine: stop now`, undefined, "user"], [sent, "mixed", "user"], [TEXTS.request, undefined, "user"], ["Done.", "program", "user"], ["Another Claude session sent a message:\nHello", undefined, "user"]] as const;
+  for (const [text, origin, asker] of cases) assert.equal(askerOf(text, origin), asker, `${origin}: ${text}`);
 });
 
 test("what the agent's record says counts where the words name nobody, and always when several messages came as one", () => {

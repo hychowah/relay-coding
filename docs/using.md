@@ -270,6 +270,11 @@ off your list for good and sends nothing; a new question of that session comes a
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
   sidebar does. An orchestrator has **Close** instead: it stops counting. The session itself does not change.
+  A Codex session whose latest turn only a script asked for, with `codex exec`, gets no such card once it has answered, also when you started the
+  session: its reply went to the script, and whoever runs that decides what is next. In a session that you started, the app knows a script only by the line with
+  which the codex-agent helper begins its messages. It shows as idle and leaves the graph after the hours of **Hide after**, also with work that is not merged.
+  The card still comes when you or another session wrote in its latest turn, when that turn ended without a reply, such as after an error, when it owes another session a reply,
+  and when an orchestrator gave it the work through the mailbox and it has not handed it back.
   When the session can no longer get messages (below), as after its worktree was removed, it cannot go on. The
   card says so and has no **Continue** and no **Other answer**. Its chat stays readable.
 
@@ -1059,7 +1064,7 @@ A message whose answer did not come back is not sent again: check the conversati
 - **A reply that asks you something.** A session at rest also shows **Waiting for your reply** when its latest reply
   ends with a question, for every agent, and when Claude Code says that the reply asks. Claude Code also says so when the
   session waits for another session, so without a question at the end, a reply counts only if you wrote or started something
-  in the turn it ends. A reply to messages from other sessions alone does not wait for you, but an error that
+  in the turn it ends. A reply to messages from other sessions or a script alone does not wait for you, but an error that
   ends such a turn does. An error waits only while the session's process runs. Any other reply that counts stays so after
   the process exits and after a restart. Only the end of the last paragraph counts: a question earlier in the reply, in code
   or in a quoted line does not, nor does text the agent wrote before it went on with a tool. It ends when you write to the session, or when its next reply asks nothing. In a session

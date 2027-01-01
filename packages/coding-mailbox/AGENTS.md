@@ -21,7 +21,8 @@ live-only delivery.
 - `packages/coding-mailbox/src/message-log.ts` holds the tables of the record and
   their contract: every message between sessions with its text and how its delivery
   ended (30 days), each session's status, its questions to the user (an open one is
-  never deleted) and each repository's orchestrator. Other programs may read them;
+  never deleted), the requests and questions an orchestrator closed without an
+  answer (30 days) and each repository's orchestrator. Other programs may read them;
   only the mailbox writes them. Change them only by addition, because mailboxes of
   different ages share the file. A session is always the one its provider names,
   never one from a tool's input. A log that cannot be written never stops, repeats

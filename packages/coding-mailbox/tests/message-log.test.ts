@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { adoptOpenMessages, delivered, finishedKind, openLog, openMessages, record, Undelivered, type Address, type MessageKind } from "../src/message-log.ts";
+import { adoptOpenMessages, closeMessage, delivered, finishedKind, openLog, openMessages, record, Undelivered, type Address, type MessageKind } from "../src/message-log.ts";
 import { claudeAgents } from "../../../tests/claude-stand-in.ts";
 import { mailboxSessions } from "./mailbox-sessions.ts";
 
@@ -236,4 +236,32 @@ test("findings a session still had to fix stay due when it becomes the orchestra
   adoptOpenMessages(db, worker, "/srv/a");
   openLog(mail).close();
   assert.ok(!open().includes(own), "it owes itself nothing");
+});
+
+test("a closed message stays closed when its delivery ends later, and in a log from before messages could be closed", async t => {
+  const root = mkdtempSync(join(tmpdir(), "message-log-")), mail = join(root, "mail"), older = openLog(mail);
+  const [lead, worker] = Array.from({ length: 2 }, (): Address => `claude:${randomUUID()}`);
+  older.exec("DROP TABLE closed_messages");
+  older.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES ('/srv/a', ?, 1)").run(lead);
+  const ask = (kind: MessageKind) => { const id = randomUUID(); record(older, { id, from: worker, to: lead, kind, body: kind }); return id; };
+  const ids = [ask("request"), ask("question"), ask("question")];
+  await delivered(older, ids[0], async () => ({}));
+
+  const db = openLog(mail);
+  t.after(() => { older.close(); db.close(); rmSync(root, { recursive: true }); });
+  for (const id of ids) closeMessage(db, lead, id);
+  // The older process goes on with what it began, and with its own look over all rows.
+  await delivered(older, ids[1], async () => ({}));
+  await delivered(older, ids[2], async () => { throw new Undelivered("unknown", "No answer"); }).catch(() => {});
+  ask("findings");
+  assert.deepEqual(openMessages(older, lead).messages, []);
+  adoptOpenMessages(older, lead, "/srv/a");
+  openLog(mail).close();
+  assert.deepEqual(db.prepare("SELECT id, result FROM session_messages WHERE reply_due = 0 AND kind <> 'findings' ORDER BY seq").all().map(row => ({ ...row })),
+    ids.map((id, index) => ({ id, result: index === 2 ? "unknown" : "accepted" })));
+  const closures = () => db.prepare("SELECT id FROM closed_messages").all().length;
+  assert.equal(closures(), 3);
+  db.prepare("UPDATE closed_messages SET closed_at = ?").run(Date.now() - 31 * 24 * 60 * 60 * 1000);
+  openLog(mail).close();
+  assert.equal(closures(), 0);
 });

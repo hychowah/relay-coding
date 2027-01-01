@@ -61,7 +61,7 @@ const BUILT_IN = new Set(["invalid", "question", "bash", "read", "glob", "grep",
 /** The coding mailbox's tools, as its plugin names them in OpenCode. The user let them run without a question here. They stay
     off where another plugin took their name too, as does the one that starts a worker, which asks. Only the
     name says that a tool is the mailbox's: one of a plugin or MCP server that has such a name alone runs without a question too. */
-export const MAILBOX_TOOLS = ["send_to_session", "read_open_messages", "post_status", "ask_user", "show_file", "remove_file", "close_question", "claim_orchestrator", "release_orchestrator", "post_message", "read_inbox"]
+export const MAILBOX_TOOLS = ["send_to_session", "read_open_messages", "close_message", "post_status", "ask_user", "show_file", "remove_file", "close_question", "claim_orchestrator", "release_orchestrator", "post_message", "read_inbox"]
   .map((name) => `coding-mailbox_${name}`);
 /** Without it a session cannot take the orchestrator role. */
 export const CLAIM_ROLE = "coding-mailbox_claim_orchestrator";

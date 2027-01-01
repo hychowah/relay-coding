@@ -53,13 +53,20 @@ const SCHEMA = `
     -- decide: a slow delivery may still complete it.
     result TEXT NOT NULL,
     reason TEXT,                    -- why it is 'failed' or 'unknown'
-    reply_due INTEGER NOT NULL,     -- 1 until the recipient has dealt with it, as REPLY_DUE, closeFindings and settle decide
+    reply_due INTEGER NOT NULL,     -- 1 until the recipient has dealt with it, as REPLY_DUE, closeFindings, settle and closeMessage decide
     is_start INTEGER NOT NULL DEFAULT 0 -- 1 for the brief of a session that start_session started
   );
   CREATE INDEX IF NOT EXISTS session_messages_age ON session_messages(sent_at);
   CREATE INDEX IF NOT EXISTS session_messages_due ON session_messages(recipient, seq) WHERE reply_due = 1 OR result = 'waiting';
   -- A request starts at most one session. A start that failed created nothing, so the request may be tried again.
   CREATE UNIQUE INDEX IF NOT EXISTS session_messages_start ON session_messages(reply_to) WHERE is_start = 1 AND result <> 'failed';
+
+  -- The messages an orchestrator closed without an answer, which their senders were not told. Kept 30 days.
+  CREATE TABLE IF NOT EXISTS closed_messages (
+    id TEXT PRIMARY KEY,            -- the message ID
+    session TEXT NOT NULL,          -- the orchestrator that closed it
+    closed_at INTEGER NOT NULL
+  );
 
   -- What each session last said about itself: the fields of post_status as JSON. 'reviewing' counts only from a
   -- session that holds a role.
@@ -111,6 +118,7 @@ export function openLog(directory: string): DatabaseSync {
     db.exec(SCHEMA);
     try {
       db.prepare("DELETE FROM session_messages WHERE sent_at < ?").run(Date.now() - KEPT);
+      db.prepare("DELETE FROM closed_messages WHERE closed_at < ?").run(Date.now() - KEPT);
       db.prepare("DELETE FROM user_questions WHERE closed_at < ?").run(Date.now() - KEPT);
       closeFindings(db);
     } catch { /* Another process holds the mailbox. The next open does this. */ }
@@ -313,6 +321,28 @@ export function roleOf(db: DatabaseSync, session: Address): string | undefined {
 export function adoptOpenMessages(db: DatabaseSync, session: Address, project: string) {
   db.prepare("UPDATE session_messages SET recipient_role = ? WHERE reply_due = 1 AND recipient = ? AND recipient_role IS NULL").run(project, session);
   db.prepare("UPDATE session_messages SET sender_role = ? WHERE reply_due = 1 AND sender = ? AND sender_role IS NULL").run(project, session);
+}
+
+/**
+ * Closes a request or question to the orchestrator `session`, or to its role whoever held it, that needs no reply any
+ * more. Its sender is told nothing. Work (a brief, hand-back or findings) closes only with its next step, because its
+ * sender waits for that. Closing one that is already dealt with changes nothing.
+ */
+export function closeMessage(db: DatabaseSync, session: Address, id: string) {
+  atomically(db, () => {
+    const role = roleOf(db, session);
+    if (!role) throw new Error("Only an orchestrator can close a message, and this session is not one.");
+    const message = db.prepare("SELECT recipient, recipient_role AS recipientRole, kind, result FROM session_messages WHERE id = ?").get(id);
+    if (!message) throw new Error("The mailbox has no message with this ID.");
+    // The same rule as in openMessages.
+    if (message.recipientRole === null ? message.recipient !== session : message.recipientRole !== role)
+      throw new Error("This message is to another session or orchestrator, so only that one can deal with it.");
+    if (message.kind !== "request" && message.kind !== "question")
+      throw new Error(`Only a request or question can be closed, and this is a ${message.kind}. A brief, hand-back or findings closes with its next step: a hand-back, findings or merged.`);
+    if (message.result === "waiting") throw new Error("Nobody has read this message yet. Call read_open_messages first.");
+    if (db.prepare("UPDATE session_messages SET reply_due = 0 WHERE id = ? AND reply_due = 1").run(id).changes)
+      db.prepare("INSERT INTO closed_messages (id, session, closed_at) VALUES (?, ?, ?)").run(id, session, Date.now());
+  });
 }
 
 const READ_LIMIT = 40_000; // characters of message text in one answer

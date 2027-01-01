@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { openLog, openMessages, postStatus, providerName, statusInput } from "./message-log.ts";
+import { closeMessage, openLog, openMessages, postStatus, providerName, statusInput } from "./message-log.ts";
 import { claimRole, releaseRole } from "./roles.ts";
 import { callerAddress, messageBody, prepareMailboxEnvironment, sendToSession, SESSION_BODY_LIMIT, sessionInput } from "./session-message.ts";
 import { addFiles, fileInput, KEPT_DAYS, pruneFiles, removeFile } from "./session-files.ts";
@@ -95,6 +95,15 @@ if (provider) {
     inputSchema: z.strictObject({ after: z.number().int().nonnegative().default(0) }),
     annotations: changes,
   }, ({ after }, extra) => result(openMessages(db, callerOf(extra), after)));
+
+  server.registerTool("close_message", {
+    description: "Only the orchestrator uses this. Closes a request or question to you or your role that was settled in another way. Its sender is told nothing, so if it may still wait for a reply, send an answer instead. For a question to the user, use close_question.",
+    inputSchema: z.strictObject({ messageId }),
+    annotations: { ...changes, idempotentHint: true },
+  }, ({ messageId }, extra) => {
+    closeMessage(db, callerOf(extra), messageId);
+    return result({ messageId, closed: true });
+  });
 
   server.registerTool("post_status", {
     description: "Use this when you start, finish a step, get a decision from the user, or finish. It replaces this session's whole status, so send every field that still holds. If your brief has a start ID, pass it as startId with your first status only; if that answers with an error, stop and report it.",

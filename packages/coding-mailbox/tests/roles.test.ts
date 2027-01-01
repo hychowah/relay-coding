@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -203,4 +204,50 @@ test("a role claimed after the Git data moved out of the folder gets its replies
   db.exec("UPDATE orchestrators SET session = NULL");
   db.prepare("UPDATE orchestrators SET session = ? WHERE project = ?").run(stale.address, gitFolder);
   await stale.refused("claim_orchestrator", { repository: join(root, "other") }, /is the orchestrator of [^ ]*\/atlas\. Release/);
+});
+
+test("an orchestrator closes a settled request or question without a word to its sender, and nothing else", async t => {
+  const { daemon, rows, repository, session } = await mailboxSessions(t);
+  const { folder } = repository("app"), role = `orchestrator:${folder}`, elsewhere = repository("other").folder;
+  const [before, lead, other, worker] = [await session(folder), await session(folder), await session(elsewhere), await session(folder)];
+  const send = async (who: typeof lead, to: string, kind: string, body: string, inReplyTo?: string): Promise<string> =>
+    (await who.call("send_to_session", { provider: "claude", sessionId: to, kind, body, inReplyTo })).messageId;
+  const open = async (who: typeof lead) => (await who.call("read_open_messages")).messages.map((message: { body: string }) => message.body);
+  const closures = () => rows("SELECT id, session FROM closed_messages ORDER BY closed_at, rowid");
+
+  // To the role before this session held it, to the session before it claimed, and while nobody held the role.
+  await before.call("claim_orchestrator", { repository: folder });
+  await other.call("claim_orchestrator", { repository: elsewhere });
+  const asked = await send(worker, role, "request", "To the role"), direct = await send(worker, lead.id, "question", "To the session");
+  await lead.refused("close_message", { messageId: direct }, /Only an orchestrator can close/);
+  await before.call("release_orchestrator", { handover: "Notes" });
+  const waited = await send(worker, role, "question", "Waited");
+  await lead.call("claim_orchestrator", { repository: folder });
+  await lead.refused("close_message", { messageId: waited }, /read_open_messages first/);
+  assert.deepEqual(await open(lead), ["Notes", "To the role", "To the session", "Waited"]);
+
+  // A word that leaves it open does not hide that it was closed this way.
+  await send(lead, worker.id, "wait", "Later", asked);
+  daemon.requests.splice(0);
+  const messages = rows("SELECT id FROM session_messages").length;
+  for (const messageId of [asked.toUpperCase(), asked, direct, waited]) assert.deepEqual(await lead.call("close_message", { messageId }), { messageId: messageId.toLowerCase(), closed: true });
+  assert.deepEqual(await open(lead), ["Notes"]);
+  assert.deepEqual(closures(), [asked, direct, waited].map(id => ({ id, session: lead.address })));
+  assert.deepEqual([daemon.requests.length, rows("SELECT id FROM session_messages").length], [0, messages], "nothing is sent");
+
+  // Who may not, and what not.
+  const question = await send(worker, role, "question", "Still open"), theirs = await send(worker, `orchestrator:${elsewhere}`, "question", "Theirs"), toWorker = await send(lead, worker.id, "question", "To the worker");
+  for (const who of [worker, before]) await who.refused("close_message", { messageId: question }, /Only an orchestrator can close/);
+  await other.refused("close_message", { messageId: question }, /to another session or orchestrator/);
+  for (const messageId of [theirs, toWorker]) await lead.refused("close_message", { messageId }, /to another session or orchestrator/);
+  await lead.refused("close_message", { messageId: randomUUID() }, /no message with this ID/);
+  const [{ id: handover }] = rows("SELECT handover AS id FROM orchestrators WHERE project = ?", folder);
+  await lead.refused("close_message", { messageId: handover }, /this is a note/);
+  for (const kind of ["hand-back", "brief", "findings"]) await lead.refused("close_message", { messageId: await send(worker, role, kind, kind) }, /closes with its next step/);
+  assert.deepEqual(await open(lead), ["Notes", "Still open", "hand-back", "brief"]);
+
+  // One that was answered counts as answered.
+  await send(lead, worker.id, "answer", "Yes", question);
+  await lead.call("close_message", { messageId: question });
+  assert.equal(closures().length, 3);
 });

@@ -6,5 +6,6 @@ description: Coordinate the change sessions of one repository through the coding
 2. When the user agrees to a change, start it with start_session.
 3. For each hand-back, list the session under reviewing, check the work, and send findings or merge it.
 4. Merge and push only as the user allows. Then send merged.
-5. When nothing is open, end your turn. A message wakes you.
-6. When asked to hand over, call release_orchestrator with your notes.
+5. Answer each request and question. Use close_message only for one that was settled in another way and whose sender needs no word.
+6. When nothing is open, end your turn. A message wakes you.
+7. When asked to hand over, call release_orchestrator with your notes.

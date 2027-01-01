@@ -297,6 +297,16 @@ test("a name in the screen's forms goes from a message by its session's ID, whoe
     ["mentions.js", "[`${token} = ${agent}:${id}`, workspace, branch].filter(Boolean).join(' · ')"]] as const) for (const form of forms) assert.ok(screen(file).includes(form), `${file} still writes ${form}`);
 });
 
+test("a list of IDs and a code fence stay, and a title kept back is not in a message either", async (t) => {
+  const w = await briefed(t), ids = [gone(), gone(), gone()].map((side) => `- Codex session ID: ${side.slice(6)}`).join("\n"), lost = gone(), fenced = `\`\`\`\nCodex session ID: ${lost.slice(6)}\n\`\`\``;
+  const pressed = `I approve one change session in Repo for this request from a session in Secretplan:\n\n> Orchard`, ask = w.one(pressed), name = pressed.replace(/\s+/g, " "), holds = "This is for the session “Fix”. That session cannot go on, so it goes to you: Open gate";
+  const mine = w.one("Mine.", `Close these three:\n\n${ids}`, fenced, w.mention(holds.slice(0, 80), lost)), got = w.one(...[w.mention(name.slice(0, 60), ask), w.details(name, ask)].map((text) => w.mail(text, mine)));
+  await w.hideIt();
+  assert.equal((await w.titles()).get(ask), UNNAMED);
+  assert.deepEqual(await w.texts(mine), ["Mine.", `Close these three:\n\n${ids}`, fenced, `Ask @[a session that is not shown] now.\n\n${LINE}`]);
+  assert.deepEqual(await w.texts(got), [`Ask @[a session without its name] now.\n\n${LINE}`, w.details("[name]", ask)]);
+});
+
 test("the user's own words stay, also where another session's message began alike", async (t) => {
   const w = await briefed(t), shown = w.one("Sort the parts"), ask = `What does this session still need, and who should do it?\nClaude Code session ID: ${shown.slice(7)}`;
   w.one(w.mail("Please review the branch and tell me", shown)), w.one(w.mail("Continue", shown));

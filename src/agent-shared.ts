@@ -4,7 +4,7 @@
 // cannot be read now.
 
 import type { SessionActivity } from "./agent-conversations.ts";
-import { agentNames, isConversationId, UUID } from "./config.ts";
+import { agentNames, AGENTS, isConversationId, UUID } from "./config.ts";
 
 /** Agent state a read needs exists but cannot be read now (busy, or in a form this app does not know), which is not
     the same as absent. Its message is the reason, a sentence the screen shows. */
@@ -62,34 +62,46 @@ export const namesSender = (prompt: string) => !!(sessionMessage(prompt) || peer
 // that cannot go on (src/view/composer-send.js). The name can be the words of a hidden workspace's session, so a new place
 // that writes one into a message needs its form here. The first two have the session's ID beside the name.
 const LEAD = "(?:[^\\S\\r\\n\\u2028\\u2029]|[>*-])*";
-const MENTION = new RegExp(`^${LEAD}(@.+) = ((?:${Object.keys(agentNames).join("|")}):\\S+)(?: · .*)?\\r?\\n?`, "gm");
-const DETAILS = new RegExp(`^(?:(.*)(\\r?\\n))?(${LEAD}(${Object.values(agentNames).join("|")}) session ID: (\\S+).*)(?:(\\r?\\n${LEAD}Claude Code name: )(.*))?`, "gm");
+const MENTION = new RegExp(`^${LEAD}(@.+) = ((?:${Object.keys(agentNames).join("|")}):\\S+).*\\r?\\n?`, "gm");
 const CANNOT_GO_ON = /((?:This is for|”, which) the session “).{0,80}(?=”(?: wrote)?\. That session cannot go on, so )/g;
 /** That last form in a title, which can end within it. */
 export const CANNOT_GO_ON_TITLE = /This is for the session “|”, which the session “/;
-const agentOf = new Map(Object.entries(agentNames).map(([agent, name]) => [name, agent]));
+const START = new RegExp(`^${LEAD}`), ID_ROW = new RegExp(`^${LEAD}(${Object.values(agentNames).join("|")}) session ID: (\\S+)\\s*([^]*)$`), NAME_ROW = new RegExp(`^${LEAD}Claude Code name: `);
+const agentOf = new Map(AGENTS.map((agent) => [agentNames[agent], agent]));
+/** Where copied details have a name: in the line above an ID row, and in the row under it for Claude Code's own. `start` is what of the line goes
+    before the name, and `whole` the line, because a name can itself begin as a list or a quote does. */
+function detailNames(lines: string[]): { at: number; side: string; start: string; whole: string }[] {
+  // A name can begin as an ID row does. A row that is only that is never a name, as in a list of IDs.
+  const rows = lines.map((line) => {
+    const [, name, id, more] = ID_ROW.exec(line) ?? [], agent = agentOf.get(name!);
+    return agent && { side: `${agent}:${id}`, only: !more && isConversationId(agent, id) };
+  });
+  return rows.flatMap((row, at) => {
+    if (!row) return [];
+    const above = rows[at - 1]?.only ? "" : lines[at - 1] ?? "", lead = START.exec(above)![0], name = above.slice(lead.length).trim(), under = lines[at + 1] ?? "", called = NAME_ROW.exec(under)?.[0];
+    return [...(name && !/^(?:`{3,}|~{3,})$/.test(name) ? [{ at: at - 1, side: row.side, start: lead, whole: above }] : []),
+      ...(called && under.slice(called.length).trim() ? [{ at: at + 1, side: row.side, start: called, whole: under }] : [])];
+  });
+}
 /** `text` without the names of sessions that those forms have in it. `instead` gives what a mention says in place of `name` for
     `<agent>:<id>`, or nothing to keep it; the other forms say `[name]`, and the one without an ID always does. */
 export function withoutNames(text: string, instead: (side: string, name: string) => string | undefined): string {
-  const away: [name: string, instead: string][] = [];
-  text = text.replace(MENTION, (line, name: string, side: string) => {
+  const away: [name: string, instead: string][] = [], unnamed = (words: string) => words.replace(CANNOT_GO_ON, "$1[name]");
+  text = unnamed(text.replace(MENTION, (line, name: string, side: string) => {
     const other = instead(side, name.slice(1));
     if (other === undefined) return line;
-    away.push([name.trimEnd(), `@[${other}]`]); // the screen can take a space off the name in the text
+    away.push([unnamed(name.trimEnd()), `@[${other}]`]); // the screen can take a space off the name in the text
     return "";
-  });
-  text = text.replace(CANNOT_GO_ON, "$1[name]").replace(DETAILS, (_, above = "", end = "", id: string, agent: string, of: string, row = "", called = "") => {
-    const left = (name: string) => name && instead(`${agentOf.get(agent)}:${of}`, name) !== undefined ? "[name]" : name, lead = above.match(START)![0];
-    return `${lead}${left(above.slice(lead.length))}${end}${id}${row}${left(called)}`;
-  });
+  }));
+  const lines = text.split("\n");
+  for (const { at, side, start, whole } of detailNames(lines)) if (instead(side, whole) !== undefined) lines[at] = `${start}[name]${whole.endsWith("\r") ? "\r" : ""}`;
+  text = lines.join("\n");
   // After the other forms, whose names can hold one of these. The longest name first, because one can begin with another.
   for (const [name, other] of away.sort(([a], [b]) => b.length - a.length)) text = text.replaceAll(name, () => other);
   return text;
 }
-const START = new RegExp(`^${LEAD}`);
 /** Whether a text has the name of a session in one of those forms. */
-const quotesName = (text: string) => text.search(MENTION) >= 0 || text.search(CANNOT_GO_ON) >= 0
-  || [...text.matchAll(DETAILS)].some(([, above = "", , , , , , called]) => above.replace(START, "") || called);
+const quotesName = (text: string) => text.search(MENTION) >= 0 || text.search(CANNOT_GO_ON) >= 0 || detailNames(text.split("\n")).length > 0;
 /** What a prompt calls a conversation that has no name of its own: its words as `cut` bounds them, without the form by which
     another sender names itself. `sent` is that title again when another session wrote a part of the prompt or it quotes a session's name,
     because the title does not say so: such words can be of a hidden workspace, and coding-history.ts keeps them back by it. It

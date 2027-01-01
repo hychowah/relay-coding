@@ -88,6 +88,7 @@ function take(graph: ScreenGraph): ScreenGraph {
 }
 
 interface ShownSession { sessionId: string; title: string; project: string; orchestrator?: true; session: GraphSession; sent?: string } // `sent`: as it came, before the cleaning
+const UNTITLED = "Untitled session"; // also where the title is kept back
 /** What may be spoken of: nothing else of the graph is used for an answer. */
 interface Visible { projects: { name: string; sessions: ShownSession[] }[]; sessions: Map<string, ShownSession>; decisions: Decision[]; needsYou?: number; names: Map<string, string>; shortened: Set<string>; hides: boolean;
   missing: string[]; unsure?: string } // `shortened`: the decisions the app itself had cut; `unsure`: an agent that could not say what runs, also among `missing`
@@ -125,7 +126,7 @@ function visible(raw: ScreenGraph, saved: readonly string[], graph: ScreenGraph)
     return { name: project, sessions: [...(orchestrator ? [orchestrator] : []), ...own].filter(({ mayBeHidden }) => !mayBeHidden).map((session) => {
       const came = titles.get(idOf(session.conversation));
       const title = namesAnother(came?.title ?? "@", came?.sent, hides) || (!listed(key) && session.title === name) ? "" : oneLine(session.title, 200);
-      const shown = { sessionId: idOf(session.conversation), title: title || "Untitled session", project, ...(session === orchestrator ? { orchestrator: true as const } : {}), session, ...(came?.sent ? { sent: came.sent } : {}) };
+      const shown = { sessionId: idOf(session.conversation), title: title || UNTITLED, project, ...(session === orchestrator ? { orchestrator: true as const } : {}), session, ...(came?.sent ? { sent: came.sent } : {}) };
       sessions.set(shown.sessionId, shown).set(session.key, shown);
       return shown;
     }) };
@@ -206,7 +207,7 @@ function messageOf(block: Block, agent: Agent, { sessions, hides }: Visible): Me
   if ((!sent && PRESSED.test(words)) || (words.includes(MENTIONED) && NOT_READ.test(words))) return "unshown";
   return message(from, withoutNames(words, (side, name) => {
     const shown = sessions.get(side);
-    return !shown ? "a session that is not shown" : shown.sent && namesAnother(name, shown.sent, hides) ? "a session without its name" : undefined;
+    return !shown ? "a session that is not shown" : (!shown.sent && shown.title === UNTITLED) || namesAnother(name, shown.sent, hides) ? "a session without its name" : undefined;
   }), sender);
 }
 

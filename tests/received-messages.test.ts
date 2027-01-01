@@ -117,6 +117,7 @@ test("a session without a name is called after what the first message's sender w
   assert.deepEqual(await names("antigravity", write("antigravity", ["Mine, whole."], "Mine")), ["Mine"]);
   const quoting = `Bolts\nCodex session ID: ${randomUUID()}`; // not either where it quotes a session's name, which the cut could hide
   assert.deepEqual(await names("antigravity", write("antigravity", [quoting], "Bol")), [quoting.replace("\n", " ")]);
+  assert.deepEqual(await names("antigravity", write("antigravity", ["long ".repeat(60_000)], "Bolts")), ["Antigravity conversation"], "a first message too long to read, which can be another sender's");
 
   // A name that an agent or the user gave stays, whatever it begins with.
   const given = `${mail("Hi").split("\n")[0]} Hi`, codex = write("codex", [mail(brief)]), claude = write("claude", [mail(brief)]), renamed = write("codex", [mail(brief)]);

@@ -161,7 +161,7 @@ session that is not shown, titles that name another session or hold the words of
 session's name, and messages that wait for a session that is gone. They also leave out a session whose folder Git's own files do not surely give to its project: one in a hidden repository
 inside a visible one, in a worktree of it, in another unlisted repository there, in another worktree of a hidden
 repository that the visible project is a folder of, or in a folder that is gone outside `.claude/worktrees`. `missing`
-says so. In a message, the names that the screen writes there are replaced when their session is not shown or the name is such a title:
+says so. In a message, the names that the screen writes there are replaced when their session is not shown or keeps back its title, or the name is such a title:
 by `[name]` in a session's copied details and by `@[a session that is not shown]` or `@[a session without its name]` in a
 mention. The line above words meant for a session that cannot go on has no session ID, so its name is always `[name]`. They refuse while the mailbox cannot be read, and, hidden or not, when the saved list and the graph do not
 agree on what is hidden. The words of a session that shows, and the user's own, can still name a hidden project. That includes the name of a hidden

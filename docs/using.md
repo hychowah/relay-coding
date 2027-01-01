@@ -1051,6 +1051,16 @@ A message whose answer did not come back is not sent again: check the conversati
   write, and a disabled one is full access.
   One the Codex app has loaded keeps its own settings.
 - **Send logs.** Existing-session sends write a JSON line to the coding app server’s stdout with the event `session-send`, UTC time, target ID, method (socket, codex, antigravity, opencode, or none; lines from earlier builds may say hapi or hapi-resume), outcome and resulting ID when known. Cached retries reuse the outcome. Message text, files and daemon credentials are excluded.
+- **Orchestrator logs.** To trace a handover, filter the coding app server’s stdout for JSON lines with
+  `"event":"orchestrator"`. While the handover is active, match `id` to `takeover.id`
+  in the response to `GET /api/orchestrators?project=…` or in the project’s entry in `orchestrators.json`.
+  Each line gives the UTC time, action and outcome. A saved handover also gives its step and revision.
+  The first `handover` line shows how it began (`by` is `auto` or `user`). Pressing **Continue** changes `by` to `user`.
+  A refused request may have no ID. For a wait, `reason` tells you what holds it up. For example, `turn` means the agent
+  still reports work, which can include a background task. At `release` the old session still has the role. At `claim`
+  the app is waiting for the new session to take it. Check `problem` and the preceding action’s outcome to see if a
+  request was refused or delivery was uncertain. An unchanged wait appears again when it runs late (`late: true`)
+  or the server restarts. These lines omit session IDs, paths, messages and error text.
 - **Conversations** (Claude Code or Codex, started here, in a terminal or in an
   app; Antigravity's and OpenCode's below) are listed and read
   from their own transcript files, with this app's own readers; reading starts and

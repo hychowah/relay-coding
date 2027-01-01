@@ -20,7 +20,8 @@ function lifecycle(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "orchestrator-"));
   t.after(() => rmSync(dir, { recursive: true }));
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
-  t.mock.method(console, "warn", () => {});
+  const log = t.mock.method(console, "info", () => {});
+  const events = () => log.mock.calls.map(({ arguments: [line] }) => JSON.parse(line));
   const world = {
     usual: choices,     role: { kind: "held", by: OLD, since: 1 } as Role, old: { folder: PROJECT, runs: "process", needsUser: false } as ConversationNow | undefined,
     reviewing: false as boolean | undefined, did: [] as string[], start: started as StartOutcome, tell: { kind: "sent" } as { kind: "sent" } | { kind: "refused" | "unconfirmed"; reason: string },
@@ -43,7 +44,7 @@ function lifecycle(t: TestContext) {
   let app = build();
   const hold = (by: string) => { world.role = { kind: "held", by, since: Date.now() }; };
   const view = async () => (await app.read(PROJECT)).takeover;
-  return { world, dir, hold, release: () => { world.role = { kind: "released" }; }, view,
+  return { world, dir, hold, events, log, release: () => { world.role = { kind: "released" }; }, view,
     did: () => world.did.splice(0), pass: (ms: number) => t.mock.timers.tick(ms),
     app: () => app, restart: () => { world.crash = ""; app = build(); }, check: () => app.check(),
     handOver: async (as = OLD) => app.handOver(PROJECT, as, (await app.read(PROJECT)).choices?.permissionMode),
@@ -199,7 +200,7 @@ test("a refused request or start says why and waits for the user", async (t) => 
 });
 
 test("a new session that does not claim is reminded or given up, never started again", async (t) => {
-  const { world, handOver, did, check, press, view, release, hold, pass } = lifecycle(t);
+  const { world, handOver, did, check, press, view, release, hold, pass, events } = lifecycle(t);
   await handOver();
   release();
   await check();
@@ -228,6 +229,8 @@ test("a new session that does not claim is reminded or given up, never started a
   world.old!.runs = "nothing";
   await press("stop");
   assert.deepEqual([did(), await view()], [[], undefined], "it ended meanwhile, so nothing is stopped");
+  const [stopped, end] = events().slice(-2);
+  assert.deepEqual([stopped.action, end.action, end.rev, end.problem], ["stop", "end", stopped.rev, false]);
 });
 
 test("a press that comes after the claim does not undo it", async (t) => {
@@ -409,7 +412,7 @@ test("automatic asks the user before it uses a mode that skips approvals, and be
 });
 
 test("a first start needs a free role, saves its choices, and a refused one leaves nothing", async (t) => {
-  const { world, did, check, view, app, hold, dir, pass } = lifecycle(t);
+  const { world, did, check, view, app, hold, dir, pass, events } = lifecycle(t);
   assert.match(((await app().start(PROJECT, choices)) as { refused: string }).refused, /already has an orchestrator/);
   world.role = { kind: "unreadable" };
   assert.equal(((await app().start(PROJECT, choices)) as { why: string }).why, "unavailable");
@@ -417,6 +420,8 @@ test("a first start needs a free role, saves its choices, and a refused one leav
   world.start = { kind: "refused", reason: "Not trusted", trustDirectory: PROJECT };
   assert.deepEqual(await app().start(PROJECT, { ...choices, message: "Go." }), world.start);
   assert.deepEqual([await view(), (await app().read(PROJECT)).choices!.message], [undefined, "Go."]);
+  const [ready, end] = events().slice(-2);
+  assert.deepEqual([ready.step, end.id, end.action, end.outcome], ["ready", ready.id, "end", "dropped"]);
   world.start = started;
   const both = await Promise.all([app().start(PROJECT, choices), app().start(PROJECT, choices)]);
   assert.deepEqual([both[0], (both[1] as { why: string }).why, did()], [started, "stale", ["start auto", "start auto"]]);
@@ -536,7 +541,7 @@ test("a press of the user's own also starts nothing once another session has cla
 });
 
 test("a turn that began since the last look is not cut off, and the stop waits for it", async (t) => {
-  const { world, handOver, did, check, view, release, hold } = lifecycle(t);
+  const { world, handOver, did, check, view, release, hold, events } = lifecycle(t);
   await handOver();
   release();
   await check();
@@ -546,6 +551,7 @@ test("a turn that began since the last look is not cut off, and the stop waits f
   await check();
   await check();
   assert.deepEqual([did(), (await view())!.step, (await view())!.offers], [[], "stopping", []]);
+  assert.equal(events().filter((line) => line.action === "stop" && line.reason === "turn-began").length, 1);
   world.turnBegan = false;
   await check();
   assert.deepEqual([did(), await view()], [["stop old"], undefined]);
@@ -826,4 +832,80 @@ test("a session not looked at yet, as after a restart, is not called unreadable"
   assert.deepEqual([(await view())!.oldBusy, (await view())!.offers], [null, ["cancel"]]);
   await check();
   assert.deepEqual((await view())!.offers, ["ask-now", "cancel"]);
+});
+
+test("the journal explains a handover once per change, including a late turn, a restart and each side of the role transfer", async (t) => {
+  const { world, handOver, view, check, pass, app, restart, release, hold, events } = lifecycle(t);
+  world.old!.runs = "turn";
+  await handOver();
+  const { id } = (await view())!;
+  await app().underWay();
+  await check();
+  pass(10 * minute);
+  await check();
+  await check();
+  restart();
+  await check();
+  world.old!.needsUser = true;
+  await check();
+  Object.assign(world.old!, { runs: "process", needsUser: false });
+  world.reviewing = true;
+  await check();
+  world.reviewing = false;
+  await check();
+  await check();
+  release();
+  await check();
+  hold(NEW);
+  await check();
+  assert.deepEqual(events().map(({ action, outcome, step, reason, late }) =>
+    [action, outcome, step, reason, late ? "late" : ""].filter(Boolean).join(" ")), [
+    "handover saved waiting", "check waiting waiting turn", "check waiting waiting turn late",
+    "check waiting waiting turn late", "check waiting waiting prompt late", "check waiting waiting review late",
+    "step saved asked", "ask sent asked", "check waiting asked release", "step saved ready", "step saved claiming",
+    "start started claiming", "check waiting claiming claim", "step saved stopping", "stop stopped stopping", "end done stopping",
+  ]);
+  for (const event of events()) {
+    assert.deepEqual([event.event, event.id, event.by], ["orchestrator", id, "user"]);
+    assert.ok(Number.isSafeInteger(event.rev) && new Date(event.at).toISOString() === event.at);
+  }
+});
+
+test("an uncertain request, a stale press and a cancellation expose no private text or unchecked IDs", async (t) => {
+  const { world, handOver, press, events, restart, dir, check, app } = lifecycle(t);
+  world.tell = { kind: "unconfirmed", reason: "private detail" };
+  app().choose(PROJECT, { ...choices, message: "private instructions" });
+  await handOver();
+  await press("retry", { id: "private input" });
+  const file = join(dir, "orchestrators.json"), saved = JSON.parse(readFileSync(file, "utf8"));
+  saved[PROJECT].takeover.id = "private stored ID";
+  writeFileSync(file, JSON.stringify(saved));
+  restart();
+  await check();
+  world.tell = { kind: "sent" };
+  await press("cancel");
+  const lines = events();
+  assert.ok(lines.some((e) => e.action === "ask" && e.outcome === "unconfirmed"));
+  assert.ok(lines.some((e) => e.reason === "release" && e.problem && !e.id));
+  assert.ok(lines.some((e) => e.action === "retry" && e.outcome === "refused" && e.reason === "stale"));
+  assert.ok(lines.some((e) => e.action === "cancel" && e.outcome === "accepted"));
+  assert.ok(lines.some((e) => e.action === "keep" && e.outcome === "sent"));
+  for (const secret of ["private", OLD, PROJECT, TEXTS.request, TEXTS.keep]) assert.ok(!JSON.stringify(lines).includes(secret));
+});
+
+test("an exception gets a fixed code, and a broken journal never prevents an action", async (t) => {
+  const { world, handOver, check, events, log, did, view } = lifecycle(t);
+  const warnings = t.mock.method(console, "warn", () => {});
+  world.preparing = () => { throw new Error("sensitive"); };
+  await handOver();
+  await check();
+  await check();
+  assert.equal(events().filter((e) => e.action === "check" && e.reason === "exception").length, 1);
+  assert.ok(!JSON.stringify(events()).includes("sensitive"));
+  assert.equal(warnings.mock.callCount(), 0);
+  world.preparing = () => {};
+  log.mock.mockImplementation(() => { throw new Error("log unavailable"); });
+  await check();
+  await check();
+  assert.deepEqual([did(), (await view())!.step], [["ask old"], "asked"]);
 });

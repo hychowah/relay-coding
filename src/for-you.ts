@@ -159,7 +159,8 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
     says: `${queued.length === 1 ? "A message" : `${queued.length} messages`} cannot reach ${title ? `“${short(title)}”` : "an OpenCode session"}, which is ${archived ? "archived" : "no longer"} in OpenCode`, queued: queued.map(({ requestId, from, text }) => ({ requestId, sender: senderIn(graph, from), text })) });
   // What the assistant found shows only while it is no matter that is here already, or that the user settled: its text is
   // the one that asks, or the words are the same, also as in another of its own. Two sessions never share a matter. Once the user wrote to the session, the next check says whether it still holds.
-  const covers = new Map<string, Quoted[]>(), present = new Map(graph.projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).map(({ key, conversation }) => [key, conversation]));
+  // One that is only kept as one of its project's newest left by its age, and so did what was found there.
+  const covers = new Map<string, Quoted[]>(), present = new Map(graph.projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions.filter(({ kept }) => !kept)]).map(({ key, conversation }) => [key, conversation]));
   for (const { id, session, conversation, at, source, quote, text, about, explained, checked } of notes.found) {
     const now = present.get(session), one = asking.get(session);
     if (now?.id !== conversation.id || now.agent !== conversation.agent) continue; // another session has the role now
@@ -214,6 +215,9 @@ export function createForYou({ graph, read, undelivered, mailbox, decisions, sto
   notes: () => Promise<ShownNotes>; settle: (matters: Quoted[]) => void;
 }) {
   const NONE: ShownNotes = { projects: {}, accounts: {}, explained: {}, found: [] };
+  // What the assistant found before the user last wrote there, by `foundAs`, for as long as its notes have it.
+  let past = new Set<string>();
+  const foundAs = ({ id, checked }: { id: string; checked: number }) => `${id} ${checked}`;
   async function look(noted = notes) {
     const { waiting, waitingHidden, workspaces, ...shown } = await graph(), log = mailbox.read(), said = await noted();
     const everything = [...waiting, ...[...waitingHidden.values()].flat()], asking = new Map<Side, Asking | undefined>(), conversations = new Map<Side, Conversation>();
@@ -225,6 +229,7 @@ export function createForYou({ graph, read, undelivered, mailbox, decisions, sto
       const opened = await read(conversation).catch(() => undefined);
       if (opened) asking.set(session, asksIn(opened, agentNames[conversation.agent]));
     }));
+    if (noted === notes) past = new Set(said.found.filter((one) => past.has(foundAs(one)) || (asking.get(one.session)?.answeredAt ?? 0) > one.checked).map(foundAs));
     const facts = { graph: shown, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
     const { decisions: listed, covers } = forYouOf({ ...facts, waiting, notes: said, undelivered: undelivered() });
     const catchUp = catchUpOf(shown, listed, said);
@@ -280,6 +285,8 @@ export function createForYou({ graph, read, undelivered, mailbox, decisions, sto
 
   return {
     read: async (): Promise<ScreenGraph> => (await look()).answer,
+    /** Those of the assistant's findings after which the user has not written to the session, as the last reading saw it. */
+    unanswered: <F extends { id: string; checked: number }>(found: readonly F[]) => found.filter((one) => !past.has(foundAs(one))),
     /** The graph and the decisions this app knows by itself, for the assistant. */
     async known(): Promise<Known> {
       const { answer: { forYou, ...graph }, asking } = await look(async () => NONE);

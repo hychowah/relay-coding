@@ -21,9 +21,10 @@ export interface CatchUp { current?: true; summary?: string; projects: Record<Si
 
 const AT_REST = ["halted", "later", "closed"];
 
-/** What the sessions stand at, or nothing while the assistant has no word on any of them. */
+/** What the sessions stand at, or nothing while the assistant has no word on any of them. One that the graph only keeps
+    as one of its project's newest (`kept`) has no line: nothing goes on there. */
 export function catchUpOf({ projects, away }: Pick<Graph, "projects" | "away">, decisions: Decision[], { current, summary, projects: names, accounts }: ShownNotes): CatchUp | undefined {
-  const sessions = new Map(projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).map((session) => [session.key, session]));
+  const sessions = new Map(projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions.filter(({ kept }) => !kept)]).map((session) => [session.key, session]));
   if (![...sessions.keys()].some((key) => accounts[key])) return;
   // What the assistant found is its word, and a stop has a state of its own.
   const needed = new Set(decisions.flatMap(({ session, kind, answering }) => kind === "found" || kind === "stopped" || answering ? [] : [session]));

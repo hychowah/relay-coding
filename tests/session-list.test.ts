@@ -68,3 +68,22 @@ test("looks that overlap read a transcript's latest reply once", async (t) => {
   assert.deepEqual([one, one === two, reads], [await look(), true, 1]);
   assert.ok(one.replyRevision > 0);
 });
+
+test("what the listing leaves out comes as older, the newest first, and is read only when asked", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "session-list-")), now = Date.now(), hour = 3_600_000;
+  t.after(() => rmSync(dir, { recursive: true }));
+  const read: string[] = [], cleanup = new SessionCleanup(dir);
+  const candidates = ([["taken", 1], ["old", 30], ["asked", 10], ["cleaned", 100]] as const).map(([id, age]) => ({ id, lastWriteAt: now - age * hour, look: async (accept: (folder: string) => boolean) => {
+    if (!accept("/a")) return;
+    read.push(id);
+    return { listed: true, row: { id, folder: "/a", title: id, lastWriteAt: now - age * hour, lastEntryAt: now - age * hour, startedAt: 1, replyRevision: 1, activity: id === "asked" ? { running: false, status: "waiting", asking: true } : { running: false, status: "idle" } } };
+  } }));
+  const none = { candidates: async () => ({ candidates: [] }) };
+  const list = createSessionList({ claude: { candidates: async () => ({ candidates }) }, codex: none, antigravity: none, opencode: none } as any, new ConversationPins(dir), new ConversationNames(dir), cleanup, async () => []);
+  cleanup.setDays(3);
+  const { rows, older } = await list.all(({ id }) => id === "taken");
+  assert.deepEqual([rows.map(({ id }) => id), older.map(({ id, folder, lastWriteAt }) => [id, folder, lastWriteAt]), read], [["taken"], [["asked", "/a", now - 10 * hour], ["old", "/a", now - 30 * hour]], ["taken"]], "without what cleanup finished");
+  // A question too old for its agent to look for, which only this read finds again, does not come back.
+  const row = (await older[0]!.read())!;
+  assert.deepEqual([row.id, row.status, row.asking, read], ["asked", "idle", undefined, ["taken", "asked"]]);
+});

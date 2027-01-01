@@ -39,7 +39,7 @@ function world(t: TestContext) {
     notes: async () => ({ ...notes, found: notes.found.filter(({ quote }) => !matters.some((one) => one.quote === quote)) }), settle: (some) => { if (unsaved.settle) throw new Error("The disk is full"); matters.push(...some); } });
   const forYou = list();
   const of = (key: string) => ({ agent: key.split(":")[0] as "claude", id: key.split(":")[1]! });
-  return { stands, cut, undelivered, lead, unsaved, notes, matters, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
+  return { present, stands, cut, undelivered, lead, unsaved, notes, matters, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
     session: (agent = "claude") => `${agent}:${randomUUID()}`,
     question(session: string, at: number, text: string) {
       const id = randomUUID();
@@ -260,6 +260,8 @@ test("what the assistant found is one matter with a question, a reply or a need 
   const { decisions, count } = await w.read();
   assert.deepEqual(decisions.filter(({ kind }) => kind === "found").map(({ id }) => id).sort(), others.sort());
   assert.equal(count, 6);
+  w.stands.set(other, { kept: true });
+  assert.equal((await w.read()).count, 5, "what was found in a session leaves with it, also when it stays as one of its project's newest");
 });
 
 test("a finding does not come back with a question or reply the user just settled, and waits for the next check once they wrote", async (t) => {
@@ -279,6 +281,12 @@ test("a finding does not come back with a question or reply the user just settle
   // The user wrote there after the check that found it: nobody knows yet whether it still holds.
   const found = w.finds(wrote, "Is the parser done now?", { at: 50, userAt: 60 });
   assert.deepEqual(await w.kinds(), []);
+  const unanswered = () => w.forYou.unanswered(w.notes.found).some(({ id }) => id === found);
+  assert.equal(unanswered(), false, "so it holds its project on the graph no longer");
+  w.present.length = 0;
+  await w.read();
+  assert.equal(unanswered(), false, "also once its project left the graph");
+  w.present.push(wrote);
   w.notes.found.at(-1)!.checked = start + 70 * minute;
   assert.deepEqual((await w.read()).decisions.map(({ id }) => id), [found]);
 });

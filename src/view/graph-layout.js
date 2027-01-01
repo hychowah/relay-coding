@@ -19,18 +19,19 @@ export const homeOf = (key) => `home:${key}`;
  * the only memory: what was there keeps its side, its row and its project's order. A new session takes the row farthest from
  * you, a gap closes from the outside, and a project that grows makes way outwards: nothing nearer to you moves, and nothing on
  * the other side. The same input with its own answer as `before` gives the same places. `queue`: the sessions that ask the user, longest wait first; each stands
- * under you, and the place `home:<key>` marks where it goes back to.
+ * under you, and the place `home:<key>` marks where it goes back to. `drops`: by key, where the user put a project,
+ * `{side, above}`: a new one stands on that side and at that end of it, and not where there is most room.
  * `at`: by key {x, y, side, words, project, row?, session?, queued?, home?, from?}; `side` is -1 on your left and 1 on your
  * right, `words` the same for where its name stands beside it, and `from` the place it comes out of and leaves into.
  */
-export function arrange(projects, queue, before) {
+export function arrange(projects, queue, before, drops = new Map()) {
   const known = before?.at ?? new Map(), at = new Map([[YOU, { x: 0, y: 0, you: true }]]);
   const rows = new Map(projects.map((project) => [project.key, rowsIn(project, known)]));
   // How far a project reaches up and down from its ring.
   const up = ({ key }) => (Math.max(0, ...[...rows.get(key).values()].map((row) => -row)) + .5) * ROW;
   const down = ({ key }) => (Math.max(0, ...rows.get(key).values()) + .5) * ROW;
-  const sides = sidesOf(projects, known), ys = new Map();
-  for (const own of [sides.left, sides.right]) stack(own, { up, down, known, ys });
+  const sides = sidesOf(projects, known, drops), ys = new Map();
+  for (const own of [sides.left, sides.right]) stack(own, { up, down, known, ys, drops });
   for (const project of projects) {
     const side = sides.left.includes(project) ? -1 : 1, y = ys.get(project.key);
     const x = side * (540 - (540 - RING) * Math.min(1, Math.abs(y) / 420) ** 2); // the rings bend around you
@@ -66,19 +67,22 @@ function rowsIn({ key, sessions }, known) {
   return new Map([...above.map(({ key }, index) => [key, -1 - index]), ...below.map(({ key }, index) => [key, index])]);
 }
 
-/** A project keeps its side; a new one goes where fewer rows are. */
-function sidesOf(projects, known) {
+/** A project keeps its side; a new one goes where the user dropped it, or else where fewer rows are. */
+function sidesOf(projects, known, drops) {
   const sides = { left: [], right: [] }, rows = (own) => own.reduce((sum, { sessions }) => sum + Math.max(1, sessions.length) + 1, 0);
   for (const project of projects) if (known.has(project.key)) (known.get(project.key).side < 0 ? sides.left : sides.right).push(project);
-  for (const project of projects) if (!known.has(project.key)) (rows(sides.left) <= rows(sides.right) ? sides.left : sides.right).push(project);
+  for (const project of projects) if (!known.has(project.key)) ((drops.has(project.key) ? drops.get(project.key).side < 0 : rows(sides.left) <= rows(sides.right)) ? sides.left : sides.right).push(project);
   return sides;
 }
 
 /** The height of each ring on one side. The project nearest to your own height keeps its place, and the others stand
- * close to it, outwards. A side that was empty stands in the given order, around your height. */
-function stack(own, { up, down, known, ys }) {
+ * close to it, outwards. A side that was empty stands in the given order, around your height,
+ * with those the user dropped at the end where they did. */
+function stack(own, { up, down, known, ys, drops }) {
   const old = own.filter(({ key }) => known.has(key)).sort((a, b) => known.get(a.key).y - known.get(b.key).y);
   if (!old.length) {
+    const end = ({ key }) => drops.has(key) ? (drops.get(key).above ? -1 : 1) : 0;
+    own = [...own].sort((a, b) => end(a) - end(b));
     let y = -Math.round((own.reduce((sum, project) => sum + up(project) + down(project), 0) + GAP * (own.length - 1)) / 2);
     for (const project of own) { ys.set(project.key, y + up(project)); y += up(project) + down(project) + GAP; }
     return;
@@ -92,8 +96,8 @@ function stack(own, { up, down, known, ys }) {
     for (let i = start - 1; i >= 0; i--) ys.set(all[i].key, ys.get(all[i + 1].key) - up(all[i + 1]) - GAP - down(all[i]));
   };
   settle();
-  for (const project of own) if (!known.has(project.key)) { // at the end that is nearer to you
-    if (up(all[0]) - ys.get(all[0].key) < ys.get(all.at(-1).key) + down(all.at(-1))) all.unshift(project); else all.push(project);
+  for (const project of own) if (!known.has(project.key)) { // at the end where it was dropped, or that is nearer to you
+    if (drops.has(project.key) ? drops.get(project.key).above : up(all[0]) - ys.get(all[0].key) < ys.get(all.at(-1).key) + down(all.at(-1))) all.unshift(project); else all.push(project);
     settle();
   }
 }

@@ -139,6 +139,26 @@
 .graph-rest small { display: inline-block; font-size: 13px; color: var(--muted); }
 .graph-rest small::first-letter { text-transform: uppercase; }
 .graph-rest.faded button { opacity: .5; }
+/* A project in the hand (graph-carry.js). The row moves sideways under a finger. */
+.graph-map > .hub, .graph:not(.phone) .graph-rest button { cursor: grab; }
+.graph:not(.phone) .graph-rest button { touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+.carrying, .carrying * { cursor: grabbing !important; }
+.graph [data-carried] > * { opacity: .25; }
+.carry-chip { position: fixed; z-index: 30; left: 0; top: 0; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px 0 11px; border: 1px solid var(--line); border-radius: 19px; background: var(--raised); box-shadow: 0 10px 28px rgb(0 0 0 / .4); font-size: 14px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.carry-chip i, .graph-rest .comes i { flex: none; width: 16px; height: 16px; border: 2px solid var(--resting); border-radius: 50%; background: radial-gradient(circle, var(--resting) 3px, transparent 3.5px); }
+.carry-chip small { font-size: 13px; font-weight: 500; color: var(--waiting); }
+.carry-chip.back { opacity: 0; }
+.carry-ghost { position: absolute; z-index: 1; left: 0; top: 0; pointer-events: none; }
+.carry-ghost .spot { position: absolute; border: 2px dashed var(--accent); border-radius: 50%; translate: -50% -50%; }
+.carry-ghost .spot.small { border-width: 1.5px; opacity: .7; }
+.carry-ghost .says { position: absolute; font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--accent); text-shadow: 0 0 6px var(--bg); }
+.graph-rest.takes { background: color-mix(in srgb, var(--accent) 5%, var(--bg)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, var(--bg)); }
+.graph-rest.takes.over { background: color-mix(in srgb, var(--accent) 13%, var(--bg)); box-shadow: inset 0 2px 0 var(--accent); }
+.graph-rest.refuses .scrolls { opacity: .4; }
+.graph-rest .comes { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 10px; border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, transparent); border-radius: 10px; white-space: nowrap; }
+.graph-rest.takes:not(.over) .comes { opacity: .6; }
+.graph-rest .comes i { border: 2px dashed var(--accent); background: none; }
+.graph-rest .comes small { color: var(--accent); }
 /* Its ring is still on the way. */
 .graph-rest [data-landing] > * { opacity: 0; }
 
@@ -206,6 +226,9 @@
 .overlay-head p { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; color: var(--muted); }
  .graph button.link { padding: 0; border: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .overlay-head > p { width: 100%; margin: 0; }
+.overlay-head .move-project { margin-top: 4px; }
+.move-project button { min-height: 38px; color: var(--text); }
+.graph.phone .move-project button { min-height: 44px; }
 .runs-with { min-width: 0; color: var(--text); overflow-wrap: anywhere; }
 .runs-with.unknown { color: inherit; }
 /* What Finish asks first, under the heading. */
@@ -454,6 +477,7 @@
   /* The script (graph-motion.js) writes these buttons' `translate`, `scale` and `opacity` for every frame. */
   .graph-canvas > button, .graph-rest button { transition-property: background-color, color, border-color; }
   .graph-rest .words { transition: opacity .3s; }
+  .carry-chip.back { transition: translate .18s var(--ease-out), opacity .18s; }
   .graph-map .node[data-words="left"] .node-label { animation: words-left .45s var(--ease-out); }
   .graph-map .node[data-words="right"] .node-label { animation: words-right .45s var(--ease-out); }
   .graph-map .hub-dot.took { animation: graph-took .6s .3s var(--ease-out); }

@@ -16,6 +16,7 @@ test("each session has one state, worked out from what the app knows", () => {
   assert.deepEqual(states([session("asks", "asking"), session("halted", "halted"), session("later", "later"), session("handed", "waiting", { stage: "handed-back" }), session("reviewed", "working", { stage: "in-review" }),
     session("works", "working", { stage: "fixing-findings" }), session("told", "waiting"), session("idle", "idle"), session("sleeps", "asleep"), session("merged", "merged"), session("closed", "closed")]),
   { asks: "needs", halted: "stopped", later: "stopped", handed: "nearly", reviewed: "nearly", works: "moving", told: "waiting", idle: "waiting", sleeps: "waiting", merged: "done", closed: "done" });
+  assert.deepEqual(states([session("idle", "idle"), session("kept", "asleep", { kept: true })]), { idle: "waiting" }, "one that only stays as one of its project's newest has no line");
 });
 
 test("a decision the app knows makes its session need the user; what the assistant found, a stop and an answer on its way do not", () => {

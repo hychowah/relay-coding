@@ -29,6 +29,6 @@ function Field({ hours, saved, close }) {
     <label>Hide after <input ...${field} min="1" max="720" required inputmode="numeric" aria-label="Hours without a message" defaultValue=${hours} readOnly=${saving} /> h</label>
     <button type="button" class="primary" disabled=${saving} onClick=${submit}>Save</button>
     <button type="button" class="ghost" disabled=${saving} onClick=${close}>Cancel</button>
-    ${error ? html`<p class="error" role="alert">${error}</p>` : html`<p class="quiet">Working, asking and stopped sessions always stay.</p>`}
+    ${error ? html`<p class="error" role="alert">${error}</p>` : html`<p class="quiet">Working, asking, stopped and a project’s two newest stay.</p>`}
   </div>`;
 }

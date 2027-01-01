@@ -7,6 +7,7 @@ import { useMemo } from './preact.js';
 import { showStatus } from './drafts.js';
 import { arrange, crosses, homeOf, lanesOf, YOU } from './graph-layout.js';
 import { GraphMap } from './graph-map.js';
+import { Ghost } from './graph-carry.js';
 import { GraphLanes } from './graph-lanes.js';
 import { StageBar } from './change-progress.js';
 import { Overlay } from './session-overlay.js';
@@ -35,8 +36,8 @@ let arranged = null, laned = null; // on a computer and on a phone
 const ROW = { phone: 48, computer: 56 };
 /** Whether a reading says who rests: with all of the mailbox, and what every agent runs. */
 const surely = (graph) => !graph.incomplete && !graph.warning;
-/** The projects that stand there, as the server says: those off the graph with an orchestrator. */
-const atRest = (graph) => (graph?.quiet ?? []).filter(({ restedAt }) => restedAt !== undefined);
+/** The projects that stand there, as the server says. */
+const atRest = (graph) => (graph?.quiet ?? []).filter(({ rests }) => rests);
 
 /** The line under a session's name. `line` names whom it waits for. */
 function saying(session, names, failed) {
@@ -50,9 +51,10 @@ function saying(session, names, failed) {
   if (state === 'waiting') return session.waitsFor ? `Waiting for ${names.get(session.waitsFor) ?? session.waitsForName ?? 'another session'}` : 'Told to wait';
   return report?.now || lastReply || (state === 'working' ? 'Working' : 'Idle');
 }
+const waitingFor = (count) => `${count} message${count === 1 ? '' : 's'} waiting`;
 function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
   if (takeover) return takeover.needsUser ? titleOf(takeover) : orchestrator?.state === 'asking' ? 'Asks you' : takeover.from ? 'Handing over' : 'Starting an orchestrator';
-  if (!orchestrator) return messagesWaiting ? `No orchestrator, ${messagesWaiting} message${messagesWaiting === 1 ? '' : 's'} waiting` : 'No orchestrator';
+  if (!orchestrator) return messagesWaiting ? `No orchestrator, ${waitingFor(messagesWaiting)}` : 'No orchestrator';
   const { state, since: at, report } = orchestrator;
   return state === 'asking' ? 'Asks you' : state === 'halted' ? `Stopped ${since(at)}, owes a reply` : state === 'working' ? report?.now || (reviews ? 'Dealing with a message' : 'Working')
     : state === 'later' ? 'Stopped, back tomorrow' : state === 'closed' ? 'Closed' : 'Asleep';
@@ -64,13 +66,13 @@ function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
  * go before a reading says so. `startIn` and `write` are the overlay's. `onRead` hears each reading, for the settings in the header. `children` is a panel of main.js's own over the graph. All are main.js's. */
 export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, write, startIn, onRead, children }) {
   const [read, setGraph] = useState(null), { held } = useHeld(), graph = useMemo(() => read && without(read, leaving, held), [read, leaving, held]), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
-  const load = useRef(null);
+  const load = useRef(null), latest = useRef(null);
   load.current ??= oneAtATime(async () => {
     const { ok, body } = await api('/api/graph', undefined, AbortSignal.timeout(READ_LIMIT));
     if (ok) {
       // A stop seen while a card shows the session's draft keeps it, also when this reading takes the card away.
       if (!body.warning) for (const { orchestrator, sessions } of body.projects) for (const session of [orchestrator, ...sessions]) if (session) showStatus(pathOf(session), session.status);
-      setGraph(body); onRead(body); setError(''); setStamp((count) => count + 1);
+      latest.current = body; setGraph(body); onRead(body); setError(''); setStamp((count) => count + 1);
     } else setError(body.error || 'The graph could not be read.');
   });
   useEffect(() => {
@@ -79,6 +81,23 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     const timer = setInterval(() => { if (!document.hidden) load.current(); }, REFRESH);
     return () => { release(); clearInterval(timer); };
   }, []);
+  // Puts a project on the graph (`up`) or in the row (`down`), by a drag or its panel's button. `dropped`: by key, where a drag let go of
+  // one that no reading has there yet.
+  // `moved`: what the last move came to, where that is not what the user asked for. It stays until the next move or Close.
+  const dropped = useRef(new Map()), [moved, setMoved] = useState();
+  const moveProject = useRef(async (key, place, drop) => {
+    setMoved();
+    const workspace = latest.current.workspaces.find((one) => one.key === key);
+    if (!workspace) return; // gone since a move that failed
+    const { name, project } = workspace;
+    if (drop) dropped.current.set(key, drop); else dropped.current.delete(key);
+    const { ok, body } = await api('/api/graph/place', { project, place });
+    if (ok) await load.current();
+    const stays = place === 'down' && latest.current.projects.find((one) => one.key === key)?.stays;
+    if (ok && !stays) return;
+    if (dropped.current.get(key) === drop) dropped.current.delete(key);
+    setMoved(ok ? { says: `${name} goes to the row later: ${stays}.` } : { says: `${name}: ${body.error || 'It could not be moved.'}`, again: () => moveProject(key, place, drop) });
+  }).current;
   const news = useNews(read, panel), [opened, setOpened] = useState(), [answered, setAnswered] = useState(); // the id of the question whose answer the graph shows
   const asking = panel?.kind === 'you' && !!panel.ask, talk = useTalk(asking, stamp)
   const space = useRef(null), [size, setSize] = useState(null), [hidden, setHidden] = useState(document.hidden);
@@ -132,7 +151,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
   // Beside every panel but Chat and the catch-up the graph on a computer stays in use.
   const points = asking ? talk.state?.talk.find(({ id }) => id === answered)?.answer?.points : undefined, step = phone && points?.[panel.shows] ? panel.shows : undefined;
   const covered = !!children || !!panel && step === undefined && (phone || (panel.kind === 'session' && panel.tab === 'chat') || catching);
-  const drawing = { graph, size, names, sessions, picked, panel, app, rests, opened: panel?.kind === 'you' && !panel.ask && opened, points, step };
+  const drawing = { graph, size, names, sessions, picked, panel, app, rests, opened: panel?.kind === 'you' && !panel.ask && opened, points, step, dropped, moveProject };
   return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}" style=${{ '--foot': `${rests.length ? ROW[phone ? 'phone' : 'computer'] : 0}px` }}>
     ${(error || graph?.notice || graph?.warning) && html`<div class="graph-notes">
       ${error && html`<p class="error" role="status">${error} <button type="button" onClick=${load.current}>Try again</button></p>`}
@@ -145,10 +164,12 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} app=${app} phone inert=${!!panel || !!children} />`}
     ${step !== undefined && html`<${TalkSteps} points=${points} at=${step} app=${app} />`}
-    ${panel && graph && step === undefined && html`<${Overlay} panel=${panel} catching=${catching} opens=${setOpened} talk=${talk} answered=${answered} shows=${setAnswered} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
+    ${panel && graph && step === undefined && html`<${Overlay} panel=${panel} catching=${catching} opens=${setOpened} talk=${talk} answered=${answered} shows=${setAnswered} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} moveProject=${moveProject} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
-    <div class="graph-dock"><${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
+    <div class="graph-dock">${moved && html`<div class="finished-notes"><div class="finished-note" role=${moved.again ? 'alert' : 'status'}><span>${moved.says}</span>
+        ${moved.again && html`<button type="button" class="ghost" onClick=${moved.again}>Try again</button>`}<button type="button" class="ghost" onClick=${() => setMoved()}>Close</button></div></div>`}
+      <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
       ${!panel && html`<${HeldNotes} />`}
       ${!panel && !children && graph && html`<${GraphNote} graph=${graph} news=${news} sessions=${sessions} app=${app} stamp=${stamp} />`}</div>
   </div>`;
@@ -184,21 +205,31 @@ function queueOf(graph, sessions, before) {
 
 /** The graph on a computer: a map, where a session with a question comes to you. */
 function Desk(props) {
-  const { graph, size, sessions, panel, picked, app, rests } = props;
-  const { at, queue, asked } = useMemo(() => {
+  const { graph, size, sessions, panel, picked, app, rests, dropped, moveProject } = props, [carried, setCarried] = useState(null);
+  const { at, queue, asked, drops } = useMemo(() => {
+    // What the user let go of counts in the first reading that has it where they put it.
+    const drops = new Map([...dropped.current].filter(([key, { up }]) => (up ? graph.projects : atRest(graph)).some((project) => project.key === key)));
+    for (const key of drops.keys()) dropped.current.delete(key);
     const { queue, asked, led } = queueOf(graph, sessions, arranged);
-    arranged = { ...arrange(graph.projects, queue, arranged), queue, led };
-    return { at: arranged.at, queue, asked };
+    arranged = { ...arrange(graph.projects, queue, arranged, drops), queue, led };
+    return { at: arranged.at, queue, asked, drops };
   }, [graph]);
   const { lines, ends, beside, asks } = drawingOf(props, at, queue);
   const asking = asks.map((key) => ({ key, name: sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name }));
   const clear = !panel ? [] : panel.kind === 'you' ? [YOU, ...ends] : panel.kind === 'project' ? [panel.key] : panel.kind === 'pair' ? ends : [picked, ...ends].filter(Boolean);
-  return html`<${GraphMap} at=${at} lines=${lines} size=${size} asking=${asking} aside=${panel ? PANEL : 0} clear=${clear}
+  const carry = { graph, foot: ROW.computer, set: setCarried, drop: (drop) => moveProject(drop.key, drop.up ? 'up' : 'down', drop),
+    /** Where a project from the row would stand: its ring and as many sessions as it brings. */
+    preview({ key, brings = 0 }, side, above) {
+      const sessions = Array.from({ length: brings }, (_, index) => ({ key: `${key}|${index}` })), { at } = arrange([...graph.projects, { key, sessions }], queue, arranged, new Map([[key, { side, above }]]));
+      return { ring: at.get(key), sessions: sessions.map((session) => at.get(session.key)) };
+    } };
+  return html`<${GraphMap} carry=${carry} drops=${drops} at=${at} lines=${lines} size=${size} asking=${asking} aside=${panel ? PANEL : 0} clear=${clear}
       foot=${rests.length ? ROW.computer : 0} sure=${surely(graph)} onBackground=${() => { if (panel) app.pick(null); }}>
     <${Places} ...${props} at=${at} queue=${queue} asked=${asked} ends=${ends} beside=${beside} />
     <svg>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} />`)}</svg>
   </${GraphMap}>
-  <${Rest} ...${props} height=${ROW.computer} />`;
+  <${Ghost} carried=${carried} />
+  <${Rest} ...${props} height=${ROW.computer} carried=${carried} />`;
 }
 
 /** The graph on a phone, upright in lanes. */
@@ -219,13 +250,15 @@ function Lanes(props) {
 }
 
 /** The projects at rest, in a row under the graph: a small ring each, the name and when it was last active. `asks`: a line
- * to you passes it. */
-function Rest({ rests, height, panel, picked, asks, app }) {
+ * to you passes it. `carried`: what is in the hand, which has a place here while it comes from the map. */
+function Rest({ graph, rests, height, panel, picked, asks, app, carried }) {
   // With a mouse alone nothing else scrolls it, and a turned wheel over it is not meant for the map.
   const turn = (event) => { if (event.ctrlKey || event.shiftKey || !event.deltaY) return; event.preventDefault(); event.currentTarget.scrollLeft += event.deltaY; };
-  return rests.length > 0 && html`<div class="graph-rest ${asks ? 'passed' : ''} ${panel && !rests.some(({ key }) => key === picked) ? 'faded' : ''}" style=${{ height: `${height}px` }} role="group" aria-label="Projects at rest"><div class="scrolls" onWheel=${turn}><div>
-    ${rests.map(({ key, name, orchestrator, restedAt }) => html`<button type="button" key=${key} data-place=${key} aria-current=${panel && key === picked ? 'true' : undefined}
-      onClick=${() => app.pick({ kind: 'session', tab: 'summary' }, orchestrator.conversation)}><span data-ring></span><span class="words"><strong title=${name}>${name}</strong><small>${lastActive(restedAt)}</small></span></button>`)}</div></div></div>`;
+  const comes = carried && !carried.up, order = new Map(graph.workspaces.map(({ key }, index) => [key, index]));
+  const items = comes && !carried.why ? [...rests, { key: carried.key, name: carried.name, comes }].sort((a, b) => order.get(a.key) - order.get(b.key)) : rests;
+  return (rests.length > 0 || comes) && html`<div class="graph-rest ${comes ? carried.why ? 'refuses' : 'takes' : ''} ${comes && carried.over ? 'over' : ''} ${asks ? 'passed' : ''} ${panel && !rests.some(({ key }) => key === picked) ? 'faded' : ''}" style=${{ height: `${height}px` }} role="group" aria-label="Projects at rest"><div class="scrolls" onWheel=${turn}><div>
+    ${items.map(({ key, name, orchestrator, restedAt, messagesWaiting, comes }) => comes ? html`<span key="comes" class="comes"><i></i><strong>${name}</strong><small>Rests here</small></span>` : html`<button type="button" key=${key} data-place=${key} aria-current=${panel && key === picked ? 'true' : undefined}
+      onClick=${() => orchestrator ? app.pick({ kind: 'session', tab: 'summary' }, orchestrator.conversation) : app.pick({ kind: 'project', key, name })}><span data-ring></span><span class="words"><strong title=${name}>${name}</strong><small>${messagesWaiting ? waitingFor(messagesWaiting) : restedAt === undefined ? 'No orchestrator' : lastActive(restedAt)}</small></span></button>`)}</div></div></div>`;
 }
 
 /** Whether something picked leaves this place dim: it and what it touches stay bright. */

@@ -88,13 +88,15 @@ export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists
 }
 
 /**
- * The projects the user hides, from the folders that were saved. A separate Git folder saved from the time when a
- * project went by it hides nothing: the user hid what that name said, and not the project.
+ * What the user chose for projects, by project, from the folders it was saved under. A separate Git folder saved from the
+ * time when a project went by it says nothing: the user chose for what that name said, and not for the project.
  */
-export function hiddenIn(saved: ReadonlySet<string>, { projects }: Places): ReadonlySet<string> {
+export function chosenIn<T>(saved: Iterable<readonly [string, T]>, { projects }: Places): Map<string, T> {
   const byFolder = new Map(projects.map(({ path, folder }) => [folder, path])), separate = new Set(projects.flatMap(({ path, folder }) => path === folder ? [] : [path]));
-  return new Set([...saved].filter((folder) => !separate.has(folder)).map((folder) => byFolder.get(folder) ?? folder));
+  return new Map([...saved].filter(([folder]) => !separate.has(folder)).map(([folder, choice]) => [byFolder.get(folder) ?? folder, choice]));
 }
+/** The projects the user hides, from the folders that were saved. */
+export const hiddenIn = (saved: ReadonlySet<string>, places: Places): ReadonlySet<string> => new Set(chosenIn([...saved].map((folder) => [folder, true] as const), places).keys());
 
 /** A project's name: a workspace's, or else its folder's. */
 export const namesOf = ({ projects }: Places) => {

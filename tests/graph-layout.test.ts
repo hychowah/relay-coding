@@ -120,3 +120,10 @@ test("on a phone a project that comes up takes the top, and the others keep thei
   assert.deepEqual(lanesOf([b, a, c], size, more).order, more.order);
   assert.deepEqual(lanesOf([a, b], size, more).order, first.order);
 });
+
+test("projects dropped on a side stand there, at the end of it where they were dropped, also on an empty side", () => {
+  const [other, low, high] = projects(1, 1, 1) as [Project, Project, Project], left = arrange([other], []), was = left.at.get(other.key);
+  const drops = new Map([[low.key, { side: -was.side, above: false }], [high.key, { side: -was.side, above: true }]]), { at } = arrange([other, low, high], [], left, drops);
+  assert.deepEqual([at.get(low.key).side, at.get(high.key).side], [-was.side, -was.side]);
+  assert.ok(at.get(high.key).y < at.get(low.key).y);
+});

@@ -23,11 +23,11 @@ const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt', 'held'];
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `catching`: You shows the catch-up. `opens` hears which decision is open in You, `talk` is the conversation with the assistant (`useTalk`), `answered` the id of the question whose answer the graph shows there and `shows` changes that. `startIn(key)`: the workspace a session of that project can start in, if one can. `write(panel)` draws the open
+ * key, and `found` the picked one. `catching`: You shows the catch-up. `opens` hears which decision is open in You, `talk` is the conversation with the assistant (`useTalk`), `answered` the id of the question whose answer the graph shows there and `shows` changes that. `startIn(key)`: the workspace a session of that project can start in, if one can. `moveProject(key, place)` puts a project on the graph or in the row. `write(panel)` draws the open
  * session's message box for a panel (composer.js). `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ panel, catching, opens, talk, answered, shows, open, graph, names, sessions, found, startIn, stamp, snapshot, chat, write, app, style }) {
+export function Overlay({ panel, catching, opens, talk, answered, shows, open, graph, names, sessions, found, startIn, moveProject, stamp, snapshot, chat, write, app, style }) {
   const { phone } = app;
   const box = useRef(null), asking = panel.kind === 'you' && !!panel.ask;
   useEscape(() => app.pick(null));
@@ -68,7 +68,7 @@ export function Overlay({ panel, catching, opens, talk, answered, shows, open, g
       <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
     foot = graph.asks && html`<${AskBox} key="ask" sessions=${sessions} app=${app} />`;
   } else if (panel.kind === 'project') {
-    const project = graph.projects.find(({ key }) => key === panel.key), waits = project?.messagesWaiting;
+    const project = graph.projects.find(({ key }) => key === panel.key), waits = (project ?? graph.quiet.find(({ key }) => key === panel.key))?.messagesWaiting;
     title = project?.name ?? panel.name;
     sub = !project ? 'Not on the graph now' : project.takeover || project.orchestrator ? 'Orchestrator' : 'No orchestrator';
     body = html`<div class="overlay-body">${waits && html`<p>${waits === 1 ? 'One message waits' : `${waits} messages wait`} for its next orchestrator.</p>`}
@@ -102,9 +102,9 @@ export function Overlay({ panel, catching, opens, talk, answered, shows, open, g
   const about = html`<p class="overlay-about"><span>${sub}</span>
     ${runs && html`<span class=${runs.known ? 'runs-with' : 'runs-with unknown'}>${runs.line}</span>`}
     ${panel.kind === 'session' && html`<button type="button" class="link" onClick=${() => app.chooseView('workspace')}>Open in Workspace</button>`}
-    ${graph.asks && panel.kind === 'session' && found && sessions.has(found.session.key) && html`<button type="button" class="link" onClick=${() => app.pick({ kind: 'you', ask: true, about: found.session.key })}>Ask the assistant</button>`}
+    ${graph.asks && panel.kind === 'session' && found && !found.session.kept && sessions.has(found.session.key) && html`<button type="button" class="link" onClick=${() => app.pick({ kind: 'you', ask: true, about: found.session.key })}>Ask the assistant</button>`}
     ${place && html`<button type="button" class="link" onClick=${() => app.newInGraph(place)}>New session</button>`}
-    ${finish.link}</p>`;
+    ${finish.link}</p>${lead && html`<${MoveProject} graph=${graph} of=${lead} move=${moveProject} />`}`;
   return html`<div class="overlay-veil ${chatting || wide ? 'dim' : ''}" aria-hidden="true" onClick=${() => app.pick(null)}></div>
     <div class="overlay-place ${chatting ? 'whole' : wide ? 'wide' : ''}" style=${chatting || wide ? undefined : style}>
       <section class="overlay" ref=${box} role="dialog" aria-label=${title} tabindex="-1">
@@ -123,6 +123,14 @@ export function Overlay({ panel, catching, opens, talk, answered, shows, open, g
         ${foot}
       </section>
     </div>`;
+}
+
+/** The same as dragging the project (graph-carry.js), for the keyboard and a phone. */
+function MoveProject({ graph, of, move }) {
+  const project = graph.projects.find(({ key }) => key === of);
+  if (project?.stays) return html`<p class="move-project quiet">On the graph: ${project.stays}</p>`;
+  if (!project && !graph.quiet.some(({ key }) => key === of)) return '';
+  return html`<p class="move-project"><button type="button" onClick=${() => move(of, project ? 'down' : 'up')}>${project ? '↓ Move down to the row' : '↑ Move up to the graph'}</button></p>`;
 }
 
 /** Whether `title` has the words of `name` in it, however they are joined. */

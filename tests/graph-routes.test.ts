@@ -107,7 +107,7 @@ test("the user's hours decide what the graph shows, from the last message, and a
   store.conversation(agyId, { title: "Old", workspace: repo });
   store.steps(agyId, agyLines().map((step) => ({ ...step, created_at: timestamp })), Date.now());
   transcript(dir, "codex", codexId, [...codexLines(codexId), { type: "event_msg", payload: { type: "task_complete" } }].map((line) => ({ ...line, timestamp })), Date.now() - hour);
-  const shown = async () => { const { projects, hideAfterHours } = await graph(); return [hideAfterHours, projects.flatMap(({ sessions }: any) => sessions.map(({ conversation }: any) => conversation.id)).sort()]; };
+  const shown = async () => { const { projects, hideAfterHours } = await graph(); return [hideAfterHours, projects.flatMap(({ sessions }: any) => sessions.flatMap(({ conversation, kept }: any) => kept ? [] : [conversation.id])).sort()]; };
   const ids = (...sessions: { id: string }[]) => sessions.map(({ id }) => id).sort();
   assert.deepEqual(await shown(), [24, ids(fresh, day, stopped, other)]);
   assert.equal((await post(path, { hours: 5 })).status, 200);
@@ -180,6 +180,42 @@ test("the workspaces the user hides are off the graph for every screen, and are 
     restart();
     assert.deepEqual((await shown())[1], [], "a file that cannot be read hides nothing and stops nothing");
   }
+});
+
+test("a project that only a finished session with an open question keeps on the graph shows its newest too", async (t) => {
+  const { claude, repo, db, graph, post } = await graphed(t), finished = claude(repo, 96 * hour), newer = claude(repo, 48 * hour);
+  assert.equal((await post("/api/session-cleanup", { days: 3 })).status, 200);
+  askUser(db, finished.side, { question: "Which?", choices: [] });
+  const { projects } = await graph();
+  assert.deepEqual(projects.flatMap(({ sessions }: any) => sessions.map(({ conversation, kept }: any) => [conversation.id, !!kept])).sort(), [[finished.id, false], [newer.id, true]].sort());
+});
+
+test("where the user puts a project holds for every screen and over a restart, until they put it elsewhere", async (t) => {
+  const { claude, repo, db, dir, graph, post, restart } = await graphed(t), path = "/api/graph/place", notes = "/srv/example/notes";
+  const old = [200, 300, 400].map((age) => claude(repo, age * hour)), put = (project: unknown, place: unknown, headers = {}) => post(path, { project, place }, headers);
+  claude(notes, hour);
+  const stands = async () => { const { projects, quiet } = await graph(); return [projects.map(({ name, sessions }: any) => [name, sessions.length]), quiet.filter(({ rests }: any) => rests).map(({ name, brings }: any) => [name, brings])]; };
+  assert.deepEqual(await stands(), [[["Notes site", 1]], []]);
+  assert.deepEqual([(await put(repo, "up")).status, (await put(notes, "down")).status], [200, 200]);
+  const moved = [[["Repo", 2]], [["Notes site", 1]]];
+  assert.deepEqual(await stands(), moved);
+  const { sessions } = (await graph()).projects[0];
+  assert.deepEqual(sessions.map(({ conversation, kept }: any) => [conversation.id, kept]).sort(), old.slice(0, 2).map(({ id }) => [id, true]).sort(), "its two newest, of any age");
+  restart();
+  assert.deepEqual(await stands(), moved);
+  // What needs the user comes up by itself, and goes back after that.
+  const asks = claude(notes, hour), question = askUser(db, asks.side, { question: "Which?", choices: [] });
+  assert.deepEqual([(await stands())[1], (await graph()).projects.find(({ name }: any) => name === "Notes site").stays], [[], "a session there asks you"]);
+  assert.equal((await post("/api/for-you/dismiss", { id: question })).status, 200);
+  assert.deepEqual((await stands())[1], [["Notes site", 2]]);
+  for (const [project, place] of [[undefined, "up"], ["notes", "up"], [`/${"x".repeat(4096)}`, "up"], [notes, undefined], [notes, "left"], [notes, true], [[notes], "up"]]) {
+    const refused = await put(project, place);
+    assert.deepEqual([refused.status, (await refused.json()).error], [400, "Choose a workspace, and whether it goes up or down."]);
+  }
+  assert.equal((await put(notes, "up", { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  mkdirSync(join(dir, "data", "graph-places.json.tmp"));
+  const failed = await put(notes, "up");
+  assert.deepEqual([failed.status, (await failed.json()).error, (await stands())[1]], [500, "Where you put it could not be saved.", [["Notes site", 2]]]);
 });
 
 test("a session under Finished in the sidebar is not in the graph, at once and until something brings it back", async (t) => {

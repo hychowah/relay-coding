@@ -51,6 +51,11 @@ export const canFinish = (activity: SessionActivity) => activity.status === "idl
     transcript, unlike the rest. */
 export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryAt"> & Pick<SessionActivity, "needsFolder"> & { uncertain: boolean; finished: boolean; firstPrompt?: FirstPrompt };
 
+type Conversation = { agent: Agent; id: string; folder: string };
+/** One that `all` left out, by what is known without its transcript. `read` opens that. Its row never asks: what needs the
+    user is in the listing anyway, and a question that its agent no longer looks for, because it is too old, does not come back. */
+export interface OlderConversation extends Conversation { lastWriteAt: number; read(): Promise<FullRow | undefined> }
+
 /**
  * The two listings over the same candidates.
  *
@@ -62,7 +67,8 @@ export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryA
  * runs; otherwise it takes no place in either list.
  *
  * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
- * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order.
+ * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order. `older` has the
+ * rest, the newest write first, without what cleanup finished, which a read would only confirm.
  *
  * The page assistant's sessions, those in `assistantFolder`, count nowhere; the sidebar shows the newest one, under one name.
  */
@@ -87,35 +93,44 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
     return { days: cleanup.days, of({ agent, candidate: { id, lastWriteAt }, warning }: Answer) {
       const at = cleanup.restsSince(agent, id, lastWriteAt), finishesAt = cleanup.finishesAt(agent, id, lastWriteAt, pins.has(agent, id));
       const revision = warning ? undefined : cleanup.choice(agent, id)?.finishedAtByte;
-      return { at, byHand: revision !== undefined,
+      const cleaned = !warning && finishesAt <= now;
+      return { at, byHand: revision !== undefined, cleaned,
         /** How the looked-at row is finished, if it is. A newer message ends a finish by hand. */
         async how(row: Row, messages: { since(after: number): Promise<boolean> } | undefined): Promise<"hand" | "cleanup" | undefined> {
           if (!canFinish(row)) return;
           if (revision !== undefined && messages && !await messages.since(revision).catch(() => true)) return "hand";
           // Only a conversation that still runs asks past this time (reply-questions.ts), and one whose agent cannot say
           // what runs may do so.
-          if (!row.asking && !row.held && !warning && finishesAt <= now) return "cleanup";
+          if (!row.asking && !row.held && cleaned) return "cleanup";
         } };
     } };
   }
-  async function all(wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) {
-    const answers = await gather(), rows: FullRow[] = [], { of } = finishing();
+  async function all(wanted: (conversation: Conversation & { lastWriteAt: number }) => boolean) {
+    const answers = await gather(), rows: FullRow[] = [], older: OlderConversation[] = [], { of } = finishing();
     // One conversation can have files in two folders; the newest is the one it goes on in.
-    const newest = new Map<string, number>();
-    for (const { agent, candidates } of answers) for (const { id, lastWriteAt } of candidates) newest.set(`${agent}:${id}`, Math.max(lastWriteAt, newest.get(`${agent}:${id}`) ?? 0));
+    const latest = new Map<string, number>();
+    for (const { agent, candidates } of answers) for (const { id, lastWriteAt } of candidates) latest.set(`${agent}:${id}`, Math.max(lastWriteAt, latest.get(`${agent}:${id}`) ?? 0));
     for (const { agent, candidates, warning } of answers) for (const candidate of candidates) {
       const { id, lastWriteAt, look } = candidate;
-      if (newest.get(`${agent}:${id}`) !== lastWriteAt) continue;
-      newest.delete(`${agent}:${id}`);
-      let looked = await look((folder) => folder !== assistantFolder && wanted({ agent, id, folder, lastWriteAt }));
-      if (looked?.row.folder === assistantFolder) continue;
+      if (latest.get(`${agent}:${id}`) !== lastWriteAt) continue;
+      latest.delete(`${agent}:${id}`);
+      const ends = of({ agent, candidate, warning });
+      let at: string | undefined;
+      let looked = await look((folder) => { at = folder; return folder !== assistantFolder && wanted({ agent, id, folder, lastWriteAt }); });
+      if (at === undefined || at === assistantFolder) continue;
+      const taken = async ({ row: found, messages }: NonNullable<typeof looked>): Promise<FullRow> => {
+        const row = rowOf(agent, found), finished = !!await ends.how(row, messages);
+        return { ...row, startedAt: found.startedAt, lastReply: found.lastReply, lastEntryAt: found.lastEntryAt, uncertain: !!warning, finished, ...(found.activity.needsFolder ? { needsFolder: true as const } : {}), firstPrompt: messages?.firstPrompt };
+      };
       // A row it did not list has no reply, so one that shows all the same is looked at again.
       if (looked && !looked.listed && live(rowOf(agent, looked.row))) looked = await look(() => true);
-      if (!looked?.listed) continue;
-      const row = rowOf(agent, looked.row), finished = !!await of({ agent, candidate, warning }).how(row, looked.messages);
-      rows.push({ ...row, startedAt: looked.row.startedAt, lastReply: looked.row.lastReply, lastEntryAt: looked.row.lastEntryAt, uncertain: !!warning, finished, ...(looked.row.activity.needsFolder ? { needsFolder: true as const } : {}), firstPrompt: looked.messages?.firstPrompt });
+      if (looked?.listed) rows.push(await taken(looked));
+      else if (!ends.cleaned) older.push({ agent, id, folder: at, lastWriteAt, read: async () => {
+        const again = await look(() => true), row = again?.listed ? await taken(again) : undefined;
+        return row && needsUser(row) ? { ...row, status: "idle", asking: undefined, asked: undefined, held: undefined } : row;
+      } });
     }
-    return { rows, warning: warningOf(answers) };
+    return { rows, older: older.sort((a, b) => b.lastWriteAt - a.lastWriteAt), warning: warningOf(answers) };
   }
   async function sidebar(accept: (folder: string) => boolean = () => true, leaveEnded: (agent: Agent, id: string) => boolean = () => false) {
     const answers = await gather();

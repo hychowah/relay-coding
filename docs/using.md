@@ -92,7 +92,7 @@ sidebar no longer has room for), is not in the graph and does not count, until s
 One under **Finished** that still asks you something through the mailbox stays until you answer or dismiss the question
 (**Mark as finished** in the graph dismisses it), and one that needs another project until both sessions are told, you
 dismiss it, or it takes the need out of its status before you asked. A finished orchestrator
-keeps its ring only while another session, a start or a handover keeps its project there, and never shows as stopped.
+keeps its ring only while another session, a start, a handover or your own move keeps its project there, and never shows as stopped.
 Otherwise its project is at rest (below), from where it opens.
 
 **Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
@@ -102,18 +102,33 @@ after your number, whichever comes first, counted from the merge or from when yo
 after its merge, or its orchestrator sends it a new brief, that is new work: it no longer says Merged, and at rest it
 stays for your number of hours after its last message, like any other. A goodbye after the merge or an answer to another
 session is no new work. A session that works, asks you something or shows as stopped always stays, so
-the number on **Graph** does not change. A question you dismissed keeps no session here. An orchestrator
-keeps its ring for as long as its project shows. A project leaves with the last session, unless its orchestrator still has something to do;
-one with an orchestrator then goes to the row of projects at rest. When nothing is left and nothing rests, the graph says so, and **See the quiet projects** opens **You**,
+the number on **Graph** does not change. A question you dismissed keeps no session here. A project on the graph also shows
+at least its two newest sessions, however old; a session that you marked as finished, or that automatic cleanup finished, is
+not among them, and neither is an orchestrator. **Catch up** and the page assistant leave out the ones that are there only for that. An orchestrator
+keeps its ring for as long as its project shows. A project leaves when its last session would leave by the hours, and the two newest do not keep it, unless its orchestrator
+still has something to do or you put it on the graph yourself (below); one with an orchestrator then goes to the row of projects at rest. When nothing is left and nothing rests, the graph says so, and **See the quiet projects** opens **You**,
 where the projects that can get an orchestrator are listed.
 
-**Projects at rest** stand in a row at the bottom of the graph, on a phone above **You**: a small ring, the name and when the orchestrator was last active.
-A project is there when it has an orchestrator, no session on the graph, and its orchestrator has nothing to do. One whose orchestrator's session is not found here is only under **Quiet projects**. An orchestrator has something to do while it works, asks you,
+**Projects at rest** stand in a row at the bottom of the graph, on a phone above **You**: a small ring, the name and when the orchestrator, or without one its newest session, was last active.
+A project is there when you moved it there, or when it has an orchestrator with nothing to do and no session that shows by the hours. One whose orchestrator's session is not found here is only under **Quiet projects**, unless you moved it down. An orchestrator has something to do while it works, asks you,
 stopped before it finished, still owes a reply (also when you put it off until tomorrow), has a message coming in, or starts or hands over; it then stays on the graph
 however long that lasts. One that only waits, for a reply or for a message of its own to arrive, stays for the hours of **Hide after**.
 Press a project to open its orchestrator; the line under the title says when it was last active. When a project gets something to do, its ring rises
 from the row to its place, on a phone at the top, and its sessions come out of it; when it comes to rest it goes back. With many projects the row
 scrolls sideways. While the mailbox cannot be read, nobody can say who has an orchestrator, so there is no row.
+
+**Move a project yourself** on a computer: drag it from the row to the map, or drag its ring or name from the map to the row.
+Going up, a dashed ring shows where it will stand, on the side of **You** where you hold it; going down, the row keeps a place
+for it. **Escape**, or a drop where it came from, changes nothing. Without dragging, and on a phone, open the project:
+**Move up to the graph** or **Move down to the row** stands under the title. Your choice holds for every screen, also over a restart, until you
+make the other one: a project you moved up stays however old its sessions are, and one you moved down rests although it has
+recent sessions. What needs you still comes up. While something there asks you, stopped, works or has work left, while its
+orchestrator has something to do or is changing, or while the assistant found something there for you, the project stays on the graph, and its panel and the
+drag say why; one that you moved down comes up by itself for that long and goes back after it. When a
+project turns out to be busy as you move it down, your choice is kept and a note at the bottom says that it goes later. When your
+choice could not be saved, the note says so and offers **Try again**. It stays until you close it or move a project again. In a project you moved down, a
+session that only waits for a reply and a message that could not be delivered do not show. A project without an
+orchestrator can rest there too; when messages wait for its next orchestrator, the row says how many. Dragging anywhere else, also from on top of a session, still moves the map.
 
 **All workspaces**, beside it, opens the list of workspaces: clear a checkbox to hide that workspace from the graph, and
 check it again to bring it back. Each change applies at once and holds for every screen of the app. The list has one entry
@@ -284,7 +299,7 @@ messages, then press **Ask \<project>**. Once the orchestrator has the request, 
 you changed it meanwhile. A request that reached that orchestrator does not go again in the same words; the form says when
 you last asked, and other words can be asked. It is not offered with files attached, for a session on another device or for one that can no longer get messages.
 
-Under the cards, **Quiet projects** lists the projects with nothing on the graph, without the hidden ones: each that has an
+Under the cards, **Quiet projects** lists the projects that are not on the graph, without the hidden ones: each that you moved down or that has an
 orchestrator, and each Git project of the workspace menu on this computer that can get one. Each says which it is. One with
 an orchestrator opens it, with its **Summary**, **Chat** and handover, however long ago it last wrote. When
 that session is not found here, the panel says since when it has had the role. While the mailbox
@@ -292,7 +307,7 @@ cannot be read, nobody can say who has an orchestrator, so the list is left out.
 
 **Catch up** tells you where all your work stands while the **Assistant** (below) runs. It opens by itself when you come back, as
 **While you were away** (next) does, and the button **Catch up** at the top of **You** opens it at any time. It starts with one or two sentences on all of it. Then each project
-has one line for each session on the graph: what you get from it, how that is, and one state. Lines in which something changed since you were
+has one line for each session on the graph, but for those there only as one of a project's two newest: what you get from it, how that is, and one state. Lines in which something changed since you were
 last here are bright, the others muted; **Done** always is. Choose a line to open the session. A session the assistant has not described yet has
 its title and what it last said of itself.
 

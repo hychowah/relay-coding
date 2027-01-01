@@ -1,7 +1,7 @@
 // What the page assistant is told about: the sessions the graph shows, what they say now and what was written since the
 // last check of each, with the decisions For you lists for them. Only what the graph shows goes in, so nothing of a
-// hidden project does, nor of the assistant's own sessions, which the server leaves out of the graph's listing. Reading
-// starts and sends nothing.
+// hidden project does, nor of the assistant's own sessions, which the server leaves out of the graph's listing. Nor do the
+// sessions that it only keeps as the newest of a project (`kept`): nothing goes on there. Reading starts and sends nothing.
 import { createHash } from "node:crypto";
 import type { Opened } from "./agent-conversations.ts";
 import type { Notes, Stamp } from "./assistant-notes.ts";
@@ -24,7 +24,7 @@ export function createAssistantFacts({ known, mailbox, read }: { known: () => Pr
   return async (): Promise<Look | undefined> => {
     const { graph, decisions } = await known();
     if (graph.incomplete) return;
-    const rows = new Map(graph.projects.flatMap(({ key, name, orchestrator, sessions }) => [...(orchestrator ? [orchestrator] : []), ...sessions].map((session) => [session.key, { session, project: { key, name } }] as const)));
+    const rows = new Map(graph.projects.flatMap(({ key, name, orchestrator, sessions }) => [...(orchestrator ? [orchestrator] : []), ...sessions.filter(({ kept }) => !kept)].map((session) => [session.key, { session, project: { key, name } }] as const)));
     const between = () => {
       const found = mailbox.newest(0);
       if ("unavailable" in found) { if (found.missing) return []; throw new Error("The mailbox could not be read"); }

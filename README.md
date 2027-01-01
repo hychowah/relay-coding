@@ -40,8 +40,9 @@ how much there is for you.
 **Choose a session** to read what it is for, which steps are done, what you decided and its latest messages with other
 sessions. Its chat is one click further.
 
-**A project with an orchestrator and nothing left on the graph** rests in the row at the bottom, and comes back by
-itself when it gets work. You can hide projects, and choose how long a session at rest stays on the graph.
+**A project with an orchestrator and nothing recent to show** rests in the row at the bottom, and comes back by itself when
+it gets work. You can drag a project between the row and the graph, hide projects, and choose how long a session at rest
+stays on the graph.
 
 **On a phone** the same projects stand under each other, with **You** at the bottom.
 
@@ -93,7 +94,7 @@ off until you set it up:
 - **Another app of yours** that you name for one workspace. It may start sessions there and stop the ones it started.
 
 Relay's own agent can list your repositories, save a draft and read its status. Inside Relay it can also get a picture
-of this screen, an open Terminal included. Nothing runs until you press **Start** on it.
+of this screen, an open Terminal included. Nothing runs until you press **Start** on the draft.
 
 The coding mailbox is separate from the app. Once you register it, your agents can write to each other without a
 click, which also wakes a stopped session, and an orchestrator can start Claude Code sessions in its own repository.

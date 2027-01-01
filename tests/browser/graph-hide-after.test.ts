@@ -13,6 +13,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     const s = await graphScene(t, options), { page } = s, { label, field, save, cancel } = control(page), saves: unknown[] = [];
     const press = (target: typeof save) => options ? target.tap() : target.click();
     s.session('Sort the shells', '/srv/example/beach', 20 * hour);
+    s.session('Count the crabs', '/srv/example/beach', 21 * hour); // with the two newest the older one has no place by itself
     s.session('Name the tides', '/srv/example/beach', 30 * hour);
     page.on('request', (request) => { if (request.url().endsWith('/hide-after')) saves.push(request.postDataJSON()); });
     await s.openGraph();

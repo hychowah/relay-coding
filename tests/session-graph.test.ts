@@ -44,8 +44,9 @@ function world() {
       return id;
     },
     graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, takeovers: new Map(), mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", hideAfterHours: 24, hidden: new Set(), ...fields }),
+    /** One that shows by itself, not only as one of its project's newest. */
     find(side: string, fields: Partial<GraphFacts> = {}): GraphSession | undefined {
-      return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
+      return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key, kept }) => key === side && !kept);
     } };
 }
 
@@ -211,10 +212,10 @@ test("new work that was found stays found when readings overlap or its save fail
   const row = (side: string) => w.rows.find(({ id }) => side.endsWith(id))!;
   row(quick).firstPrompt = async () => ({ at: at - 2 * hour, end: 10 });
   row(slow).firstPrompt = async () => { await held; return { end: 10 }; };
-  const graph = createSessionGraph({ listing: async () => ({ rows: w.rows }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" },
+  const graph = createSessionGraph({ listing: async () => ({ rows: w.rows, older: [] }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" },
     records: { get: (side) => w.kept.get(side), keep: (records) => { if (keepFails) throw new Error("disk full"); for (const [side, record] of records) w.kept.set(side, record); } },
-    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
-  const shown = async () => (await graph.read()).projects.flatMap(({ sessions }) => sessions.map(({ key }) => key));
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map() }, found: async () => [], places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
+  const shown = async () => (await graph.read()).projects.flatMap(({ sessions }) => sessions.flatMap(({ key, kept }) => kept ? [] : [key]));
   const first = [shown(), shown()];
   await new Promise(setImmediate);
   release();
@@ -286,13 +287,104 @@ test("a project leaves with its last shown session, its orchestrator included", 
   const projects = () => w.graph({ hideAfterHours }).projects.map(({ orchestrator, sessions }) => [orchestrator?.state, sessions.length]);
   assert.deepEqual([w.graph().projects.length, projects()], [1, []]);
   w.rows[0]!.status = "running";
-  assert.deepEqual(projects(), [["working", 0]]);
+  assert.deepEqual(projects(), [["working", 1]], "with its newest session");
   w.rows[0]!.status = "idle";
   const question = w.ask(lead);
-  assert.deepEqual(projects(), [["asking", 0]]);
+  assert.deepEqual(projects(), [["asking", 1]]);
   w.settled.add(question);
   w.say(one, role, "question", { replyDue: true });
-  assert.deepEqual(projects(), [["halted", 0]]);
+  assert.deepEqual(projects(), [["halted", 1]]);
+});
+
+test("a project on the graph shows at least its two newest sessions, however old, and they do not keep it there", () => {
+  const w = world(), old = (days: number, fields: Partial<FullRow> = {}) => w.session({ folder: project, lastWriteAt: now - days * day, ...fields });
+  w.orchestrator({ lastWriteAt: now - 9 * day });
+  const merged = old(3), second = old(4), third = old(5), finished = old(1, { finished: true }), led = old(1), closed = old(1);
+  w.say(role, merged, "merged", { at: now - 3 * day });
+  w.log.formerOrchestrators.add(led);
+  w.choices.set(closed, { choice: "closed", at: now - day, replyRevision: 10 });
+  const shown = (fields: Partial<GraphFacts> = {}) => w.graph(fields).projects.flatMap(({ sessions }) => sessions.map(({ key, kept }) => [key, !!kept])).sort();
+  assert.deepEqual(shown(), [], "by themselves they keep no project");
+  assert.equal(w.graph().quiet[0]!.brings, 2);
+  const chosen = new Map([[project, "up" as const]]);
+  assert.deepEqual(shown({ chosen }), [[merged, true], [second, true]].sort(), "not the orchestrator, a former one, a finished or a closed one");
+  // Those that show by themselves count among the two, and any other of those shows too.
+  const fresh = [1, 2, 3].map((ago) => w.session({ folder: project, lastWriteAt: now - ago * hour }));
+  assert.deepEqual(shown(), fresh.map((key) => [key, false]).sort());
+  w.rows.pop(); w.rows.pop();
+  assert.deepEqual(shown(), [[fresh[0]!, false], [merged, true]].sort());
+  // An agent also writes to an idle transcript: the last message counts.
+  w.rows.find(({ id }) => third.endsWith(id))!.lastWriteAt = now;
+  assert.ok(!shown().flat().includes(third) && !shown().flat().includes(finished));
+});
+
+test("no more old transcripts are read than it takes to know a project's two newest", async () => {
+  const w = world(), at = Date.now(), read: string[] = [], old: FullRow[] = [], a = "/srv/a", b = "/srv/b", c = "/srv/c";
+  // [id, folder, hours since it was written, hours since its last message]
+  const row = (id: string, folder: string, written: number, said = written, fields: Partial<FullRow> = {}) => { w.session({ id, folder, lastWriteAt: at - written * hour, lastEntryAt: at - said * hour, ...fields }); return w.rows.pop()!; };
+  for (const one of [row("a1", a, 10, 40), row("b1", b, 10), row("c1", c, 10), row("c2", c, 11, 11, { finished: true }), row("c3", c, 12), row("c4", c, 13), row("c5", c, 14), row("a2", a, 20), row("a3", a, 30), row("a4", a, 50)]) old.push(one);
+  w.rows.push(row("fresh", a, 1), row("closed", a, 2));
+  w.log.formerOrchestrators.add("claude:c1");
+  w.choices.set("claude:closed", { choice: "closed", at: at - hour, replyRevision: 10 });
+  const graph = createSessionGraph({ listing: async () => ({ rows: [...w.rows], older: old.map((one) => ({ agent: one.agent, id: one.id, folder: one.folder, lastWriteAt: one.lastWriteAt, read: async () => { read.push(one.id); return one; } })) }), mailbox: { read: () => w.log },
+    choices: { get: (agent, id) => w.choices.get(`${agent}:${id}`) }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => {} },
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map([[c, "up"]]) }, found: async () => [], places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
+  const shown = async () => { read.length = 0; return (await graph.read()).projects.map(({ name, sessions }) => [name, sessions.map(({ conversation }) => conversation.id).sort()]); };
+  // a1 was written to after its last message, so a2 may be newer, and is; nothing shows b; c1 led, and c2 is finished.
+  assert.deepEqual(await shown(), [["a", ["a2", "closed", "fresh"]], ["c", ["c3", "c4"]]]);
+  assert.deepEqual(read, ["a1", "c1", "c2", "c3", "c4", "a2"]);
+  // A newer question ends the user's Close, so that session is one of the two.
+  w.ask("claude:closed", at - minute);
+  assert.deepEqual([(await shown())[0], read], [["a", ["closed", "fresh"]], ["c1", "c2", "c3", "c4"]]);
+});
+
+test("the user's choice puts a project on the graph or in the row, and what needs them or works stays on the graph", () => {
+  const stand = (change: (w: ReturnType<typeof world>, one: string, lead: string) => void, fields: Partial<GraphFacts> = {}, age = hour) => {
+    const w = world(), lead = w.orchestrator({ lastWriteAt: now - age }), one = w.session({ folder: project, lastWriteAt: now - age });
+    change(w, one, lead);
+    const { projects, quiet } = w.graph(fields);
+    assert.equal(projects.length + quiet.filter(({ rests }) => rests).length, 1, "in one of the two");
+    return projects.length ? ["up", projects[0]!.stays] : ["down"];
+  };
+  const put = (place: "up" | "down") => ({ chosen: new Map([[project, place]]) }), nothing = () => {};
+  assert.deepEqual([stand(nothing), stand(nothing, {}, 30 * hour)], [["up", undefined], ["down"]], "without a choice, by age");
+  assert.deepEqual([stand(nothing, put("down")), stand(nothing, put("up"), 30 * hour)], [["down"], ["up", undefined]]);
+  const stays: [Parameters<typeof stand>[0], string, Partial<GraphFacts>?][] = [
+    [(w, one) => w.ask(one), "a session there asks you"], [(w) => { w.rows[1]!.status = "running"; }, "something works there now"], [(w) => { w.rows[1]!.status = "blocked"; }, "a session there asks you"],
+    [(w, one) => w.say(role, one, "question", { replyDue: true }), "a session there stopped and needs you"],
+    [(w, one) => { w.say(role, one, "question", { replyDue: true }); w.rows[1]!.lastWriteAt = now; }, "a session there has work left"],
+    [(w, one) => w.ask(one), "your answer there is on its way", { stands: () => "answering" }],
+    [(w, one) => w.say(one, role, "note", { delivery: "waiting" }), "its orchestrator has something to do"],
+    [nothing, "its orchestrator is changing", { takeovers: new Map([[project, { needsUser: false, at: 1 } as any]]) }],
+    [(w) => { w.rows[1]!.uncertain = true; }, "nobody can say now what runs there"],
+    [(w, one) => { w.ask(one); w.rows[0]!.status = "running"; }, "a session there asks you"],
+  ];
+  for (const [change, why, fields] of stays) assert.deepEqual(stand(change, { ...put("down"), ...fields }), ["up", why]);
+  // Two of those have no end of their own, so they hold a project only for as long as its session shows by its age.
+  const at = (side: string, session = side) => ({ session: session as any, conversation: { agent: "claude" as const, id: side.split(":")[1]! } });
+  const w = world(), one = w.session({ folder: project }), facts = { ...put("down"), found: [at(one)] };
+  assert.equal(w.graph(facts).projects[0]?.stays, "the assistant found something there for you");
+  w.rows[0]!.lastWriteAt = w.rows[0]!.lastEntryAt = now - 30 * hour;
+  assert.deepEqual(w.graph(facts).projects, []);
+  assert.deepEqual(stand((w) => { w.rows[1]!.uncertain = true; }, put("down"), 30 * hour), ["down"]);
+  // For you lists what it found in the orchestrator while the ring shows, also in one at rest.
+  const led = world(), lead = led.orchestrator({ lastWriteAt: now - 9 * day }), other = led.session({ folder: project });
+  assert.equal(led.graph({ ...put("down"), found: [at(lead, role)] }).projects[0]?.stays, "the assistant found something there for you");
+  assert.deepEqual(led.graph({ ...put("down"), found: [at(other, role)] }).projects, [], "what was found in one that led before holds nothing");
+  led.rows.find(({ id }) => other.endsWith(id))!.lastWriteAt = now - 30 * hour;
+  assert.deepEqual(led.graph({ ...put("down"), found: [at(lead, role)] }).projects, []);
+  // While the mailbox cannot be read there is no row, so nobody puts anything there.
+  assert.equal(w.graph({ ...put("down"), incomplete: true, now: now - 29 * hour }).projects.length, 1);
+});
+
+test("a project put down stands in the row also without an orchestrator, in no workspace, and with what waits there", () => {
+  const w = world(), folder = "/srv/apart", one = w.session({ folder, lastWriteAt: now - 40 * day }), chosen = new Map([[folder, "down" as const], ["/srv/nowhere", "down" as const], [project, "down" as const]]);
+  w.say(one, `orchestrator:${folder}`, "note", { delivery: "waiting" });
+  const { projects, quiet, workspaces } = w.graph({ chosen });
+  assert.deepEqual([projects, quiet], [[], [{ key: role, name: "Relay", rests: true }, { key: `orchestrator:${folder}`, name: "apart", rests: true, restedAt: now - 40 * day, messagesWaiting: 1, brings: 1 }]], "and one that nothing knows any more is gone");
+  assert.ok(workspaces.some(({ name }) => name === "apart"));
+  assert.deepEqual(w.graph({ chosen, hidden: new Set([folder]) }).quiet.map(({ name }) => name), ["Relay"], "hidden is hidden");
+  assert.deepEqual(w.graph({ chosen: new Map([[project, "up"]]) }).projects.map(({ name, sessions }) => [name, sessions]), [["Relay", []]], "one put up shows its ring alone");
 });
 
 test("a project off the graph is a quiet one when it has an orchestrator or can get one, and hiding it takes it from there too", () => {
@@ -316,7 +408,7 @@ test("a project off the graph is a quiet one when it has an orchestrator or can 
   const own = { ...atlas().own, target: { ...atlas().own.target, agents: ["claude"] } }, stale = world(), side = stale.session({ folder: "/srv/atlas", lastWriteAt: old });
   stale.log.orchestrators.set("/srv/atlas", side);
   const movedOut = stale.graph({ places: placesOf([own], () => true) });
-  assert.deepEqual([movedOut.quiet, movedOut.workspaces.length], [[{ key: atlasRole, name: "Atlas" }], 1]);
+  assert.deepEqual([movedOut.quiet, movedOut.workspaces.length], [[{ key: atlasRole, name: "Atlas", restedAt: old, brings: 1 }], 1]);
   // While it works, the orchestrator is on the graph instead.
   w.rows[0]!.status = "running";
   assert.deepEqual([graph().projects.map(({ name, orchestrator }) => [name, orchestrator?.state]), quiet().map(([, name]) => name)], [[["led", "working"], ["busy", undefined]], ["free", "done", "gone"]]);
@@ -733,8 +825,8 @@ test("a session at rest whose folder is gone gets no message, and its project's 
   t.after(() => rmSync(dir, { recursive: true }));
   const w = world(), at = Date.now(), rest = { needsFolder: true as const, lastWriteAt: at }, cut = w.session({ ...rest, folder: gone }), there = w.session({ ...rest, folder: dir }), works = w.session({ folder: gone, lastWriteAt: at }), away = w.session({ ...rest, folder: `laptop:${gone}` });
   const here = placesOf([{ target: { id: "relay", name: "Relay", directory: dir, agents: [] } as any, trees: [{ folder: dir }, { folder: gone }] as any }], () => true);
-  const graph = createSessionGraph({ listing: async () => ({ rows: w.rows }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => {} },
-    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, places: async () => here, takeovers: async () => new Map(), absence: () => undefined });
+  const graph = createSessionGraph({ listing: async () => ({ rows: w.rows, older: [] }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => {} },
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map() }, found: async () => [], places: async () => here, takeovers: async () => new Map(), absence: () => undefined });
   const row = (side: string) => w.rows.find(({ id }) => side.endsWith(id))!;
   /** By the graph, and by itself, which must be the same. */
   const instead = async (side: string) => {

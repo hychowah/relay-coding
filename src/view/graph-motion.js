@@ -26,11 +26,12 @@ export function standing(root) {
 }
 
 /**
- * Moves the places and lines of the canvas `root`, and the projects in the row beside it. `show({at, lines, sure, now}, before, aim)`
+ * Moves the places and lines of the canvas `root`, and the projects in the row beside it. `show({at, lines, sure, now, drops}, before, aim)`
  * says where everything belongs from now on: every `[data-place]` child goes to its place in `at`, every `[data-line]` runs
  * between its two ends, and what is gone leaves through the `.leaving` elements. A project that was in the row comes out of
  * its ring there, with its sessions after it, and one that is in the row now goes back into it; `sure` is false while nobody
- * can say who rests, and then none does. `now`: at once. `before` is what `standing` said. `aim()` runs when the places are
+ * can say who rests, and then none does. `drops`: by key, where on the screen, `{x, y}`, the user let go of
+ * a project, which starts from there. `now`: at once. `before` is what `standing` said. `aim()` runs when the places are
  * known and before anything is drawn.
  * It alone writes translate, scale and opacity on those elements, and runs no frame once everything has arrived.
  * `view` turns the layout's units into px of the canvas:
@@ -55,6 +56,11 @@ export function createMotion(root, view) {
   function show(next, before, aim = () => {}) {
     const flies = next.sure && wasSure && !next.now && !still(), items = itemsIn(root);
     wasSure = next.sure;
+    for (const [key, drop] of next.drops ?? []) {
+      const lifted = before.row.get(key), place = places.get(key);
+      if (lifted) before.row.set(key, { ...lifted, ring: drop });
+      else if (flies && place) Object.assign(place, pointAt(drop), { vx: 0, vy: 0 });
+    }
     // Only what is drawn now: a session may come back while its old element still leaves.
     const elements = new Map(Array.from(root.querySelectorAll(':scope > [data-place]'), (element) => [element.dataset.place, element])), at = next.at;
     // What enters, leaves or goes to the queue moves first, and the others make room a moment later.

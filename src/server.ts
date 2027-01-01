@@ -37,7 +37,7 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, GraphPlaces, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -705,7 +705,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
   // this app only reads: what the user answered, dismissed or put off is kept here.
   const isDecision = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 5_000;
-  const mailbox = mailboxLog(mailboxDir), hideAfter = new GraphHideAfter(dataDir), graphHidden = new GraphHidden(dataDir);
+  const mailbox = mailboxLog(mailboxDir), hideAfter = new GraphHideAfter(dataDir), graphHidden = new GraphHidden(dataDir), graphPlaces = new GraphPlaces(dataDir);
   const inQueue = ({ agent, id }: { agent: Agent; id: string }, requestId: string) => {
     // A halted queue keeps its entries and never sends them, so a message in one is not on its way.
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
@@ -717,7 +717,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await workspaces.places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
     // Antigravity and OpenCode decide by the request whether its first try may still arrive.
     sameRequest: (side) => ["antigravity", "opencode"].includes(conversationOf(side).agent) });
-  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden,
+  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden, placed: graphPlaces, found: async () => forYou.unanswered((await assistant.notes()).found),
     places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
   const setNotWaiting = ({ agent, id }: { agent: Agent; id: string }, asked: string) => { dismissed.set(agent, id, asked); void orchestrators.check(); };
   /** The same once another session got the answer, which stands whether or not this can be saved. */
@@ -754,6 +754,14 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (!GraphHidden.valid(project) || typeof hidden !== "boolean") return c.json({ error: "Choose a workspace, and whether to hide it." }, 400);
     try { graphHidden.set(project, hidden); }
     catch (error) { return unsaved(c, "The setting could not be saved.", error); }
+    return c.json({ ok: true });
+  });
+  // Where the user put a project. It is kept also while something there holds it on the graph, and counts after that.
+  app.post("/api/graph/place", async (c) => {
+    const { project, place } = await body(c);
+    if (!GraphHidden.valid(project) || (place !== "up" && place !== "down")) return c.json({ error: "Choose a workspace, and whether it goes up or down." }, 400);
+    try { graphPlaces.set(project, place); }
+    catch (error) { return unsaved(c, "Where you put it could not be saved.", error); }
     return c.json({ ok: true });
   });
   // The recap of an absence opens by itself on one page only, the first one that has room for it.
@@ -1678,7 +1686,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         case "ask": {
           const question = typed(input.question)?.trim(), { about } = input;
           if (!question || question.length > QUESTION) return c.json({ error: `Ask in 1 to ${QUESTION} characters.` }, 400);
-          const project = about === undefined ? undefined : (await forYou.known()).graph.projects.find(({ orchestrator, sessions }) => [orchestrator, ...sessions].some((one) => one?.key === about));
+          const project = about === undefined ? undefined : (await forYou.known()).graph.projects.find(({ orchestrator, sessions }) => [orchestrator, ...sessions].some((one) => one?.key === about && !one.kept)); // it reads none that is only kept
           if (about !== undefined && !project) return c.json({ error: "That session is not on the graph now." }, 409);
           const not = assistant.ask(question, project && { key: about as Side, project: project.key });
           if (not) return c.json({ error: not === "off" ? "The assistant is paused." : "It answers one question at a time." }, 409);

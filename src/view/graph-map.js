@@ -4,10 +4,10 @@ import { html, useLayoutEffect, useRef } from './ui.js';
 import { clamp, createCamera } from './graph-camera.js';
 import { curveBetween, RING, YOU } from './graph-layout.js';
 import { createMotion, standing, still } from './graph-motion.js';
+import { DRAG, carrying } from './graph-carry.js';
 import { onZoomGestures } from './zoom-gestures.js';
 
 const STEP = 1.25;
-const DRAG = 5; // px before a press on a session becomes a drag
 const EDGES = ['left', 'right', 'top', 'bottom'];
 
 // The view when the map last showed, so that a look at Workspace does not lose it. A reload starts anew.
@@ -24,20 +24,21 @@ let kept = null;
  * `aside`: px a panel covers at the right; `clear`: the places to keep in sight beside it, the first above all. The view
  * makes room when the panel opens and goes back when it closes, unless the user moved it meanwhile. `foot`: px the row of
  * projects at rest covers at the bottom; `sure`: as for the movement.
- * `onBackground`: a press, not a drag, on nothing.
+ * `onBackground`: a press, not a drag, on nothing. `carry`: for a project in the hand (graph-carry.js), and `drops` those it
+ * let go of that this drawing has where they were put, by key, `{x, y}`: each moves from there.
  */
-export function GraphMap({ at, lines, size, asking, aside, clear, foot, sure, onBackground, children }) {
-  const root = useRef(null), scene = useRef(null), background = useRef(null);
-  background.current = onBackground;
+export function GraphMap({ at, lines, size, asking, aside, clear, foot, sure, onBackground, carry, drops, children }) {
+  const root = useRef(null), scene = useRef(null), background = useRef(null), hand = useRef(null);
+  background.current = onBackground; hand.current = carry;
   // Preact moves and removes elements after this, and takes the keyboard's place with them.
   const before = scene.current && standing(root.current);
   useLayoutEffect(() => {
-    scene.current = sceneIn(root.current, () => background.current?.());
+    scene.current = sceneIn(root.current, () => background.current?.(), hand);
     return () => { scene.current.end(); scene.current = null; };
   }, []);
-  useLayoutEffect(() => { scene.current.show({ at, lines, size, asking, aside, clear, foot, sure }, before ?? standing(root.current)); });
+  useLayoutEffect(() => { scene.current.show({ at, lines, size, asking, aside, clear, foot, sure, drops }, before ?? standing(root.current)); });
   return html`<div class="graph-canvas graph-map" ref=${root} tabindex="0" role="group"
-      aria-label="Map of the sessions. Drag to move and scroll to zoom. With the keyboard, arrow keys move it, plus and minus zoom, and 0 shows all. On a session, arrow keys go to the next one.">
+      aria-label="Map of the sessions. Drag to move and scroll to zoom. A project moves by its ring or name to the row below, and back; its panel has a button for the same. With the keyboard, arrow keys move it, plus and minus zoom, and 0 shows all. On a session, arrow keys go to the next one.">
     ${children}
     <svg class="leaving"></svg><div class="leaving" inert></div>
     ${EDGES.map((edge) => html`<button type="button" key=${edge} class="edge-label" data-edge=${edge} hidden><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h10M8 3l4 4-4 4" /></svg><span></span></button>`)}
@@ -47,7 +48,7 @@ export function GraphMap({ at, lines, size, asking, aside, clear, foot, sure, on
   </div>`;
 }
 
-function sceneIn(root, onBackground) {
+function sceneIn(root, onBackground, carry) {
   const $ = (selector) => root.querySelector(selector);
   const camera = createCamera(kept, still);
   const dotScale = () => clamp(.72, camera.zoom * 1.15, 1.5), youScale = () => clamp(.62, camera.zoom * 1.12, 1.35);
@@ -56,19 +57,22 @@ function sceneIn(root, onBackground) {
     radius: (spot) => spot.you ? 49 * youScale() : (spot.home ? 5 : spot.session ? 12 : 16) * dotScale(),
     curve: (from, to, { lane }) => curveBetween(from, to, { you: places.get(YOU).shown, zoom: camera.zoom, lane }),
   }), { places, lines, wake } = motion;
-  let W = 0, H = 0, foot = 0, asking = [], clearKeys = null;
+  let W = 0, H = 0, foot = 0, asking = [], clearKeys = null, dropped;
 
   // ---- What there is to show
   function show(next, before) {
     const first = !W, resized = next.size.width !== W || next.size.height !== H, sameClear = String(next.clear) === String(clearKeys);
     W = next.size.width; H = next.size.height; foot = next.foot; asking = next.asking; clearKeys = next.clear;
-    motion.show({ at: next.at, lines: next.lines, sure: next.sure, now: first }, before, () => {
+    const drops = next.drops === dropped ? undefined : next.drops; // drawn again, they start nowhere anew
+    dropped = next.drops;
+    motion.show({ at: next.at, lines: next.lines, sure: next.sure, now: first, drops }, before, () => {
       camera.resize(W, H, foot);
       if (first || resized) fit({ now: true });
       camera.panel(next.aside, inSight(next.clear), { again: !sameClear || resized, now: first || resized });
       root.parentElement.style.setProperty('--covered', `${W - camera.room}px`);
       if (!first && !fingers.size) fit({ ifNeeded: true });
     });
+    project.update();
   }
 
   // ---- The view
@@ -134,6 +138,7 @@ function sceneIn(root, onBackground) {
 
   // ---- The hand on it
   let hand = null, dragged = false, tabbed = false; // `hand`: a press, once it moved a drag, or two fingers
+  const project = carrying(root, carry, { heading: camera.heading, room: () => camera.room, scale: dotScale });
   const fingers = new Map(), onControl = (event) => event.target.closest('.map-zoom, .edge-label');
   const pointAt = ({ clientX, clientY }) => { const box = root.getBoundingClientRect(); return { x: clientX - box.left, y: clientY - box.top }; };
   const spread = () => { const [a, b] = [...fingers.values()]; return { far: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
@@ -146,11 +151,14 @@ function sceneIn(root, onBackground) {
       fingers.set(event.pointerId, point);
       camera.grab();
       if (fingers.size === 2) {
+        // The map heard nothing of a finger that carried a project, so it takes it from where that was last.
+        const was = project.cancel();
+        if (was?.x !== undefined && fingers.has(was.id)) fingers.set(was.id, pointAt({ clientX: was.x, clientY: was.y }));
         const { far, x, y } = spread();
         hand = { pinch: far, zoom: camera.zoom, on: camera.under(x, y) };
         for (const id of fingers.keys()) root.setPointerCapture(id);
         dragged = true;
-      } else hand = { start: point, point, time: event.timeStamp, vx: 0, vy: 0, moved: false };
+      } else hand = { start: point, point, time: event.timeStamp, vx: 0, vy: 0, moved: false, carries: project.takes(event) };
     },
     pointermove(event) {
       if (!hand || !fingers.has(event.pointerId)) return;
@@ -162,6 +170,7 @@ function sceneIn(root, onBackground) {
         camera.pinch(hand.zoom * far / hand.pinch, x, y, hand.on);
         return wake();
       }
+      if (hand.carries) return; // the project moves, and not the map
       // A press that hardly moves still opens what it is on.
       if (!hand.moved) {
         if (Math.hypot(point.x - hand.start.x, point.y - hand.start.y) < DRAG) return;
@@ -247,6 +256,7 @@ function sceneIn(root, onBackground) {
   return { show, end() {
     kept = { ...camera.state(), used: $('.map-hint').hidden };
     motion.end();
+    project.end();
     document.removeEventListener('keydown', noteTab, true);
     for (const name of ends) window.removeEventListener(name, release);
     stopZoom();

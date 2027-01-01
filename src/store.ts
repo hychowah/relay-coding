@@ -360,6 +360,26 @@ export class GraphHidden {
   }
 }
 
+/** Where the user put a project: `up`, on the graph, or `down`, in the row of those at rest. */
+export type GraphPlace = "up" | "down";
+/** Those choices, by the same folders and keys as `GraphHidden`. Each holds until the user makes the other one; what it
+    means while something in the project needs them is session-graph.ts's. While the file is damaged none counts, and
+    nothing is saved over it. */
+export class GraphPlaces {
+  private readonly record: SavedRecord<Record<string, GraphPlace>>;
+
+  constructor(dataDir: string) {
+    const places = checked<Record<string, GraphPlace>>(tableOf((place) => place === "up" || place === "down"));
+    this.record = new SavedRecord(dataDir, "graph-places.json", { empty: {}, what: "Where you put the projects of the graph",
+      check: (saved) => { const table = places(saved); if (!Object.keys(table).every(GraphHidden.valid)) throw new Error("Not projects"); return table; } });
+  }
+
+  get projects(): ReadonlyMap<string, GraphPlace> { return new Map(Object.entries(this.record.shown)); }
+
+  /** Throws, with nothing changed, when it cannot be saved. */
+  set(project: string, place: GraphPlace) { this.record.save({ ...this.record.value, [project]: place }); }
+}
+
 /** The mailbox's questions to the user that they answered or dismissed here, by the mailbox's own question id. The
     mailbox itself is never written, so only this says a question its session has not closed is dealt with. While the file
     is damaged each may be answered already, so decisions.ts lets no answer go. */

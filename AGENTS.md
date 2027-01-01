@@ -230,11 +230,17 @@ hosts). The coding mailbox follows its own guide.
   success, the new conversation's agent and id for Relay to save with
   the report and reopen. It starts no OpenCode session while those take no
   files, and says why.
-- Operations and their results carry no session data: no conversation id,
-  title or folder. Outside the report form above, the view context carries
-  only a workspace id, a draft id or
-  an opened conversation's agent and id, never paths, titles or messages.
-  What else the agent may read about sessions is decided in a later phase.
+- Relay's agent may read the user's sessions only through the reading operations, all decided in
+  `src/coding-history.ts`, and only to answer what the user asks it. A result may carry session ids,
+  titles, states, times, project and worktree names, what waits for the user in its own words, the
+  user's and other agents' messages, and replies. It never carries anything of a hidden workspace,
+  tool output, a folder path, a private address or a recognisable key; one cleaning step removes the
+  last three before any other code gets the text. Reading starts, sends and changes nothing, and
+  keeps no copy on disk. Until the user decides after the trial, only the trial's copy of this app
+  serves these operations. Every other operation and its result carries no session data: no
+  conversation id, title or folder. Outside the report form above, the view context carries only a
+  workspace id, a draft id or an opened conversation's agent and id, never paths, titles or
+  messages.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.

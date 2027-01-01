@@ -41,6 +41,9 @@ export interface AgentConversations {
       while, an open turn counts here however quiet it is. Undefined when it could not be found here; throws `Unreadable`
       when that cannot be told now. Starts and attaches nothing. */
   now(id: string): Promise<ConversationNow | undefined>;
+  /** What the conversation is called in its agent's own record, as its row has it; undefined when it is not found here. Reads
+      no more than that, and may throw `Unreadable` as `read` does. */
+  title(id: string): Promise<string | undefined>;
   /** The page before `before` (a position from `read` or `history`) as blocks; undefined when nothing is there. Throws
       `Unreadable` as `read` does. */
   history(id: string, before: number): Promise<{ blocks: Block[]; before: number | null } | undefined>;

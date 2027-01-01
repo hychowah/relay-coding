@@ -406,6 +406,28 @@ the entries currently shown.
 Each message shows its date and time, in this browser's local time and format;
 the year appears only for a message from an earlier year.
 
+### Who sent a message
+
+Every message the agent received stands on the right. Yours are green and say **You**, also those you typed in a terminal and your
+answers to a session's question. Any other is a grey card that names its sender:
+
+- **Another session**, by its title or as its project's orchestrator, or by its agent and a short ID when this app does not
+  find it. A label such as **Brief** or **Findings** says what the message is. Press the name to open that session.
+- **Script**, with the name it gives itself.
+- **Coding app**, for a text of this app's own about the orchestrator role, such as the request for a handover. In your start
+  message to an orchestrator, the line this app adds stands apart under **Added by the app**. When another app of yours started the session, its
+  first message has that app's name.
+- **Claude Code**, **Codex**, **Antigravity** or **OpenCode** with **notice**, for a line the agent's own program wrote.
+- **Sender not known**, when this app cannot tell. In a Codex session that a script started, that is a message that
+  names no sender and lacks the ID that this app and Codex's own terminal give your messages. It also shows when several messages came as one.
+
+A long message of another sender is cut: **Show the whole message** opens it. **Show as sent** adds the lines the mailbox or
+the script put around it. Your own messages always show whole. Messages that wait to go into a session name their sender the same way.
+
+A name comes from the message itself, so a program on this computer can claim to be another session. It cannot pass for you
+that way. One gap is left: when a script writes into a session that you started and does not say so, the message shows as **You**,
+because the agent's own record says so and this app finds nothing against it.
+
 ### Files a session shows you
 
 A session can show you a PDF, a picture, an HTML page, a Markdown document or a text file. It appears as a card in the

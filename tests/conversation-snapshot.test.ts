@@ -161,7 +161,7 @@ test("a Codex snapshot's whole session, whether this app's connection follows th
   step.approval.requestId = "(new for each request)";
   assert.deepEqual(asked.session, codexSession(id.approval, approval, { folder: dir, status: "waiting" }));
   const longer = dir.length - "/srv/example/notes".length; // an id is a place in the rollout
-  assert.deepEqual(asked.blocks, [{ kind: "user", id: String(475 + longer), at: Date.parse(at(2)), text: "Add a test." },
+  assert.deepEqual(asked.blocks, [{ kind: "user", id: String(475 + longer), at: Date.parse(at(2)), text: "Add a test.", sender: { by: "user" } },
     { kind: "agent", id: String(872 + longer), at: Date.parse(at(3)), text: "Added it." },
     { kind: "step", id: "call-run", at: Date.parse(at(5)), title: "Run", detail: "rm -r build", state: "running",
       approval: { requestId: "(new for each request)", state: "pending", asks: "rm -r build" } }]);
@@ -178,7 +178,7 @@ test("a Codex snapshot's whole session, whether this app's connection follows th
     return { kind: "step", id: asking, at: Date.parse(at(5)), title: "Question", detail: text, state: "pending",
       approval: { requestId: asking, state: "pending", followUp: { id: asking, text, options } } };
   };
-  assert.deepEqual(open.blocks, [{ kind: "user", id: "475", at: Date.parse(at(2)), text: "Add a test." },
+  assert.deepEqual(open.blocks, [{ kind: "user", id: "475", at: Date.parse(at(2)), text: "Add a test.", sender: { by: "user" } },
     { kind: "agent", id: "872", at: Date.parse(at(3)), text: "Added it." },
     questionStep(0, "Which action?", [{ label: "Keep working" }]), questionStep(1, "Rename it?", [])]);
 

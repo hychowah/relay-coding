@@ -103,4 +103,6 @@ export const namesOf = ({ projects }: Places) => {
   const menu = new Map(projects.map(({ path, name }) => [path, name]));
   return (project: string) => menu.get(project) ?? lastName(project);
 };
+/** What a project's orchestrator is called, by the project's name. */
+export const orchestratorOf = (name: string) => `${name} orchestrator`;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? path;

@@ -3,7 +3,8 @@
 // thinking and each tool call on lines of their own, each with its own uuid, and a tool's result on a user line.
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { outputText, type Entry, type Part } from "../blocks.ts";
+import { namesSender } from "../agent-shared.ts";
+import { outputText, type Entry, type Origin, type Part } from "../blocks.ts";
 import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { claudeModelId, EFFORT_LEVELS } from "./claude.ts";
 import { claudeConfig } from "./claude-config.ts";
@@ -69,6 +70,17 @@ const TAGGED = new RegExp(`^\\s*<(${TAGS})(?:\\s[^>]*)?>[^]*?</\\1>`);
 export function typedOf(text: string): string {
   for (let found; (found = TAGGED.exec(text));) text = text.slice(found[0].length);
   return text;
+}
+// The line Claude Code puts where the user stopped it.
+const INTERRUPTED = /^\s*\[Request interrupted by user(?: for tool use)?\]\s*$/;
+/** What a shown line's texts say against the user having written it, from `kind`, the line's own origin, and its prompts. */
+function originOf(texts: string[], kind: unknown): Origin | undefined {
+  const typed = texts.join("\n"), prompts = texts.map(typedOf).filter((text) => text.trim());
+  if (typeof kind === "string" && kind !== "human" || INTERRUPTED.test(typed)) return "program";
+  // Only what Claude Code wrote, such as a command's output. The command itself the user typed in its terminal.
+  if (!prompts.length) return typed.trim() && !typed.includes("<bash-input>") ? "program" : undefined;
+  // Its sender's form does not begin the line, or is not the sender of all of it.
+  if (prompts.some(namesSender) && (prompts.length > 1 || !namesSender(typed))) return "mixed";
 }
 // A slash command's echo or output, shown as an event rather than as text someone typed or the agent wrote.
 const COMMAND_OUTPUT = /<(?:local-command-[a-z-]+|command-(?:name|message|args))>/i;
@@ -163,9 +175,10 @@ export function decoder(attachmentRoot?: string) {
     if (injectedText) injected.add(uuid);
     const parts: Part[] = [];
     if (typed !== undefined && !injectedText) {
+      const against = originOf(texts, raw.origin?.kind), origin = against ? { origin: against } : {};
       const text = unwrapPasted(typed), displayed = attachmentRoot ? displayedClaudeAttachments(attachmentRoot, text) : undefined;
-      parts.push(displayed ? { type: "user", id: uuid, text: displayed.text, attachment: displayed.attachment }
-        : COMMAND_OUTPUT.test(text) ? { type: "note", id: uuid, note: "event", text } : { type: "user", id: uuid, text });
+      parts.push(displayed ? { type: "user", id: uuid, text: displayed.text, attachment: displayed.attachment, ...origin }
+        : COMMAND_OUTPUT.test(text) ? { type: "note", id: uuid, note: "event", text } : { type: "user", id: uuid, text, ...origin });
     }
     if (Array.isArray(content)) for (const part of content) {
       if (part?.type !== "tool_result" || typeof part.tool_use_id !== "string" || titleCalls.has(part.tool_use_id)) continue;

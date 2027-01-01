@@ -260,7 +260,7 @@ test('messages of other sessions wait at the message box, and one that is held a
   assert.deepEqual([sent(), s.failures], [['Check the first map.', 'Check the <b>second</b> map.'], []]);
 });
 
-test('messages to a session that was archived stand on a card of their own, each with its sender and only Remove', { timeout: 60_000 }, async (t) => {
+test('messages to a session that was archived stand on a card of their own, each with its sender, whose session opens, and only Remove', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, at = Date.now() - 1_000, id = opencodeId('ses', 1), store = opencodeStore(join(s.dir, 'opencode')), session = { title: 'Trail notes', folder: join(s.dir, 'repo'), at };
   store.session(id, session);
   store.message(id, 1, at, { role: 'assistant', time: { created: at } }, [{ type: 'text', text: 'Working' }]);
@@ -276,8 +276,7 @@ test('messages to a session that was archived stand on a card of their own, each
   const card = await decide(page, '2 messages cannot reach “Trail notes”, which is archived in OpenCode');
   assert.ok(await card.locator('header').evaluate((header) => header.getBoundingClientRect().top >= header.closest('.overlay-body')!.getBoundingClientRect().top), 'its start is in sight');
   await card.getByText('Check the <b>first</b> map.').waitFor();
-  assert.equal(await card.getByText('From the Repo orchestrator').count(), 2);
-  assert.deepEqual(await card.getByRole('button').allTextContents(), ['Remove', 'Remove']);
+  assert.deepEqual(await card.getByRole('button').allTextContents(), ['Remove', 'Repo orchestrator ›', 'Remove', 'Repo orchestrator ›']);
   assert.ok(await card.locator('.message-queue').evaluate((list) => list.scrollHeight <= list.clientHeight + 1), 'every message shows without scrolling in the card');
   if (process.env.SHOTS) await card.screenshot({ path: join(process.env.SHOTS, 'mail-archived.png') });
   await card.getByRole('button', { name: 'Remove' }).first().click();

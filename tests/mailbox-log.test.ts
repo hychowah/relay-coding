@@ -206,3 +206,16 @@ test("a prompt the mailbox delivered is told from the user's own, in the mailbox
   assert.ok(fromSession(envelope(`opencode:${opencode}` as Address, "Do it.", { messageId: randomUUID() })));
   for (const own of [`Sent by Claude session ${opencode}`, `Sent by OpenCode session ${randomUUID()}`, "Do it.", "Sent by post, it never came.", `What is this?\nSent by Claude session ${randomUUID()}`]) assert.ok(!fromSession(own));
 });
+
+test("a claimed message is the role its sender held when it was sent, else the one the session holds now", (t) => {
+  const { log, say, hold, root } = mailbox(t), lead = someone(), worker = someone(), project = "/srv/maps";
+  hold(project, lead);
+  const before = say(lead, worker, "brief");
+  hold(project, worker);
+  const after = say(lead, worker, "note");
+  assert.deepEqual(log.sidesOf([{ session: lead, messageId: before }, { session: lead, messageId: after }, { session: lead }, { session: worker }]), ["orchestrator:/srv/maps", lead, lead, "orchestrator:/srv/maps"]);
+  // The ID of a message that another session sent proves nothing.
+  const made = someone();
+  assert.deepEqual(log.sidesOf([{ session: made, messageId: before }]), [made]);
+  assert.deepEqual(mailboxLog(join(root, "none")).sidesOf([{ session: lead, messageId: before }]), [lead]);
+});

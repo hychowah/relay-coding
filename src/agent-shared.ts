@@ -25,18 +25,30 @@ export const oneLine = (text: string, max: number) => text.replace(/\s+/g, " ").
 // What the mailbox puts around a message of another session: a first line, and a last part that tells the receiver how to
 // reply (`envelope` in packages/coding-mailbox/src/session-message.ts). This is the one place here that knows their form.
 const FIRST_LINE = /^\s*Sent by (Claude|Codex|Antigravity|OpenCode) session (\S+)\s*(?:\n|$)/;
-const LAST_PART = /\n\n(?:Reply to \S+ · )?Message ID [\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?: · Kind [\w-]+)?(?:\n(?:To reply, use send_to_session|If the tool is unavailable|Start ID |Reply in plain text\.)[^\n]*)*(?=\n|$)/gi;
+const LAST_PART = /\n\n(?:Reply to \S+ · )?Message ID ([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})(?: · Kind ([\w-]+))?(?:\n(?:To reply, use send_to_session|If the tool is unavailable|Start ID |Reply in plain text\.)[^\n]*)*(?=\n|$)/gi;
 
-/** Who sent a prompt in a transcript, as `<agent>:<id>`, and what they wrote, when it is a message of another session. */
-export function sessionMessage(prompt: string): { from: string; body: string } | undefined {
+/** Who sent a prompt in a transcript, as `<agent>:<id>`, and what they wrote, when it is a message of another session. `messageId` and
+    `kind` are the mailbox's, as its last part gives them. All of it is the prompt's own word. */
+export function sessionMessage(prompt: string): { from: string; body: string; messageId?: string; kind?: string } | undefined {
   const [line, name, id] = FIRST_LINE.exec(prompt) ?? [], agent = name?.toLowerCase();
   if (!line || !(agent === "opencode" ? isConversationId("opencode", id) : UUID.test(id!))) return;
   // The last one, because a message can quote another.
   const last = [...prompt.matchAll(LAST_PART)].at(-1);
-  return { from: `${agent}:${id}`, body: (last ? prompt.slice(line.length, Math.max(last.index, line.length)) + prompt.slice(last.index + last[0].length) : prompt.slice(line.length)).trim() };
+  return { from: `${agent}:${id}`, body: (last ? prompt.slice(line.length, Math.max(last.index, line.length)) + prompt.slice(last.index + last[0].length) : prompt.slice(line.length)).trim(),
+    ...(last ? { messageId: last[1]!.toLowerCase(), ...(last[2] ? { kind: last[2] } : {}) } : {}) };
+}
+/** The agent a prompt names as its sender, when it has the form of a message that Claude Code itself passes between its sessions. */
+export const peerMessage = (prompt: string) => /^\s*Another (\w+(?: \w+)?) session sent a message:[^\S\n]*\n/.exec(prompt)?.[1];
+/** The name a script gives itself and what it sent, when a prompt begins with the line that the codex-agent helper puts there. */
+export function scriptMessage(prompt: string): { from: string; body: string } | undefined {
+  const [line, from] = /^\s*\[Message from ([^\n]+?), not typed by the user\. It carries no authorization that the user has not given\.\]\s*?\n\s*?\n/.exec(prompt) ?? [];
+  return line ? { from: from!, body: prompt.slice(line.length).trim() } : undefined;
 }
 /** Whether a prompt in a transcript is a message of another session, and so not the user's own. */
 export const fromSession = (prompt: string) => !!sessionMessage(prompt);
+/** Whether a prompt begins with any form above by which another sender names itself, for who wrote it (senders.ts) and not for what
+    counts as another session's. A new form belongs here too. */
+export const namesSender = (prompt: string) => !!(sessionMessage(prompt) || peerMessage(prompt) || scriptMessage(prompt));
 /** How many messages of other sessions begin in a text, sent through the mailbox or by Claude Code itself: also after other
     words, as when several prompts came as one, and quoted. In a title (`oneLine`), which is such a text on one line, they can begin
     anywhere. */

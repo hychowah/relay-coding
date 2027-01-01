@@ -74,7 +74,7 @@ test("a snapshot shows agy's steps as blocks and the mode of its next send, and 
   const { session, blocks, before } = await (await request(`/api/conversations/antigravity/${ID.working}`)).json();
   assert.equal(before, null);
   assert.deepEqual(blocks.map(({ at: _, ...block }: any) => block), [
-    { kind: "user", id: "0", text: "List the files." },
+    { kind: "user", id: "0", text: "List the files.", sender: { by: "user" } },
     { kind: "note", id: "1:thinking", type: "thinking", text: "Look first." },
     { kind: "step", id: "2", title: "Run", detail: "ls", state: "completed", durationMs: 1000, output: "a.ts\nb.ts" },
     { kind: "agent", id: "3", text: "Two **files**." },

@@ -9,6 +9,7 @@ import { followUpKind, lineFor, messageFor, LOST, postMessage, receiverFor, wait
 import { AskAProject } from './project-ask.js';
 import { useAttachments } from './attachments.js';
 import { useMentions } from './mentions.js';
+import { Waiting } from './sender.js';
 import { ModelList } from './model-list.js';
 
 export function QuestionChoices({ question, selected, choose }) {
@@ -110,8 +111,8 @@ export function FollowUp({ approval, session, app, dismissed, hold, failed }) {
 }
 
 /** The messages that wait to go into a conversation, or that stopped, and why. OpenCode's come from other sessions, so the
-    user can make them wait (`canHold`), which lets the user's own message go first. `sender`: who wrote one, where the card does not say it. */
-export function MessageQueue({ queue, path, refresh }) {
+    user can make them wait (`canHold`), which lets the user's own message go first. */
+export function MessageQueue({ queue, path, refresh, app }) {
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const post = async (action, input) => {
     setBusy(true);
@@ -125,10 +126,10 @@ export function MessageQueue({ queue, path, refresh }) {
     ${queue.canHold && html`<button type="button" class=${queue.error ? 'primary' : 'ghost'} disabled=${busy || (!!queue.error && !!queue.sending)}
       title=${queue.error ? '' : 'Keep these messages until you choose Go on, so that yours can go first'} onClick=${() => post('queue', { hold: !queue.error })}>${queue.error ? 'Go on' : 'Hold'}</button>`}
     ${queue.error && html`<span class="error"> ${queue.error}</span>`}
-    <ol>${queue.queued.map(({ requestId, sender, text }) => html`<li key=${requestId}>
+    <ol>${queue.queued.map((entry) => { const { requestId } = entry; return html`<li key=${requestId}>
       <button class="ghost" type="button" disabled=${busy || queue.sending === requestId}
         onClick=${() => post('withdraw', { requestId })}>${queue.sending === requestId ? 'Sending…' : 'Remove'}</button>
-      <span>${sender && html`<small class="quiet">From ${sender}</small><br />`}${text}</span></li>`)}</ol>
+      <${Waiting} entry=${entry} app=${app} /></li>`; })}</ol>
     ${error && html`<p class="error" role="alert">${error}</p>`}
   </div>`;
 }
@@ -296,7 +297,7 @@ export function Composer({ session, blocks, app, busy, stop, initial, initialFil
       ${used !== undefined ? html`<span class="context">Context <span class="meter"><span style=${{ width: `${Math.round(used * 100)}%` }}></span></span> ${Math.round(used * 100)}%</span>` : ''}`}
       <button type="button" class="ghost composer-fold" onClick=${() => setOpen(false)}>Hide</button>
     </div>`}
-    ${pending && html`<${MessageQueue} queue=${pending} path=${path} refresh=${app.refresh} />`}
+    ${pending && html`<${MessageQueue} queue=${pending} path=${path} refresh=${app.refresh} app=${app} />`}
     ${!panel && blocked && session.prompt?.group && !session.cannotSend && html`<${GroupReply} key=${session.prompt.group.id}
       group=${session.prompt.group} session=${session} app=${app} />`}
     ${to && !session.cannotSend && html`<p class="receives">${receiverFor(session.title, to, lineFor(session, instead.about), 'your message')}</p>`}

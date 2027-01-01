@@ -26,7 +26,7 @@ function world(t: TestContext) {
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
     mailbox: { question: (id) => questions.find((question) => question.id === id) } });
   const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys()])].filter((key) => !key.startsWith("orchestrator:"));
-  const list = (store = new ForYouChoices(dir)) => createForYou({ decisions, store, undelivered: () => undelivered,
+  const list = (store = new ForYouChoices(dir)) => createForYou({ decisions, store, undelivered: async () => undelivered,
     graph: async () => ({ ...(state.incomplete ? { incomplete: true } : {}), waiting: waiting.filter(({ kind, ...item }) => kind !== "question" || decisions.stands((item as any).id) !== "settled"), waitingHidden: new Map([["orchestrator:/srv/hidden", away]]),
       projects: [{ key: "orchestrator:/srv/one", name: "One", ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id }, status: "idle", instead: cut.get("orchestrator:/srv/one") } } : {}), sessions: known().map((key) => ({ key, ...stands.get(key), instead: cut.get(key), conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
       quiet: [],
@@ -289,8 +289,8 @@ test("an orchestrator that is cut off cannot go on, and nobody gets its words", 
 });
 
 test("messages for a session that is gone are one matter, which says when the first may have arrived and cannot be dismissed", async (t) => {
-  const { undelivered, forYou } = world(t), from = "claude:11111111-1111-4111-8111-111111111111";
-  undelivered.push({ session: "opencode:ses_1", at: 5, archived: false, unsure: true, queued: [{ requestId: "m1", from, text: "Look." }] });
+  const { undelivered, forYou } = world(t), sender = { by: "session" as const, name: "Claude Code session 11111111" };
+  undelivered.push({ session: "opencode:ses_1", at: 5, archived: false, unsure: true, queued: [{ requestId: "m1", sender, text: "Look." }] });
   const { decisions: [card, ...others], count } = (await forYou.read()).forYou;
   assert.deepEqual([card!.kind, card!.at, card!.says, others, count], ["undelivered", 5, "A message cannot reach an OpenCode session, which is no longer in OpenCode", [], 1]);
   assert.match((card as { reason: string }).reason, /The first message may have arrived before that\./);

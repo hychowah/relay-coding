@@ -60,8 +60,9 @@ function activityOf(summary: agy.Summary, file: TranscriptFile, live: Antigravit
 }
 
 // Its row: agy's title, else its first prompt, bounded as every agent's title is.
+const titled = (summary: agy.Summary, prompt: string) => oneLine(summary.title || prompt || "Antigravity conversation", 200);
 function rowOf(summary: agy.Summary, file: TranscriptFile, { prompt, startedAt }: About, reply: LatestReply, activity: SessionActivity): Listed {
-  return { id: summary.id, title: oneLine(summary.title || prompt || "Antigravity conversation", 200), folder: summary.folder,
+  return { id: summary.id, title: titled(summary, prompt), folder: summary.folder,
     startedAt, lastWriteAt: file.mtime, ...reply, activity: { ...activity, running: activity.status !== "idle" } };
 }
 
@@ -141,6 +142,11 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const { summary, file } = found, newest = await page(file, decode), live = acp.live(id), { status, asking } = activity(summary, file, live, newest);
       const open = !!live?.requests.size || !!live?.preparing || !!live?.turnStartedAt || (summary.working && notOwn(summary, live));
       return { folder: summary.folder, runs: open ? "turn" : "nothing", needsUser: !!asking || status === "waiting" };
+    },
+
+    async title(id) {
+      const found = await find(id);
+      return found && titled(found.summary, found.summary.title ? "" : (await agy.describe(found.file.path, found.file.size, acp.attachmentRoot)).prompt);
     },
 
     async history(id, before) {

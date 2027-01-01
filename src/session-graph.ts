@@ -12,7 +12,7 @@ import type { TakeoverView } from "./orchestrator.ts";
 import type { Absence, LastSession } from "./visits.ts";
 import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, GraphHidden, GraphHideAfter, GraphPlace, GraphPlaces, Stage } from "./store.ts";
 import { ownRepositories } from "./workspaces/own-repository.ts";
-import { chosenIn, hiddenIn, namesOf, type Places } from "./workspaces/places.ts";
+import { chosenIn, hiddenIn, namesOf, orchestratorOf, type Places } from "./workspaces/places.ts";
 
 const HOUR = 60 * 60_000;
 const QUIET = HOUR / 4; // ms a session writes nothing before it can count as halted
@@ -355,7 +355,7 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
 
 /** What an entry of `sessionsIn` is called where only its name shows. */
 const calledIn = (nameOf: (project: string) => string) => ({ drawn, project, orchestrates }: { drawn: GraphSession; project: string; orchestrates: boolean }) =>
-  orchestrates ? `${nameOf(project)} orchestrator` : drawn.title || "Untitled session";
+  orchestrates ? orchestratorOf(nameOf(project)) : drawn.title || "Untitled session";
 
 /** What sessions did from `from` to `to`, by those facts, taken at `to`. A session in a hidden project adds nothing.
     One the cleanup finished meanwhile is told of like any other: the user has not seen what it did. */
@@ -446,7 +446,7 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
   const hiddenName = calledIn(nameOf);
   for (const { drawn } of shown) {
     const lead = [...hidden].find((project) => roleSide(project) === drawn.waitsFor), session = all.find(({ drawn: { key }, project }) => key === drawn.waitsFor && hidden.has(project));
-    if (lead !== undefined) drawn.waitsForName = `${nameOf(lead)} orchestrator`;
+    if (lead !== undefined) drawn.waitsForName = orchestratorOf(nameOf(lead));
     else if (session) drawn.waitsForName = hiddenName(session);
   }
   if (hidden.size) {

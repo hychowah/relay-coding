@@ -84,6 +84,13 @@ export const TEXTS = {
   keep: "The handover is off. You stay this repository's orchestrator. If you already called release_orchestrator, call claim_orchestrator "
     + "again, then read_open_messages.",
 };
+/** What of a received text this app wrote, if any: all of it, or what it `added` under the user's own start message (`words`). */
+export function appText(text: string): { words?: undefined } | { words: string; added: string } | undefined {
+  const said = text.trim(), { request, keep, claim, replace } = TEXTS;
+  if ([request, keep, claim, replace].includes(said)) return {};
+  const added = [claim, replace].find((line) => said.endsWith(`\n\n${line}`));
+  return added === undefined ? undefined : { words: said.slice(0, -added.length).trim(), added };
+}
 
 /** What a takeover's next step rests on. `old`: the session it replaces, read only in the steps that need it; undefined
     when that cannot be told, or while it was not `looked` at yet. `reviewing`: whether the old session has a change in review, undefined likewise. */

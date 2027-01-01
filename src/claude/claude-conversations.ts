@@ -312,6 +312,11 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
         needsUser: listed.blocked || !!activity(listed).asking, contextUsed: pageBlocks(newest.entries, about.folder).contextUsed };
     },
 
+    async title(id) {
+      const file = await claudeTranscript.newest(id);
+      return file && (await ours(file))?.title;
+    },
+
     async history(id, before) {
       const file = await claudeTranscript.newest(id);
       const about = file && await ours(file);

@@ -45,6 +45,7 @@ import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts"
 import { isSide, mailboxLog, type Side } from "./mailbox-log.ts";
 import { createDecisions, type Refusal } from "./decisions.ts";
 import { createForYou } from "./for-you.ts";
+import { createSenders } from "./senders.ts";
 import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
 import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
@@ -54,7 +55,7 @@ import { WHY_NOT, createSessionGraph, type Instead } from "./session-graph.ts";
 import { asksIn } from "./session-asks.ts";
 import { damageNote } from "./saved-record.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
-import { groupOf, placeIn } from "./workspaces/places.ts";
+import { groupOf, namesOf, placeIn } from "./workspaces/places.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
 import { projectIn, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
@@ -708,6 +709,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const queue = agent === "antigravity" ? antigravity.live(id)?.messageQueue : undefined;
     return !!queue && !queue.error && queue.queued.some((entry) => entry.requestId === requestId);
   };
+  // Who sent each message of a page or a queue (senders.ts). The user's own name for a session goes before its agent's.
+  const senders = createSenders({ mailbox, projectName: async () => namesOf(await workspaces.places()), startedBy: ({ agent, id }) => appStarts.get(agent, id),
+    title: async ({ agent, id }) => { const title = await agents[agent].title(id); return title === undefined ? undefined : names.get(agent, id) ?? title; } });
   const oneReceiver = createOneReceiver(new MessageTries(dataDir));
   const settled = new SettledQuestions(dataDir), questions = createDecisions({ mailbox, settled, queued: inQueue });
   // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.
@@ -721,8 +725,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const setAsideAfter: typeof setNotWaiting = (conversation, asked) => { try { setNotWaiting(conversation, asked); } catch { console.warn("That an answered reply no longer waits could not be saved."); } };
   // The user's one list of what needs them (for-you.ts), with the graph the screen draws.
   const choices = new ForYouChoices(dataDir), forYou = createForYou({ graph: graph.read, read: ({ agent, id }) => agents[agent].read(id), mailbox, decisions: questions, store: choices,
-    undelivered: () => opencodeConversations.undelivered().map(({ id, title, queued, ...rest }) => ({ ...rest, session: sideOf({ agent: "opencode", id }), title: names.get("opencode", id) ?? title,
-      queued: queued.map(({ messageId, from, text }) => ({ requestId: messageId, from: from as Side, text })) })),
+    undelivered: () => Promise.all(opencodeConversations.undelivered().map(async ({ id, title, queued, ...rest }) => ({ ...rest, session: sideOf({ agent: "opencode", id }), title: names.get("opencode", id) ?? title,
+      queued: (await senders.signQueue(queued.map(({ messageId, from, text }) => ({ requestId: messageId, from, text })))).map(({ requestId, sender, text }) => ({ requestId, sender, text })) }))),
     notWaiting: setNotWaiting, answered: setAsideAfter,
     dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss") });
   // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
@@ -869,7 +873,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const about = instead?.to && asksIn(opened, agentNames[agent]).asks.find(({ kind }) => kind === "reply")?.text;
     const place = placeIn(await workspaces.listed(), listed.folder), where = pathOf(listed.folder), files = mailbox.files(`${agent}:${id}`);
     // The agent's own fields first, so one named like a field below does not replace it.
-    return c.json({ session: { ...page.own, ...page.waits,
+    const queue = page.waits?.messageQueue, [blocks, queued] = await Promise.all([senders.sign({ agent, id }, { blocks: page.blocks, before: opened.before }), queue && senders.signQueue(queue.queued)]);
+    return c.json({ session: { ...page.own, ...page.waits, ...(queue ? { messageQueue: { ...queue, queued } } : {}),
       replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
       agent, agentName: agentNames[agent], ...(agent === "opencode" ? {} : { attachmentLimits: ATTACHMENT_LIMITS }),
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
@@ -877,7 +882,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       ...(listed.activity.asked ? { asked: listed.activity.asked } : {}),
       ...(page.turnStartedAt ? { turnStartedAt: page.turnStartedAt } : {}), ...(page.contextUsed !== undefined ? { contextUsed: page.contextUsed } : {}),
       ...(page.cannotSend ? { cannotSend: page.cannotSend } : {}), ...(instead ? { instead: { ...instead, ...(about ? { about } : {}) } } : {}), model: page.model, effort: page.effort, permissionMode: page.permissionMode, choices: page.choices,
-    }, blocks: page.blocks, before: transcriptCursor(opened.before), ...("unavailable" in files ? files.missing ? { files: [] } : { filesUnavailable: true } : { files }) });
+    }, blocks, before: transcriptCursor(opened.before), ...("unavailable" in files ? files.missing ? { files: [] } : { filesUnavailable: true } : { files }) });
   });
 
   app.get(`${CONVERSATION}/history`, async (c) => {
@@ -887,7 +892,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try {
       const page = await agents[agent].history(c.req.param("id"), before);
       if (!page) return c.json({ error: "This conversation has no history at that position." }, 404);
-      return c.json({ blocks: page.blocks, before: transcriptCursor(page.before) });
+      return c.json({ blocks: await senders.sign({ agent, id: c.req.param("id") }, page), before: transcriptCursor(page.before) });
     } catch (error) {
       return c.json({ error: error instanceof Unreadable ? error.message : "Earlier messages could not be read from the transcript." }, 502);
     }

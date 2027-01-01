@@ -86,21 +86,22 @@ async function* openingRecords(path: string, size: number) {
 
 /**
  * A conversation's folder, start and title (a supplied name, else its first prompt), and whether it ran on another
- * device (`onDevice`); none for a subagent's.
+ * device (`onDevice`) and whether a script started it (`byScript`, with `codex exec`); none for a subagent's.
  */
 export async function describe(path: string, size: number, name: string | undefined) {
-  let folder = "", startedAt = 0, prompt = "", onDevice = false;
+  let folder = "", startedAt = 0, prompt = "", onDevice = false, byScript = false;
   for await (const record of openingRecords(path, size)) {
     if (record?.type === "session_meta") {
       const payload = record.payload;
       if (payload?.source?.subagent !== undefined || payload?.parent_thread_id) return;
       folder ||= typeof payload?.cwd === "string" ? payload.cwd : "";
       onDevice ||= payload?.originator === DEVICE_CLIENT;
+      byScript ||= payload?.originator === "codex_exec" || payload?.source === "exec";
       startedAt ||= Date.parse(payload?.timestamp ?? record.timestamp) || 0;
     } else if (!name && !prompt) prompt = firstRequest(record);
     if (folder && (name || prompt)) break;
   }
-  return folder ? { folder, startedAt, title: name || prompt.slice(0, 80) || basename(folder), onDevice } : undefined;
+  return folder ? { folder, startedAt, title: name || prompt.slice(0, 80) || basename(folder), onDevice, byScript } : undefined;
 }
 
 /**
@@ -301,8 +302,12 @@ function context(info: Record<string, any>) {
 /**
  * Decodes a rollout's records in order: a record the screen shows, or one with the context in use, gives one entry.
  * Ids come from the record's place in the file, so they stay the same across reads.
+ *
+ * `byScript`: a script started the conversation. Codex records every message as the user's, also one that `codex exec`
+ * sent. But this app and Codex's own terminal give each message an id, which the record keeps as `client_id`, and
+ * `codex exec` gives none. So there a message without an id is `unsigned`. Read in Codex's source (docs/development.md).
  */
-export function decoder() {
+export function decoder(byScript = false) {
   return ({ at, text }: Line): Entry | undefined => {
     const record = parse(text), payload = record?.payload;
     if (!isObject(payload)) return;
@@ -318,7 +323,7 @@ export function decoder() {
       if (type === "usermessage") {
         // An answer to a follow-up question is shown as the answer the user gave.
         const answers = followUpReplies(said).map((reply) => reply.answer).join("\n").trim();
-        return said ? entry([{ type: "user", id: `${at}`, text: answers || said }]) : undefined;
+        return said ? entry([{ type: "user", id: `${at}`, text: answers || said, ...(byScript && !nonEmpty(item.client_id) ? { origin: "unsigned" as const } : {}) }]) : undefined;
       }
       if (type === "agentmessage") {
         // A proposed plan inside a reply is shown as its plan item.

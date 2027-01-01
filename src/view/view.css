@@ -258,14 +258,26 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .earlier { display: block; margin-bottom: 12px; font-size: 13px; }
 .who { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .who .quiet { font-size: 12px; }
-.user {
+/* A received message (sender.js): the user's own is green, any other a neutral card with its sender's name. */
+.received {
   width: fit-content; max-width: min(72ch, 90%); margin: 0 0 18px auto;
   padding: 10px 14px; background: var(--tint);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--tint)); border-radius: 14px 4px 14px 14px;
 }
-.user .who { justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; }
-.user p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.user .attached-name { margin: 4px 4px 0 0; }
+.received.other { background: var(--surface); border-color: var(--line); }
+.received.by-app, .received.by-unknown { border-style: dashed; }
+.received .who { gap: 2px 8px; flex-wrap: wrap; font-size: 12px; }
+.received.user .who { justify-content: space-between; column-gap: 16px; }
+.received .at { margin-left: auto; padding-left: 8px; }
+.received p, .waits p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.received .why { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.received .attached-name { margin: 4px 4px 0 0; }
+.received .added { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+p.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.sender-name { min-width: 0; padding: 0; border: 0; border-radius: 4px; font-size: 13px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+button.sender-name { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+.show-message { display: block; padding: 6px 0 0; border: 0; color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.show-message:hover { color: var(--text); }
 .agent { margin: 0 0 12px; }
 .markdown { overflow-wrap: anywhere; }
 .file-link { color: var(--accent); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; cursor: pointer; border-radius: 3px; }
@@ -343,8 +355,8 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
 .waiting-card .message-queue { max-height: none; }
 .message-queue ol { margin: 4px 0; padding-left: 22px; }
 .message-queue li { display: list-item; clear: both; padding-block: 4px; }
-.message-queue li span { white-space: pre-wrap; }
-.message-queue button { float: right; margin-left: 8px; }
+.message-queue > button, .message-queue li > button { float: right; margin-left: 8px; }
+.waits .who { flex-wrap: wrap; gap: 2px 8px; margin: 0; }
 .composer-area { padding: 8px 0 12px; }
 .composer-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 22px; }
 .composer-meta .context { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }

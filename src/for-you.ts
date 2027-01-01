@@ -7,6 +7,7 @@ import { agentNames, type Agent } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
 import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.ts";
 import { SENDS, type AskRefusal } from "./project-asks.ts";
+import type { Sender } from "./senders.ts";
 import { asksIn, type SessionAsk } from "./session-asks.ts";
 import type { Graph, GraphAsk, GraphSession, GraphWaiting, GraphWorkspace, Instead } from "./session-graph.ts";
 import type { ForYouChoices } from "./store.ts";
@@ -23,7 +24,7 @@ type What =
   /** With `instead` it cannot go on, and the user can only put it away: nobody else can go on for it. */
   | { kind: "stopped"; replyRevision: number }
   /** Messages of other sessions whose session is gone. They can only be removed, with the queue's own `withdraw`. */
-  | { kind: "undelivered"; name: string; reason: string; queued: { requestId: string; sender: string; text: string }[] };
+  | { kind: "undelivered"; name: string; reason: string; queued: { requestId: string; sender: Sender; text: string }[] };
 /** One matter that needs the user. */
 export type Decision = What & {
   id: string; // another matter has another, and so has a later state of the same: a new request, a later reply, another stop
@@ -43,7 +44,7 @@ export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"
 
 /** Messages that wait for a session that no list has any more, since `at`. `archived`: its agent still has it.
     `unsure`: the first may have arrived before. */
-export interface Undelivered { session: Side; at: number; title?: string; archived: boolean; unsure: boolean; queued: { requestId: string; from: Side; text: string }[] }
+export interface Undelivered { session: Side; at: number; title?: string; archived: boolean; unsure: boolean; queued: { requestId: string; sender: Sender; text: string }[] }
 
 /** What one asking session's snapshot says; none when it could not be read. */
 export type Asking = ReturnType<typeof asksIn>;
@@ -134,7 +135,7 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
   requests.forEach(add);
   for (const { session, at, title, archived, unsure, queued } of undelivered) add({ kind: "undelivered", id: `${session}:undelivered`, session, at, name: title ?? "OpenCode session",
     reason: `${archived ? "The session is archived, so it takes no messages." : "OpenCode does not have the session any more."}${unsure ? " The first message may have arrived before that." : ""} Remove deletes a message here. Its sender is not told.`,
-    says: `${queued.length === 1 ? "A message" : `${queued.length} messages`} cannot reach ${title ? `“${short(title)}”` : "an OpenCode session"}, which is ${archived ? "archived" : "no longer"} in OpenCode`, queued: queued.map(({ requestId, from, text }) => ({ requestId, sender: senderIn(graph, from), text })) });
+    says: `${queued.length === 1 ? "A message" : `${queued.length} messages`} cannot reach ${title ? `“${short(title)}”` : "an OpenCode session"}, which is ${archived ? "archived" : "no longer"} in OpenCode`, queued });
   // What blocks other work, then by how long it waited; what the user put off comes last, in the order they did.
   const later = ({ id }: Decision) => saved.later.get(id) ?? 0;
   return found.sort((a, b) => later(a) - later(b) || Number(!!b.blocks) - Number(!!a.blocks) || a.at - b.at || (a.id < b.id ? -1 : 1));
@@ -150,7 +151,7 @@ export type NotDone = { refused: Refusal | "moved" } | { ask: AskRefusal };
  * `dismissAsk` ends a need of another project. Listing starts and sends nothing.
  */
 export function createForYou({ graph, read, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk }: {
-  graph: () => Promise<Graph>; read: (conversation: Conversation) => Promise<Pick<Opened, "listed" | "page"> | undefined>; undelivered: () => Undelivered[]; mailbox: Pick<MailboxLog, "read">;
+  graph: () => Promise<Graph>; read: (conversation: Conversation) => Promise<Pick<Opened, "listed" | "page"> | undefined>; undelivered: () => Promise<Undelivered[]>; mailbox: Pick<MailboxLog, "read">;
   decisions: Decisions; store: ForYouChoices;
   notWaiting: (conversation: Conversation, asked: string) => void; answered: (conversation: Conversation, asked: string) => void; dismissFollowUp: (conversation: Conversation, requestId: string) => Promise<void>;
   dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>;
@@ -167,7 +168,7 @@ export function createForYou({ graph, read, undelivered, mailbox, decisions, sto
       if (opened) asking.set(session, asksIn(opened, agentNames[conversation.agent]));
     }));
     const facts = { graph: shown, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
-    const listed = forYouOf({ ...facts, waiting, undelivered: undelivered() });
+    const listed = forYouOf({ ...facts, waiting, undelivered: await undelivered() });
     const answer: ScreenGraph = { ...shown, tells: store.tells, forYou: { decisions: listed, ...(shown.incomplete ? {} : { count: countOf(listed) }) },
       workspaces: workspaces.map((workspace) => { const there = countOf(forYouOf({ ...facts, waiting: waitingHidden.get(workspace.key) ?? [], undelivered: [] })); return { ...workspace, ...(there ? { waiting: there } : {}) }; }) };
     return { answer, asking, conversations };

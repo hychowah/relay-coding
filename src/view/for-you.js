@@ -177,7 +177,7 @@ function Request({ item, session, name, app, stamp, below, hold, failed, whole }
   if (item.kind === 'approval') body = permissionRequest?.requestId === item.requestId ? html`<${PermissionRequest} request=${permissionRequest} ...${given} />` : step && html`<${Step} step=${step} ...${given} />`;
   else if (item.kind === 'follow-up') body = step && html`<${FollowUp} approval=${step.approval} failed=${failed} ...${given} />`;
   else if (item.kind === 'prompt') body = html`<p>${prompt?.reason || cannotSend || 'It waits at a prompt. Open the session to answer it.'}</p>`;
-  else if (item.kind === 'held') body = asks.messageQueue?.error && html`<${MessageQueue} queue=${asks.messageQueue} path=${pathOf(session)} refresh=${own.refresh} />`;
+  else if (item.kind === 'held') body = asks.messageQueue?.error && html`<${MessageQueue} queue=${asks.messageQueue} path=${pathOf(session)} refresh=${own.refresh} app=${own} />`;
   else if (cannotSend) body = html`<p class="quiet">${cannotSend}</p>`;
   else if (item.kind === 'form') {
     if (prompt?.group?.id === item.requestId) body = html`<${GroupReply} group=${prompt.group} failed=${failed} ...${given} />`;
@@ -198,7 +198,7 @@ const Handover = ({ takeover, see }) => html`<p>${saysOf(takeover)}</p>${takeove
 
 // Messages of other sessions whose session is gone: nothing goes on, so each has only Remove.
 const Undelivered = ({ item: { session: key, at, reason, queued }, app }) => html`<p class="when">Since ${time(at)}</p>
-  <${MessageQueue} queue=${{ queued, error: reason }} path=${pathOf({ conversation: { agent: 'opencode', id: key.slice(key.indexOf(':') + 1) } })} refresh=${app.reloadBar} />`;
+  <${MessageQueue} queue=${{ queued, error: reason }} path=${pathOf({ conversation: { agent: 'opencode', id: key.slice(key.indexOf(':') + 1) } })} refresh=${app.reloadBar} app=${app} />`;
 
 const BODIES = { undelivered: Undelivered, question: Question, project: Project, stopped: Stopped, handover: Handover };
 const LONG = 140; // characters of a heading that still reads as one

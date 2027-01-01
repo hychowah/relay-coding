@@ -236,6 +236,14 @@ Record which steps passed, the Codex version, and the device's platform here.
 
 ## What is verified
 
+Who sent a message is verified only against stand-ins: the rule in `tests/senders.test.ts`, over the mailbox's own `envelope`, the
+routes of all four agents in `tests/received-messages.test.ts`, over synthetic transcripts and a synthetic mailbox, and the chat in
+`tests/browser/received-messages.test.ts`. Read in Codex's source (0.172.0, 0.179.0 and its main branch on 2027-01-01) and not yet seen in
+a real rollout: that a user message keeps the sender's `clientUserMessageId` as `client_id`, that Codex's terminal sends one, and that
+`codex exec` and `codex exec resume` send none. Look again when Codex changes: a `codex exec` that sends one would make a
+script's message show as the user's. Not verified: which values of `origin.kind` a line that Claude Code shows can have, whether it still puts several prompts in one line,
+and the forms of a terminal command's output and of its line for a stopped request.
+
 Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts` (that no
 word goes without a mark, over many made-up texts), the two
 operations in `tests/coding-history.test.ts` (over the app's own routes, synthetic Claude Code and Codex transcripts and a

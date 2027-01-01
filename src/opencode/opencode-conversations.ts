@@ -152,6 +152,11 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
       return { folder: session.folder, runs: status === "idle" ? "nothing" : "turn", needsUser: !!asking || status === "waiting" };
     },
 
+    async title(id) {
+      const session = opencode.session(root, id);
+      return session && oneLine(session.title || "OpenCode conversation", 200);
+    },
+
     async history(id, before) {
       const session = opencode.session(root, id);
       if (!session) return;

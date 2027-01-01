@@ -208,7 +208,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       const file = await find(id);
       const about = file && await ours(file, (await titles())(id));
       if (!file || !about) return;
-      const newest = await page(file, codexTranscript.decoder);
+      const newest = await page(file, () => codexTranscript.decoder(about.byScript));
       const latest = await codexTranscript.latest(file.path, file.size);
       const listed = conversation(file, { ...about, folder: placed(id, about) }, newest, await codexTranscript.turn(file.path, file.size),
         latest.followUps.map((question) => question.id));
@@ -232,11 +232,16 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       } catch { throw new Unreadable("Codex's record of this conversation could not be read."); }
     },
 
+    async title(id) {
+      const file = await find(id);
+      return file && (await ours(file, (await titles())(id)))?.title;
+    },
+
     async history(id, before) {
       const file = await find(id);
       const about = file && await ours(file, undefined);
       if (!file || !about || before >= file.size) return;
-      const { entries, before: earlier } = await page(file, codexTranscript.decoder, { before });
+      const { entries, before: earlier } = await page(file, () => codexTranscript.decoder(about.byScript), { before });
       return { blocks: pageBlocks(entries, about.folder).blocks, before: earlier };
     },
 

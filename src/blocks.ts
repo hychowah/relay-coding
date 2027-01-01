@@ -7,10 +7,18 @@ export type StepState = "pending" | "running" | "completed" | "error";
 /** A question the agent's host holds as a request of its own, answered on the screen with one of its options. */
 export interface FollowUp { id: string; text: string; options: { label: string; description?: string }[] }
 
+/**
+ * What the agent's own record of a received message says against the user having written it, beyond the message's words.
+ * Absent: nothing does. `unsigned`: a script started the conversation, and nothing shows that this message came another way.
+ * `mixed`: more than one sender's text came as one, another sender's among it, whatever the words begin with. `program`: the
+ * agent's own program wrote it. Who the sender is, is decided from this and the words in senders.ts.
+ */
+export type Origin = "unsigned" | "mixed" | "program";
+
 /** All text is untrusted: the page renders agent replies, report notes and a step's `proposal` (the plan it proposes) as
     Markdown without HTML, everything else as text. */
 export type Block =
-  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string }
+  | { kind: "user"; id: string; at: number; text: string; filenames?: string[]; attachmentId?: string; origin?: Origin }
   | { kind: "agent"; id: string; at: number; text: string; model?: string }
   | { kind: "step"; id: string; at: number; title: string; detail: string; state: StepState; durationMs?: number;
       diffs?: Diff[]; proposal?: string; output?: string; approval?: Approval }
@@ -65,7 +73,7 @@ const complete = (diff: Diff) => diff.added + diff.removed > 0 && diff.hunks.len
  * right after an identical note is left out.
  */
 export type Part =
-  | { type: "user"; id: string; text: string; attachment?: { id: string; filenames: string[] } }
+  | { type: "user"; id: string; text: string; attachment?: { id: string; filenames: string[] }; origin?: Origin }
   | { type: "text"; id: string; text: string }
   | { type: "thinking"; id: string; text: string }
   | { type: "note"; id: string; note: "event" | "error" | "report"; text: string; once?: true }
@@ -122,7 +130,7 @@ export function pageBlocks(entries: Entry[], folder: string, requests = new Map<
   for (const { time, model, parts } of entries) for (const part of parts) {
     switch (part.type) {
       case "user": show({ kind: "user", id: part.id, at: time, text: part.text,
-        ...(part.attachment ? { filenames: part.attachment.filenames, attachmentId: part.attachment.id } : {}) }); break;
+        ...(part.attachment ? { filenames: part.attachment.filenames, attachmentId: part.attachment.id } : {}), ...(part.origin ? { origin: part.origin } : {}) }); break;
       case "text": show({ kind: "agent", id: part.id, at: time, text: part.text, ...(model ? { model } : {}) }); break;
       case "thinking": if (part.text.trim()) show({ kind: "note", id: part.id, at: time, type: "thinking", text: part.text }); break;
       case "note": {

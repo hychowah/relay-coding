@@ -200,6 +200,20 @@ export function mailboxLog(directory: string) {
       return { orchestrators, formerOrchestrators, reports, questions, messages: messagesIn(db, holders) };
     }),
 
+    /** Which side sent each claimed message, as the messages here have it: the role its sender held then, when the message is
+        here and that session's, else the role the session holds now, else the session itself. Never throws: when the mailbox
+        cannot be read, each is the session itself. */
+    sidesOf(claims: { session: Side; messageId?: string }[]): Side[] {
+      const found = reading((db) => {
+        const holders = holdersOf(orchestratorsIn(db)), logged = db.prepare("SELECT sender_role FROM session_messages WHERE id = ? AND sender = ?");
+        return claims.map(({ session, messageId }) => {
+          const role = messageId && logged.get(messageId, session)?.sender_role, held = holders.get(session);
+          return typeof role === "string" && isAbsolute(role) ? roleSide(role) : held !== undefined ? roleSide(held) : session;
+        });
+      });
+      return "unavailable" in found ? claims.map(({ session }) => session) : found;
+    },
+
     /** Who holds `project`'s role now. Never throws. */
     role: (project: string): Role => {
       const found = reading((db): Role => {

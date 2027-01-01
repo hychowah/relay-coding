@@ -400,7 +400,8 @@ test("a message of another session waits in sight, and one that stops asks the u
   await until(path, ({ status }) => status === "running");
   assert.equal(await take(id, mail), "queued");
   const { messageQueue, held } = (await json(path)).session;
-  assert.deepEqual([messageQueue, held], [{ queued: [{ requestId: messageId, from: mail.from, text: mail.text }], canHold: true }, undefined]);
+  assert.deepEqual([messageQueue, held], [{ queued: [{ requestId: messageId, from: mail.from, text: mail.text,
+    sender: { by: "session", agent: "claude", name: "Login fix", agentName: "Claude Code", conversation: { agent: "claude", id: sender } } }], canHold: true }, undefined]);
   // Stopping the session keeps the next message from starting it again.
   assert.deepEqual(await say(`${path}/stop`, {}), [200, { ok: true }]);
   await put({ status: {} });
@@ -461,7 +462,7 @@ test("messages that wait for a session that was archived or deleted ask the user
   assert.deepEqual([card.kind, card.says, others], ["undelivered", "2 messages cannot reach “Trail notes”, which is archived in OpenCode", []]);
   assert.match(card.reason, /^The session is archived, so it takes no messages\. /);
   assert.deepEqual(card.queued.map(({ requestId, text }: any) => [requestId, text]), [first, second].map(({ messageId, text }) => [messageId, text]));
-  for (const { sender } of card.queued) assert.match(sender, /^(“.+”|a Claude Code session)$/);
+  for (const { sender: who } of card.queued) assert.deepEqual([who.by, who.name, who.conversation.id], ["session", "Login fix", sender]);
   assert.equal((await json("/api/graph")).forYou.count, 1);
   // Off the list it would keep the texts out of sight.
   assert.equal((await say("/api/for-you/dismiss", { id: card.id }))[0], 409);

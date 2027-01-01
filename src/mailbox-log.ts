@@ -57,6 +57,9 @@ export interface Unavailable { unavailable: string; missing?: true }
 /** A question to the user that its session has not closed. `files`: what the session gave the user to read with it, only where the whole state is read. */
 export interface AskedQuestion { id: string; session: Side; at: number; text: string; choices: string[]; files?: ShownFile[] }
 
+/** The longest question, and the longest choice, the app shows; the rest is not read. */
+export const QUESTION_SHOWN = 2_000, CHOICE_SHOWN = 200;
+
 const FILE_TYPES = ["pdf", "png", "jpeg", "gif", "webp", "html", "markdown", "text"] as const satisfies ViewerType[];
 const fileType = (value: unknown) => FILE_TYPES.find((known) => known === value);
 /** A file a session gave the user to read: what its card says. `type` agrees with the bytes. `gone`: why it can no longer be opened. */
@@ -166,8 +169,8 @@ export function mailboxLog(directory: string) {
   };
 
   const askedQuestion = (row: Record<string, unknown>): AskedQuestion[] => typeof row.session !== "string" || !isSession(row.session) ? []
-    : [{ id: String(row.id), session: row.session, at: Number(row.asked_at), text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, 200) }];
-  const OPEN_QUESTIONS = "SELECT id, session, asked_at, substr(question, 1, 2000) AS question, choices FROM user_questions WHERE closed_at IS NULL";
+    : [{ id: String(row.id), session: row.session, at: Number(row.asked_at), text: String(row.question).trim(), choices: texts(parsed(row.choices), 4, CHOICE_SHOWN) }];
+  const OPEN_QUESTIONS = `SELECT id, session, asked_at, substr(question, 1, ${QUESTION_SHOWN}) AS question, choices FROM user_questions WHERE closed_at IS NULL`;
 
   return {
     /** Everything the mailbox says now, or why it cannot be read, a sentence for the screen. Never throws. */

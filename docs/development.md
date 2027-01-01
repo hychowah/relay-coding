@@ -236,6 +236,14 @@ Record which steps passed, the Codex version, and the device's platform here.
 
 ## What is verified
 
+Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts`, the two
+operations in `tests/coding-history.test.ts` (over the app's own routes, synthetic Claude Code and Codex transcripts and a
+synthetic mailbox, and, for the kinds of decision, over made-up snapshots), and the copy's server, start and stop in
+`tests/reading-copy.test.ts`. There, a round of both operations leaves the data folder, the mailbox and the agents' files
+as they were once the app has read the same state. Not verified: Relay itself calling the copy, real transcripts, and how
+long a real overview takes. How Claude Code writes a message from another of its own sessions, and the output of a command
+typed in its terminal, was not read from a real transcript of its newest version.
+
 Starting and handing over an orchestrator is verified only against stand-ins: its rules in `tests/orchestrator.test.ts`,
 over a made-up mailbox and sessions, with the server cut off during the request, the start and the stop, and its routes
 in `tests/orchestrator-routes.test.ts`, over the mailbox package's own claim and release, a stand-in Claude Code, a

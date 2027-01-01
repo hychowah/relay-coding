@@ -115,6 +115,38 @@ on this computer can also use them, from its server
 | `POST /api/workspaces/:targetId/terminal` | `{worktree, cols, rows}`: starts the user's login shell in a worktree checked as for code browsing, 2 to 1000 columns and rows. Answers a stream of JSON lines (`application/x-ndjson`): `{terminalId}`, then `{output}` lines, then `{closed}` with the reason when the shell ends. The shell lives as long as this response: closing it closes the shell |
 | `POST /api/terminals/:id/input`, `…/resize` | `{data}` typed keys as text; `{cols, rows}` within the same bounds. Input answers 503 and types nothing while about 1 MB of keys waits for a shell that is not reading |
 
+## Reading operations
+
+Only the trial's reading copy ([setup.md](setup.md#reading-copy-for-relays-trial)) serves these. The app's own manifest and
+operations are as above.
+
+| Operation | Input | Result `data` |
+| --- | --- | --- |
+| `sessions.overview` | `{page?}` | `{madeAt, complete, missing, needsYou?, decisions, projects, next?}` |
+| `sessions.messages` | `{sessionId, before?}` | `{madeAt, complete, missing, sessionId, title, project, state, messages, earlier?}` |
+
+A decision is `{sessionId?, title?, project?, kind, asks, choices?, since?, blocksOtherWork?, putOff?, answerOnItsWay?, cut?}`, in
+For you's order, and `needsYou` is For you's number, absent while nobody can say. A project is `{name, sessions}`, each
+session `{sessionId, title, agent, orchestrator?, state, since?, stage?, now?, waitsFor?}`; `state` is the graph's, with
+`stopped` for `halted`. A message is `{from, sender?, at?, text, cut?}`, where `from` is `user`, `agent` or `another agent`.
+Messages come oldest first, the newest page by default. Steps, tool output, thinking and notes are not messages.
+
+An answer has at most 12,000 characters. `next` or `earlier` asks for the following page as `page` or `before`; after a
+change in between, the call is refused and says to ask again without it. `complete` is false when a page follows, when a
+text was cut (`cut`, a decision at 2,000 characters and a message at 4,000, in its middle) or when `missing` says what
+could not be read or was left out. Sessions long at rest are not in the overview and have no messages here, as they are
+not on the graph.
+
+Folder paths, private addresses and recognisable keys become `[path]`, `[address]` and `[key]`. Web routes that look like
+paths go too. A secret or a machine's name in plain words is not recognised, nor what follows a space in a path without
+quotes.
+
+Nothing of a hidden workspace is in an answer, and a session in one gets the same answer as one that is gone. While a
+workspace is hidden, the operations also leave out projects that no workspace lists, messages with the words of a
+session that is not shown, and messages that wait for a session that is gone. They refuse while the mailbox cannot be read, and, hidden or
+not, when the saved list and the graph do not agree on what is hidden. The words of a session that shows, and the
+user's own, can still name a hidden project.
+
 ## Starts from another app
 
 An app that a workspace lists in [`startApps`](setup.md#targets) can start sessions

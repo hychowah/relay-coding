@@ -226,3 +226,37 @@ device, and include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`.
 For the optional report form, add `"reportHandler": true` to this entry in
 Relay. This gives Coding access to the report you choose to send, including
 its recording and screenshot. Only local workspaces accept report files.
+
+## Reading copy for Relay's trial
+
+For the trial of Relay's assistant, a second, small server lets Relay read your sessions: what needs you, what runs,
+and the messages of one session ([the operations](api.md#reading-operations)). Your sessions' text goes to the
+provider of Relay's chat when you ask about them. Start it while Coding runs:
+
+```sh
+npm run reading-copy -- start --data data
+```
+
+Stop it with:
+
+```sh
+npm run reading-copy -- stop
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--data` | Coding's data folder (`CODING_DATA_DIR`). The copy reads only the list of hidden workspaces there. |
+| `--app` | Coding's address on this computer; `http://127.0.0.1:3263` by default |
+| `--port` | The copy's own port; `3273` by default |
+| `--own` | The copy's own folder, for its one run file; `data-reading-copy/` by default. Give it to `stop` too. |
+
+Coding and the copy must be the same build. After an update, restart Coding, then stop and start the copy. Otherwise
+the copy answers only that the versions differ.
+
+The copy asks Coding for what an open screen also reads, and never counts as your being here, so **While you were away**
+stays as it was. It writes nothing but its run file. Coding itself may save the same notes that it saves for an open
+screen. It answers only on this computer and refuses every request from a page in a browser. While Coding is
+stopped, it answers nothing.
+
+If it says that it cannot say which workspaces are hidden, look at the list of hidden workspaces in Coding. A damaged
+`graph-hidden.json` causes this, and so does an entry for a folder that is no longer a workspace of its own.

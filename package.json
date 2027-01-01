@@ -9,6 +9,7 @@
     "build": "node build.ts",
     "prestart": "node build.ts",
     "start": "node src/server.ts",
+    "reading-copy": "node src/reading-copy.ts",
     "pretest": "node build.ts",
     "test": "node --test tests/*.test.ts && npm --prefix packages/coding-mailbox test",
     "precheck": "node build.ts",

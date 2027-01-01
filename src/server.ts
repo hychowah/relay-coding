@@ -4,14 +4,14 @@ import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { html, raw } from "hono/html";
 import { stream, streamSSE } from "hono/streaming";
-import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountUsage, codexWeeklyUsage } from "./usage.ts";
-import { readScreenFiles } from "./screen-files.ts";
+import { buildVersion, readScreenFiles } from "./screen-files.ts";
 import { assistantFolder } from "./assistant-folder.ts";
 import type { AgentConversations } from "./agent-conversations.ts";
 import { Unreadable } from "./agent-shared.ts";
@@ -72,16 +72,7 @@ import { codexBuild } from "./remote/worker.ts";
 function noCase(agent: never): never { throw new Error(`No case for agent ${String(agent)}.`); }
 
 const screen = readScreenFiles();
-// The fingerprint of this build: the screen's files and the server's own code. Open screens reload when it changes.
-// A restart of the same build keeps its version.
-const version = (() => {
-  const hash = createHash("sha256").update(screen.version).update("\0");
-  const serverFiles = readdirSync(new URL(".", import.meta.url), { encoding: "utf8", recursive: true }).filter((file) => file.endsWith(".ts")).sort();
-  for (const file of [...serverFiles, "../package-lock.json"]) {
-    hash.update(file).update("\0").update(readFileSync(new URL(file, import.meta.url))).update("\0");
-  }
-  return hash.digest("hex");
-})();
+const version = buildVersion();
 
 const BODY_BYTES = 256 * 1024;
 const TIMER = 15_000; // ms

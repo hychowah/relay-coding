@@ -153,7 +153,7 @@ test("each request of a session is a decision of its own, and another request is
   w.pages.get(claude).page.waits.permissionRequest = { requestId: "four", tool: "Bash", input: "{}" };
   assert.equal((await w.read()).count, 3, "what was dismissed is that request alone");
   // Several questions at once, one, and a prompt only the agent's own program can say.
-  w.pages.get(claude).page.waits = { prompt: { reason: "Pick", group: { id: "g", questions: [{}, {}] } } };
+  w.pages.get(claude).page.waits = { prompt: { reason: "Pick", group: { id: "g", questions: [{ id: "g1", text: "Red?", options: [{ label: "Yes" }] }, { id: "g2", text: "Blue?", options: [] }] } } };
   assert.equal((await w.read()).decisions.at(-1)!.says, "Claude Code has 2 questions");
   w.pages.get(claude).page.waits = { prompt: { reason: "Trust this folder" } };
   assert.deepEqual((({ kind, says }) => [kind, says])((await w.read()).decisions.at(-1)!), ["prompt", "Trust this folder"]);

@@ -1,5 +1,6 @@
 node_modules/
 data/
+data-reading-copy/
 targets.json
 devices.json
 .env

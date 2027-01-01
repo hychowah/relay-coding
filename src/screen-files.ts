@@ -1,4 +1,5 @@
-// The screen that build.ts wrote to build/view, read and gzipped once at startup; a missing build fails here.
+// The screen that build.ts wrote to build/view, read and gzipped once at startup; a missing build fails here. Also the
+// fingerprint of a whole build, the server's code included.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, sep } from "node:path";
@@ -22,8 +23,21 @@ export interface ScreenFiles {
 const TYPES: Record<string, string> = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".map": "application/json",
   ".bcmap": "application/octet-stream" };
 
+const folder = new URL("../build/view/", import.meta.url);
+const versionOf = (manifestText: string) => createHash("sha256").update(manifestText).digest("hex");
+
+/** The fingerprint of this build: the screen's files and the server's own code. Open screens reload when it changes. A
+    restart of the same build keeps its version. */
+export function buildVersion() {
+  const hash = createHash("sha256").update(versionOf(readFileSync(new URL("manifest.json", folder), "utf8"))).update("\0");
+  const serverFiles = readdirSync(new URL(".", import.meta.url), { encoding: "utf8", recursive: true }).filter((file) => file.endsWith(".ts")).sort();
+  for (const file of [...serverFiles, "../package-lock.json"]) {
+    hash.update(file).update("\0").update(readFileSync(new URL(file, import.meta.url))).update("\0");
+  }
+  return hash.digest("hex");
+}
+
 export function readScreenFiles(): ScreenFiles {
-  const folder = new URL("../build/view/", import.meta.url);
   const manifestText = readFileSync(new URL("manifest.json", folder), "utf8");
   const { entry, preload, stylesheets, frameScriptHash } = JSON.parse(manifestText) as { entry: string; frameScriptHash: string; preload: string[]; stylesheets: string[] };
   const files = new Map<string, { plain: Uint8Array<ArrayBuffer>; gzipped?: Uint8Array<ArrayBuffer>; type: string }>();
@@ -37,7 +51,7 @@ export function readScreenFiles(): ScreenFiles {
   }
   for (const name of [entry, ...preload, ...stylesheets]) if (!files.has(name)) throw new Error(`build/view lacks ${name}. Run node build.ts.`);
   return {
-    version: createHash("sha256").update(manifestText).digest("hex"),
+    version: versionOf(manifestText),
     frameScriptHash,
     head: [...stylesheets.map((name) => `<link rel="stylesheet" href="/view/${name}">`),
       ...preload.map((name) => `<link rel="modulepreload" href="/view/${name}">`),

@@ -11,7 +11,7 @@ import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import { QUESTION_DAYS, type ReplyQuestions } from "../reply-questions.ts";
 import type { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -232,9 +232,9 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       } catch { throw new Unreadable("Codex's record of this conversation could not be read."); }
     },
 
-    async title(id) {
-      const file = await find(id);
-      return file && (await ours(file, (await titles())(id)))?.title;
+    async titles(ids) {
+      const wanted = new Set(ids), [files, name] = await Promise.all([codexTranscript.files(), titles()]);
+      return titlesOf(await present(files.filter(({ id }) => wanted.has(id))), async (file) => (await ours(file, name(file.id)))?.title);
     },
 
     async history(id, before) {

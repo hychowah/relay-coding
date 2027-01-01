@@ -24,6 +24,17 @@ export async function present(places: { id: string; path: string }[]): Promise<T
   return found.filter((file) => file !== undefined).sort((a, b) => b.mtime - a.mtime);
 }
 
+/** What `title` calls each conversation of `files` (newest first), by its newest file, without one it has no title for or cannot read. */
+export async function titlesOf(files: TranscriptFile[], title: (file: TranscriptFile) => Promise<string | undefined>): Promise<Map<string, string>> {
+  const newest = new Map<string, TranscriptFile>(), titles = new Map<string, string>();
+  for (const file of files) if (!newest.has(file.id)) newest.set(file.id, file);
+  await Promise.all([...newest.values()].map(async (file) => {
+    const called = await title(file).catch(() => undefined);
+    if (called !== undefined) titles.set(file.id, called);
+  }));
+  return titles;
+}
+
 const REPLY_SHOWN = 300;
 const replyLine = ({ parts }: Entry) => oneLine(parts.flatMap((part) => part.type === "text" || part.type === "note" ? [part.text] : []).join(" "), REPLY_SHOWN);
 

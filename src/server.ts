@@ -711,7 +711,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   };
   // Who sent each message of a page or a queue (senders.ts). The user's own name for a session goes before its agent's.
   const senders = createSenders({ mailbox, projectName: async () => namesOf(await workspaces.places()), startedBy: ({ agent, id }) => appStarts.get(agent, id),
-    title: async ({ agent, id }) => { const title = await agents[agent].title(id); return title === undefined ? undefined : names.get(agent, id) ?? title; } });
+    titles: async (agent, ids) => new Map([...await agents[agent].titles(ids)].map(([id, title]) => [id, names.get(agent, id) ?? title])) });
   const oneReceiver = createOneReceiver(new MessageTries(dataDir));
   const settled = new SettledQuestions(dataDir), questions = createDecisions({ mailbox, settled, queued: inQueue });
   // Bringing another project into a change (project-asks.ts), by messages through the same route as the user's others.

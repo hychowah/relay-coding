@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { pageBlocks } from "../src/blocks.ts";
-import { firstPromptAfter, page, session, sessions, subagentsWroteAt } from "../src/opencode/opencode-transcript.ts";
+import { firstPromptAfter, page, session, sessions, subagentsWroteAt, titles } from "../src/opencode/opencode-transcript.ts";
 import { OPENCODE_SECRET, opencodeId, opencodeStore } from "./fixture.ts";
 
 const ID = opencodeId("ses", 1), T = 1_790_000_000_000, FOLDER = "/srv/example/notes";
@@ -146,13 +146,14 @@ test("a session's mark changes with each write to its newest message, and not wi
 
 test("subagents' and archived sessions do not show, in the list or by id, and a subagent's last write is known", (t) => {
   const root = folder(t), store = opencodeStore(root), child = opencodeId("ses", 2), old = opencodeId("ses", 3);
-  store.session(ID, { at: T });
+  store.session(ID, { title: "Maps", at: T });
   store.session(child, { parent: ID, at: T });
   store.answer(child, 1, T + 1, [], {}, T + 70);
   store.session(old, { archived: T });
   store.session(opencodeId("ses", 4), { folder: "relative/folder" });
   assert.deepEqual(sessions(root).map(({ id }) => id), [ID]);
   assert.deepEqual([session(root, child), session(root, old)], [undefined, undefined]);
+  assert.deepEqual([...titles(root, [child, ID, old, opencodeId("ses", 4), opencodeId("ses", 5)])], [[ID, "Maps"]]);
   assert.deepEqual([subagentsWroteAt(root, ID), subagentsWroteAt(root, child)], [T + 70, 0]);
 });
 

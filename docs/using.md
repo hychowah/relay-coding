@@ -419,7 +419,9 @@ answers to a session's question. Any other is a grey card that names its sender:
   first message has that app's name.
 - **Claude Code**, **Codex**, **Antigravity** or **OpenCode** with **notice**, for a line the agent's own program wrote.
 - **Sender not known**, when this app cannot tell. In a Codex session that a script started, that is a message that
-  names no sender and lacks the ID that this app and Codex's own terminal give your messages. It also shows when several messages came as one.
+  names no sender and has no ID. This app gives each of your messages an ID, but Codex's own terminal leaves it out now and then, so
+  a message that you typed there can show this too. It also shows when several messages came as one, or when more words follow
+  the end of another session's message.
 
 A long message of another sender is cut: **Show the whole message** opens it. **Show as sent** adds the lines the mailbox or
 the script put around it. Your own messages always show whole. Messages that wait to go into a session name their sender the same way.

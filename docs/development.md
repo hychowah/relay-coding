@@ -238,11 +238,20 @@ Record which steps passed, the Codex version, and the device's platform here.
 
 Who sent a message is verified only against stand-ins: the rule in `tests/senders.test.ts`, over the mailbox's own `envelope`, the
 routes of all four agents in `tests/received-messages.test.ts`, over synthetic transcripts and a synthetic mailbox, and the chat in
-`tests/browser/received-messages.test.ts`. Read in Codex's source (0.172.0, 0.179.0 and its main branch on 2027-01-01) and not yet seen in
-a real rollout: that a user message keeps the sender's `clientUserMessageId` as `client_id`, that Codex's terminal sends one, and that
-`codex exec` and `codex exec resume` send none. Look again when Codex changes: a `codex exec` that sends one would make a
-script's message show as the user's. Not verified: which values of `origin.kind` a line that Claude Code shows can have, whether it still puts several prompts in one line,
-and the forms of a terminal command's output and of its line for a stopped request.
+`tests/browser/received-messages.test.ts`. Fields of real records were counted on 2027-01-01, no text:
+
+- Codex: of 24 messages in sessions that `codex exec` started (0.177.4, 0.179.0, 0.180.0), none has a `client_id`. Messages
+  this app sends have one. Codex's own terminal (0.179.0, 0.180.0) gives most of them one, 111 of 131, so one typed there in
+  a session that a script started can show **Sender not known**. Codex's source
+  (0.179.0) says that `codex exec resume` sends none either. The counts do not tell resumed messages apart. Look again when Codex changes: a `codex exec` that sends an ID
+  would make a script's message show as the user's.
+- The mailbox's messages: all 1,195 that Claude Code received were one string with one prompt, and 1,151 had the mailbox's whole form. None of
+  those 1,151, and none of 117 in Codex, was joined with other text.
+- Claude Code's `origin.kind` on prompts: `human`, `task-notification` and `peer`.
+
+Not verified: the forms of a terminal command's output in Claude Code and of its line for a stopped request. Two rare cases can name
+the wrong sender, but never the user for another's words: an undone first message in an OpenCode session that another app
+started, and a whole mailbox message that the user pasted into Claude Code's terminal.
 
 Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts` (that no
 word goes without a mark, over many made-up texts), the two

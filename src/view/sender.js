@@ -12,7 +12,7 @@ function look(sender, agent, agentName) {
   switch (sender.by) {
     case 'session': return { mark: sender.agent ? html`<${AgentMark} agent=${sender.agent} />` : '↔', name: sender.name, note: sender.agentName };
     case 'script': return { mark: '{ }', name: 'Script', note: `calls itself “${sender.name}”` };
-    case 'app': return sender.name ? { mark: '◧', name: sender.name, note: 'the app that started this session' } : { mark: '◧', name: 'Coding app', note: 'about the orchestrator role' };
+    case 'app': return sender.name ? { mark: '⌂', name: sender.name, note: 'the app that started this session' } : { mark: '⌂', name: 'Coding app', note: 'about the orchestrator role' };
     case 'program': return { mark: html`<${AgentMark} agent=${agent} />`, name: agentName, note: 'notice' };
     default: return { mark: '?', name: 'Sender not known' };
   }

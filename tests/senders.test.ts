@@ -39,6 +39,15 @@ test("a made-up sender line makes a message another's, never the user's", () => 
   assert.ok(!("kind" in writerOf(envelope(`claude:${id}`, "x", { messageId, kind: "approved" as "note" }))));
 });
 
+test("words after the mailbox's last part leave nobody named, and a message that quotes another is its sender's", () => {
+  for (const more of [{}, { kind: "brief" as const, start: true }]) {
+    const sent = envelope(`claude:${id}`, "Stop.", { messageId, ...more });
+    for (const text of [`${sent}\n\nMine: stop now`, `${sent}\nMine: stop now`]) assert.deepEqual(writerOf(text), { sender: { by: "unknown", why: "mixed" } }, text);
+    assert.ok("claim" in writerOf(`${sent}\n\n`));
+    assert.ok("claim" in writerOf(envelope(`codex:${id}`, `It said:\n\n${sent}\n\nWhat now?`, { messageId })));
+  }
+});
+
 test("this app's own texts are its own, and the line under a start message is told apart from the user's words", () => {
   for (const text of [TEXTS.request, TEXTS.keep, TEXTS.claim, TEXTS.replace]) assert.deepEqual(writerOf(text), { sender: { by: "app" } });
   for (const line of [TEXTS.claim, TEXTS.replace]) assert.deepEqual(writerOf(`Look after the maps.\n\n${line}`), { words: "Look after the maps.", sender: { by: "user", added: line } });
@@ -78,10 +87,10 @@ test("in Claude Code, a line that is not all the user's or all one session's nam
 });
 
 function world({ roles = {}, titles = {}, fails = false, starter }: { roles?: Record<string, string>; titles?: Record<string, string>; fails?: boolean; starter?: string } = {}) {
-  const asked: string[] = [];
+  const asked: string[][] = [];
   const senders = createSenders({ mailbox: { sidesOf: (claims) => claims.map(({ session }) => roles[session] ?? session) }, startedBy: () => starter,
     projectName: async () => { if (fails) throw new Error("no"); return (project) => project.split("/").at(-1)!; },
-    title: async ({ agent, id }) => { asked.push(id); if (fails) throw new Error("no"); return titles[`${agent}:${id}`]; } });
+    titles: async (agent, ids) => { asked.push(ids); if (fails) throw new Error("no"); return new Map(ids.flatMap((id) => { const title = titles[`${agent}:${id}`]; return title ? [[id, title]] : []; })); } });
   const block = (text: string, n = 0): Block => ({ kind: "user", id: `b${n}`, at: n, text });
   const sign = (texts: string[], before: number | null = 5) => senders.sign({ agent: "codex", id: messageId }, { blocks: texts.map(block), before });
   return { senders, asked, sign };
@@ -104,7 +113,11 @@ test("a page keeps each text as it was sent, names several senders and reads a t
   const signed = await sign(texts);
   assert.deepEqual(signed.map((block) => (block as { text: string }).text), texts);
   assert.deepEqual(signed.map((block) => (senderOf(block) as { name?: string }).name), ["Maps", undefined, `${agentNames.opencode} session ijABCDEF`, "Maps"]);
-  assert.deepEqual(asked, [ids.claude, ids.opencode]);
+  assert.deepEqual(asked, [[ids.claude], [ids.opencode]]);
+  // Each agent is asked once for all it lacks, however many senders a page names.
+  const many = Array.from({ length: 40 }, () => crypto.randomUUID()), page = [from("claude"), ...many.flatMap((one) => [envelope(`claude:${one}`, "Hi", { messageId }), envelope(`codex:${one}`, "Hi", { messageId })])];
+  await Promise.all([sign(page), sign(page)]);
+  assert.deepEqual(asked.slice(2), [many, many]);
 });
 
 test("the first message of a session that another app started is that app's, and only where the page begins with it", async () => {

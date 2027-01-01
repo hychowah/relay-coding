@@ -11,7 +11,7 @@ import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type SettingsC
 import { catalogOf, type AntigravityModels } from "./antigravity-models.ts";
 import * as agy from "./antigravity-transcript.ts";
 import type { ReplyQuestions } from "../reply-questions.ts";
-import { listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type TranscriptFile } from "../transcripts.ts";
 
 export interface AntigravityConversations extends AgentConversations {
   /** The user's message, refused while another program runs the conversation; see AntigravityAcp.send for what each
@@ -144,9 +144,14 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       return { folder: summary.folder, runs: open ? "turn" : "nothing", needsUser: !!asking || status === "waiting" };
     },
 
-    async title(id) {
-      const found = await find(id);
-      return found && titled(found.summary, found.summary.title ? "" : (await agy.describe(found.file.path, found.file.size, acp.attachmentRoot)).prompt);
+    async titles(ids) {
+      const { summaries, unreadable } = agy.summaries(root), wanted = new Set(ids);
+      if (unreadable) throw new Unreadable(UNREADABLE);
+      const byId = new Map(summaries.flatMap((summary) => wanted.has(summary.id) ? [[summary.id, summary]] : []));
+      return titlesOf(await present([...byId.keys()].map((id) => ({ id, path: agy.transcriptPath(root, id) }))), async (file) => {
+        const summary = byId.get(file.id)!;
+        return titled(summary, summary.title ? "" : (await agy.describe(file.path, file.size, acp.attachmentRoot)).prompt);
+      });
     },
 
     async history(id, before) {

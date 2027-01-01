@@ -27,7 +27,8 @@ export type Sender =
   | { by: "app"; name?: string }
   /** The agent's own program, such as a notice. */
   | { by: "program" }
-  /** `script`: a script started the session and the message names no sender. `mixed`: several senders' messages came as one. */
+  /** `script`: a script started the session and the message names no sender. `mixed`: several senders' messages came as one,
+      or more words follow the end of another session's. */
   | { by: "unknown"; why: "script" | "mixed" };
 
 /** A received message with its sender. `words`: what the sender wrote, where that is less than `text`, which stays as sent. */
@@ -43,6 +44,8 @@ export function writerOf(text: string, origin?: Origin): Written {
   // The first sender's form does not speak for the rest.
   if (origin === "mixed") return { sender: { by: "unknown", why: "mixed" } };
   const message = sessionMessage(text);
+  // Its last part ends what its sender sent, so nobody can tell who wrote what follows.
+  if (message?.more) return { sender: { by: "unknown", why: "mixed" } };
   if (message) {
     const kind = MESSAGE_KINDS.find((known) => known === message.kind);
     return { words: message.body, claim: { session: message.from, ...(message.messageId ? { messageId: message.messageId } : {}) }, ...(kind ? { kind } : {}) };
@@ -61,31 +64,39 @@ export function writerOf(text: string, origin?: Origin): Written {
 const NAME_KEPT = 60_000; // ms a session's title stands before it is read again
 
 /**
- * `title`: what a conversation is called here, or nothing when it is not found. `projectName`: a project's name by its path.
+ * `titles`: what conversations of one agent are called here, without those not found. It is asked once for all that a page names. `projectName`: a project's name by its path.
  * `startedBy`: the other app of the user's that started a conversation, which wrote its first message. What cannot be read
  * leaves a sender with its agent and short id. Nothing here throws, and nothing falls back to the user.
  */
-export function createSenders({ mailbox, title, projectName, startedBy }: { mailbox: Pick<MailboxLog, "sidesOf">;
-  title: (conversation: Conversation) => Promise<string | undefined>; projectName: () => Promise<(project: string) => string>;
+export function createSenders({ mailbox, titles, projectName, startedBy }: { mailbox: Pick<MailboxLog, "sidesOf">;
+  titles: (agent: Agent, ids: string[]) => Promise<Map<string, string>>; projectName: () => Promise<(project: string) => string>;
   startedBy: (conversation: Conversation) => string | undefined }) {
-  const titles = new Map<Side, { at: number; title: Promise<string | undefined> }>();
-  function titleOf(side: Side, conversation: Conversation) {
-    const now = Date.now(), kept = titles.get(side);
-    if (kept && now - kept.at < NAME_KEPT) return kept.title;
-    for (const [other, { at }] of titles) if (now - at >= NAME_KEPT) titles.delete(other);
-    const read = title(conversation).catch(() => undefined);
-    titles.set(side, { at: now, title: read });
-    return read;
+  const kept = new Map<Side, { at: number; title: Promise<string | undefined> }>();
+  /** Sees that `kept` has the title of each, asking each agent once for those it lacks. */
+  function keepTitles(conversations: Map<Side, Conversation>) {
+    const now = Date.now(), asked = new Map<Agent, { side: Side; id: string }[]>();
+    for (const [side, { at }] of kept) if (now - at >= NAME_KEPT) kept.delete(side);
+    for (const [side, { agent, id }] of conversations) if (!kept.has(side)) asked.set(agent, [...asked.get(agent) ?? [], { side, id }]);
+    for (const [agent, missing] of asked) {
+      const read = titles(agent, missing.map(({ id }) => id)).catch(() => undefined);
+      for (const { side, id } of missing) kept.set(side, { at: now, title: read.then((found) => found?.get(id)) });
+    }
   }
 
   /** The senders of `claims`, in their order. */
   async function named(claims: { session: Side; messageId?: string; kind?: Kind }[]): Promise<Sender[]> {
     if (!claims.length) return [];
     const sides = mailbox.sidesOf(claims), isRole = sides.some((side, at) => side !== claims[at]!.session);
+    const conversations = new Map(claims.map(({ session }): [Side, Conversation] => {
+      const colon = session.indexOf(":");
+      return [session, { agent: session.slice(0, colon) as Agent, id: session.slice(colon + 1) }];
+    }));
+    keepTitles(conversations);
+    const read = new Map([...conversations.keys()].map((side) => [side, kept.get(side)!.title]));
     const nameOf = isRole ? await projectName().catch(() => undefined) : undefined;
     return Promise.all(claims.map(async ({ session, kind }, at): Promise<Sender> => {
-      const colon = session.indexOf(":"), agent = session.slice(0, colon) as Agent, id = session.slice(colon + 1), side = sides[at]!;
-      const found = await titleOf(session, { agent, id }), short = agent === "opencode" ? id.slice(-8) : id.slice(0, 8);
+      const { agent, id } = conversations.get(session)!, side = sides[at]!;
+      const found = await read.get(session), short = agent === "opencode" ? id.slice(-8) : id.slice(0, 8);
       const role = side !== session && nameOf ? orchestratorOf(nameOf(side.slice(roleSide("").length))) : undefined;
       const called = role ?? (found && oneLine(found, 200));
       return { by: "session", agent, ...(called ? { name: called, agentName: agentNames[agent] } : { name: `${agentNames[agent]} session ${short}` }),

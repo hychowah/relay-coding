@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { openLog, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
@@ -91,4 +94,43 @@ test("a mailbox that cannot be read leaves each sender its title, and no message
   writeFileSync(join(dir, "mailbox", "mailbox.sqlite"), "not a database", { mode: 0o600 });
   const { blocks: [block] } = await (await request(`/api/conversations/claude/${id}`)).json();
   assert.deepEqual([block.sender.by, block.sender.name], ["session", "Login fix"]);
+});
+
+test("naming many senders lists each agent's records once and looks only at the senders' own", async (t) => {
+  const { dir, request } = await setup(t, (dir) => [gitTarget(dir)]), repo = join(dir, "repo"), SENDERS = 12, OTHERS = 60;
+  const agy = antigravityStore(join(dir, "antigravity")), opencode = opencodeStore(join(dir, "opencode"));
+  const ids = { claude: [] as string[], codex: [] as string[], antigravity: [] as string[], opencode: [] as string[] };
+  for (let n = 0; n < SENDERS + OTHERS; n++) {
+    const id = randomUUID(), session = opencodeId("ses", n + 1);
+    transcript(dir, "claude", id, inFolder(claudeLines, repo));
+    transcript(dir, "codex", id, inFolder(codexLines(id), repo));
+    agy.conversation(id, { title: "Sort the parts", workspace: repo });
+    agy.steps(id, agyLines());
+    opencode.session(session, { title: "Draw the map", folder: repo });
+    for (const agent of ["claude", "codex", "antigravity"] as const) ids[agent].push(id);
+    ids.opencode.push(session);
+  }
+  const calls = { readdir: 0, stat: 0, readFile: 0, open: 0, database: 0 }, close = DatabaseSync.prototype.close;
+  for (const name of ["readdir", "stat", "readFile", "open"] as const) {
+    const real = fs[name] as (...args: unknown[]) => unknown;
+    t.mock.method(fs, name, (...args: unknown[]) => { calls[name]++; return real(...args); });
+  }
+  t.mock.method(DatabaseSync.prototype, "close", function (this: DatabaseSync) { calls.database++; return close.call(this); });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  /** What the page of a conversation that got a message from each of `from` costs. Its own work is the same for each. */
+  const cost = async (agent: Agent, from: string[]) => {
+    const id = randomUUID();
+    transcript(dir, "claude", id, inFolder(from.map((one, n) => said(`m${n}`, n, "user", envelope(`${agent}:${one}` as Address, "Look.", { messageId: randomUUID() }))), repo));
+    const before = { ...calls }, { blocks } = await (await request(`/api/conversations/claude/${id}`)).json();
+    assert.ok(blocks.length === from.length && blocks.every(({ sender }: any) => sender.conversation), agent);
+    return Object.fromEntries(Object.entries(calls).map(([name, count]) => [name, count - before[name as keyof typeof calls]])) as typeof calls;
+  };
+  for (const agent of Object.keys(agentNames) as Agent[]) {
+    const one = await cost(agent, ids[agent].slice(0, 1)), many = await cost(agent, ids[agent].slice(1, SENDERS));
+    for (const listed of ["readdir", "readFile", "database"] as const) assert.equal(many[listed], one[listed], `${agent}: ${listed} ${JSON.stringify({ one, many })}`);
+    // Each further sender costs a look at its own file, and no other conversation does.
+    for (const own of ["stat", "open"] as const) assert.ok(many[own] - one[own] <= 2 * (SENDERS - 2), `${agent}: ${own} ${JSON.stringify({ one, many })}`);
+    assert.ok(one.stat < OTHERS, `${agent}: ${JSON.stringify(one)}`);
+  }
 });

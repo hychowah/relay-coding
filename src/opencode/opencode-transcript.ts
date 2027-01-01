@@ -126,6 +126,12 @@ export const session = (root: string, id: string): Session | undefined => read(r
   return row && sessionOf(database, row);
 });
 
+/** The titles of those of `ids` that `session` would find, empty without one. */
+export const titles = (root: string, ids: string[]): Map<string, string> => read(root, new Map(), (database) => {
+  const named = database.prepare(`SELECT s.title, s.directory FROM session s WHERE s.id = ? AND ${SHOWN}`);
+  return new Map(ids.flatMap((id) => { const row = named.get(id); return row && isAbsolute(str(row.directory)) ? [[id, str(row.title)]] : []; }));
+});
+
 /** The title of an archived session, empty without one; nothing when OpenCode has no archived session of that id. */
 export const archivedTitle = (root: string, id: string): string | undefined => read(root, undefined, (database) => {
   const row = database.prepare("SELECT title FROM session WHERE id = ? AND time_archived IS NOT NULL").get(id);

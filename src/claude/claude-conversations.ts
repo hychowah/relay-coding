@@ -12,7 +12,7 @@ import type { MessageFile } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import { replyQuestion, type ReplyQuestions } from "../reply-questions.ts";
 import type { ClaudeAsked } from "../store.ts";
-import { answersSession, listingCache, messages, NO_REPLY, latestReply, page, present, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { answersSession, listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 const SENDS_KEPT = 64;
 
@@ -312,9 +312,9 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
         needsUser: listed.blocked || !!activity(listed).asking, contextUsed: pageBlocks(newest.entries, about.folder).contextUsed };
     },
 
-    async title(id) {
-      const file = await claudeTranscript.newest(id);
-      return file && (await ours(file))?.title;
+    async titles(ids) {
+      const wanted = new Set(ids), files = await claudeTranscript.files();
+      return titlesOf(await present(files.filter(({ id }) => wanted.has(id))), async (file) => (await ours(file))?.title);
     },
 
     async history(id, before) {

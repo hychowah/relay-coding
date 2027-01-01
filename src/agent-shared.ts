@@ -28,14 +28,15 @@ const FIRST_LINE = /^\s*Sent by (Claude|Codex|Antigravity|OpenCode) session (\S+
 const LAST_PART = /\n\n(?:Reply to \S+ · )?Message ID ([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})(?: · Kind ([\w-]+))?(?:\n(?:To reply, use send_to_session|If the tool is unavailable|Start ID |Reply in plain text\.)[^\n]*)*(?=\n|$)/gi;
 
 /** Who sent a prompt in a transcript, as `<agent>:<id>`, and what they wrote, when it is a message of another session. `messageId` and
-    `kind` are the mailbox's, as its last part gives them. All of it is the prompt's own word. */
-export function sessionMessage(prompt: string): { from: string; body: string; messageId?: string; kind?: string } | undefined {
+    `kind` are the mailbox's, as its last part gives them. `more`: other words follow the last part, and `body` has them too.
+    All of it is the prompt's own word. */
+export function sessionMessage(prompt: string): { from: string; body: string; messageId?: string; kind?: string; more?: true } | undefined {
   const [line, name, id] = FIRST_LINE.exec(prompt) ?? [], agent = name?.toLowerCase();
   if (!line || !(agent === "opencode" ? isConversationId("opencode", id) : UUID.test(id!))) return;
   // The last one, because a message can quote another.
   const last = [...prompt.matchAll(LAST_PART)].at(-1);
   return { from: `${agent}:${id}`, body: (last ? prompt.slice(line.length, Math.max(last.index, line.length)) + prompt.slice(last.index + last[0].length) : prompt.slice(line.length)).trim(),
-    ...(last ? { messageId: last[1]!.toLowerCase(), ...(last[2] ? { kind: last[2] } : {}) } : {}) };
+    ...(last ? { messageId: last[1]!.toLowerCase(), ...(last[2] ? { kind: last[2] } : {}), ...(prompt.slice(last.index + last[0].length).trim() ? { more: true as const } : {}) } : {}) };
 }
 /** The agent a prompt names as its sender, when it has the form of a message that Claude Code itself passes between its sessions. */
 export const peerMessage = (prompt: string) => /^\s*Another (\w+(?: \w+)?) session sent a message:[^\S\n]*\n/.exec(prompt)?.[1];

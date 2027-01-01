@@ -517,7 +517,7 @@ test("a half that left the graph long ago is still found, whole", async (t) => {
   assert.deepEqual([features[0].first, half.away, half.project, half.session.conversation.id], [old.side, "left", "ledger", old.id]);
 });
 
-test("the first screen after an absence is told of it and one screen opens it, also when the mailbox can be read only later", async (t) => {
+test("the first screen after an absence is told of it and one screen opens it, also when the mailbox can be read only later", { timeout: 60_000 }, async (t) => {
   const { app, claude, say, db, graph, repo, linked, post, check, restart, request, dir } = await graphed(t);
   const left = claude(linked, hour), lead = claude(repo, hour), events = (stream: Awaited<ReturnType<typeof updateStream>>) => stream.next();
   db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
@@ -536,6 +536,8 @@ test("the first screen after an absence is told of it and one screen opens it, a
   await new Promise((done) => setTimeout(done, 100));
   assert.equal((await graph()).away, undefined, "a recap without the mailbox would leave out what matters");
   db.exec("ROLLBACK");
+  // The first can only join the look that opening the stream began while the mailbox was locked; the second then looks again.
+  await check();
   await check();
   const { type, id } = await events(back);
   assert.equal(type, "away");

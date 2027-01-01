@@ -11,7 +11,7 @@ import { saveLocalVersion } from "./design-versions.ts";
 import type { Target } from "./config.ts";
 import type { Diff } from "./diff.ts";
 import { viewerFile } from "./viewer-file.ts";
-import { changes, fileDiff, knownWorktrees, lastChange, worktrees, type Change, type Worktree } from "./workspaces/worktrees.ts";
+import { changes, fileDiff, knownWorktrees, lastChange, localGitSetup, worktrees, type Change, type Worktree } from "./workspaces/worktrees.ts";
 
 export interface WorkspaceHost {
   /** The device's id; none for this computer. */
@@ -20,6 +20,8 @@ export interface WorkspaceHost {
   readonly terminal: boolean;
   /** Only a host with exclusive, no-follow creation of a new snapshot can save. */
   readonly saveVersion?: typeof saveLocalVersion;
+  /** Offer Git setup for a local folder outside Git. Initialization checks again and refreshes the worktree listing. */
+  readonly gitSetup?: typeof localGitSetup;
   /**
    * The worktrees git lists now in the target's folder, main first; throws a phrase safe to show. With `quiet`, a
    * device answers what it last listed instead of connecting, else the target's folder as its main worktree.
@@ -49,6 +51,7 @@ export function localHost(protectedPaths: () => string[]): WorkspaceHost {
   return {
     terminal: true,
     saveVersion: process.platform === "linux" ? saveLocalVersion : undefined,
+    gitSetup: process.platform === "linux" ? localGitSetup : undefined,
     worktrees: (target) => worktrees(target),
     known: (target) => knownWorktrees(target),
     changes: (folder) => changes(folder),

@@ -503,6 +503,18 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       return c.json({ workspace: entry(target ?? folders.add(directory, workspaces.all().map((target) => target.name))) });
     } catch (error) { return unsaved(c, "The workspace could not be added.", error); }
   });
+  app.post("/api/workspaces/:id/initialize-git", async (c) => {
+    const { confirmFolder } = await body(c);
+    const target = workspaces.find(c.req.param("id"));
+    if (!target) return c.json({ error: "Unknown workspace." }, 404);
+    const setup = hostOf(target).gitSetup;
+    if (!setup) return c.json({ error: "Git setup is unavailable on this device." }, 403);
+    if (confirmFolder !== target.directory) return c.json({ error: "Confirm the workspace folder first." }, 400);
+    try {
+      if (!await setup.initialize(target)) return c.json({ error: "This folder is no longer available for Git setup." }, 409);
+      return c.json({ ok: true }, 201);
+    } catch { return c.json({ error: "Could not confirm Git setup. Check the folder and its permissions." }, 502); }
+  });
   app.post("/api/workspaces/:id/remove", (c) => {
     const target = workspaces.find(c.req.param("id"));
     if (!target) return c.json({ error: "Unknown workspace." }, 404);
@@ -1531,7 +1543,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const space = await workspaces.orchestratorSpace(project);
     const { choices, ...state } = await orchestrators.read(project);
     return c.json({ ...state, texts: ORCHESTRATOR_TEXTS, ...(orchestrators.unavailable ? { unavailable: orchestrators.unavailable } : {}),
-      // Without a workspace there is nothing to start in.
+      ...(!space ? { gitSetup: await workspaces.gitSetup(project) } : {}),
       ...(space && choices ? { choices, skipsApprovals: MODES[choices.agent].skipsApprovals(choices.permissionMode),
         permissionLabel: MODES[choices.agent].choices.find(({ id }) => id === choices.permissionMode)?.label ?? choices.permissionMode,
         workspace: { ...entry(space.target), folder: space.trees[0]!.folder, permissionMode: space.target.permissionMode, worktrees: [] } } : {}) });

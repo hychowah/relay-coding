@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { BrowserContextOptions } from 'playwright';
@@ -8,7 +8,7 @@ import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { releaseRole } from '../../packages/coding-mailbox/src/roles.ts';
 import type { Target } from '../../src/config.ts';
 import { TEXTS } from '../../src/orchestrator.ts';
-import { claudeAgents, opencodeId, opencodeStore, said, transcript } from '../fixture.ts';
+import { chooseWorkspace, claudeAgents, opencodeId, opencodeStore, said, transcript } from '../fixture.ts';
 import { PHONE, closed, graphScene, overlay, tab } from './graph-scene.ts';
 
 const minute = 60_000;
@@ -118,6 +118,35 @@ test('Hand over goes step by step in the panel, and a button that comes under th
   await hub.click();
   await section.getByText('Context is 10% full.').waitFor();
   await button('the session before').waitFor();
+  assert.deepEqual(s.failures, []);
+});
+
+test('Initialize Git confirms the workspace in the project panel and leaves Start orchestrator to the user', { skip: process.platform !== 'linux', timeout: 30_000 }, async (t) => {
+  const s = await scene(t), { page, button, section } = s;
+  const folder = join(s.dir, 'sketches');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'drawing.txt'), 'A drawing');
+  await s.post('/api/workspaces', { folder });
+  s.session('Draw a part', folder, 1, 'busy');
+  await s.open();
+  await chooseWorkspace(page, 'sketches');
+  await page.locator('.session-row .session', { hasText: 'Draw a part' }).click();
+  await page.locator('.session-heading').getByText('Draw a part').waitFor();
+  await s.show('Graph');
+  await page.locator('.hub', { hasText: 'sketches' }).click();
+  await button('Initialize Git').click();
+  await section.getByText(folder, { exact: true }).waitFor();
+  await button('Cancel').click();
+  assert.equal(existsSync(join(folder, '.git')), false);
+  await button('Initialize Git').click();
+  await button('Create repository').click();
+  await button('Start orchestrator').waitFor();
+  assert.equal(existsSync(join(folder, '.git', 'HEAD')), true);
+  assert.deepEqual(s.ran().started, []);
+  await s.show('Workspace');
+  await page.getByRole('button', { name: 'Browse main' }).waitFor();
+  await page.getByRole('button', { name: 'Code only', exact: true }).click();
+  await page.locator('.review-changes .count', { hasText: /^1$/ }).waitFor();
   assert.deepEqual(s.failures, []);
 });
 

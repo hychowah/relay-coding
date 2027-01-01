@@ -40,11 +40,11 @@ export function OrchestratorSection({ project, context, within, app, stamp }) {
   useEffect(() => { shown.current = true; load(); return () => { shown.current = false; }; }, [stamp]);
   useEffect(() => { if (unread) { setUnread(false); setPicked(null); } }, [state]);
   /** One request of the user's. Answers whether it was taken, and whether the screen shows what came of it. */
-  const send = async (route, fields, name, target) => {
+  const request = async (url, fields, name, target) => {
     setBusy(true);
     setError('');
     recordActivity(name, { phase: 'started', target });
-    const { ok, body, unanswered } = await api(`/api/orchestrators/${route}`, { project: path, ...fields });
+    const { ok, body, unanswered } = await api(url, fields);
     recordActivity(name, ok ? { phase: 'succeeded', target } : { phase: 'failed', target, code: unanswered ? 'network-error' : 'request-failed' });
     // Without an answer the press may have counted: then the next reading shows it, and this no longer holds.
     if (shown.current && !ok && !body.trustDirectory) fail(body.error || 'The app did not take it.', unanswered ? standOf(state) : undefined);
@@ -52,6 +52,7 @@ export function OrchestratorSection({ project, context, within, app, stamp }) {
     if (shown.current) setBusy(false);
     return { ok, body, unanswered, read };
   };
+  const send = (route, fields, name, target) => request(`/api/orchestrators/${route}`, { project: path, ...fields }, name, target);
   const press = (action, trustDirectory) => send('handover', { id: state.takeover.id, rev: state.takeover.rev, action, trustDirectory, permissionMode: state.choices?.permissionMode }, 'orchestrator.handover', action);
   const see = (side) => app.pick({ kind: 'session', tab: 'summary' }, conversationOf(side));
   const failure = error && html`<p class="error" role="status">${error}</p>`;
@@ -84,7 +85,11 @@ export function OrchestratorSection({ project, context, within, app, stamp }) {
       const { body } = await send('start', fields, 'orchestrator.start', agentTarget(fields.agent));
       setTrust(body.trustDirectory ?? null);
     }} />`;
-  const nowhere = html`<p class="quiet">No workspace here lists this project as a Git repository on this computer, so the app starts no orchestrator for it.</p>`;
+  const nowhere = state.gitSetup ? html`<${GitSetup} key=${state.gitSetup.id} folder=${state.gitSetup.folder} busy=${busy} initialize=${async () => {
+    const { id, folder } = state.gitSetup;
+    const { ok, unanswered } = await request(`/api/workspaces/${encodeURIComponent(id)}/initialize-git`, { confirmFolder: folder }, 'workspace.initialize-git');
+    if (ok || unanswered) app.gitInitialized(id);
+  }} />` : html`<p class="quiet">No workspace here lists this project as a Git repository on this computer, so the app starts no orchestrator for it.</p>`;
   // What starts a session uses the saved choices, so it waits until those are what the screen shows, and needs a workspace.
   const saving = chooses && !!(picked || unread), unsaved = saving || (chooses && editing), noStart = unsaved || !workspace;
   const saveFirst = chooses && editing && html`<p class="quiet">Save or cancel your start message first.</p>`;
@@ -125,6 +130,22 @@ export function OrchestratorSection({ project, context, within, app, stamp }) {
       <div class="receives"><span>To the new one after Start fresh, in place of its last line:</span><pre>${texts.replace}</pre></div></details>`;
   }
   return html`<section class="orchestrator"><h3>${takeover?.from || (role.kind === 'held' && !takeover) ? 'Handover' : 'Orchestrator'}</h3>${before}${next}${failure}${presses}${after}</section>`;
+}
+
+/** Keep confirmation local to this panel and this workspace. Closing it or reloading cancels the choice. */
+function GitSetup({ folder, busy, initialize }) {
+  const [confirming, confirm] = useState(false);
+  return html`<p class="quiet">${confirming ? 'Create a Git repository in this folder?' : 'An orchestrator needs a Git repository.'}</p>
+    <p><code>${folder}</code></p>
+    ${confirming && html`<p class="quiet">This creates a .git folder with main as the first branch. No files are staged or committed. You can start the orchestrator afterwards.</p>`}
+    <div class="actions" key=${confirming ? 'confirm' : 'offer'}>
+      ${confirming && html`<button type="button" disabled=${busy} onClick=${() => confirm(false)}>Cancel</button>`}
+      <button type="button" class="primary" disabled=${busy} onClick=${() => {
+        if (!confirming) return confirm(true);
+        confirm(false);
+        initialize();
+      }}>${busy ? 'One moment…' : confirming ? 'Create repository' : 'Initialize Git'}</button>
+    </div>`;
 }
 
 /** The agent, model, effort and permission mode, with what the mode does. `fieldOf(id)` gives a menu's field. */

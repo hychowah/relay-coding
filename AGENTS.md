@@ -63,8 +63,8 @@ hosts). The coding mailbox follows its own guide.
 (`src/view/session-start.js`).
 
 - Only the user's action on this app's own screen starts a session, sends a
-  message, answers an approval, resumes or stops a run, saves a design version
-  or changes a setting. No Relay operation and no presentation intent may do any
+  message, answers an approval, resumes or stops a run, saves a design version,
+  initializes Git or changes a setting. No Relay operation and no presentation intent may do any
   of these. Two exceptions: the orchestrator handover below; and another app of
   the user's, listed by name for one workspace in the targets file, may start a
   session in that workspace for something the user marked in that app, even
@@ -163,7 +163,12 @@ hosts). The coding mailbox follows its own guide.
   expose Git metadata or read Claude's daemon control key
   or the password and output of this app's OpenCode server,
   including their hard links. Exclude their configured paths even when absent.
-  The app's one write into a worktree is the user's **Save version** on this
+  Only the user's confirmed **Initialize Git** on this app's own screen may
+  create a new `.git` in the exact local workspace folder shown. Check again
+  that the workspace is visible, the folder is canonical, Git finds no
+  repository there or above it and no `.git` entry exists. Never reinitialize,
+  stage, commit or start a session with this action.
+  The app's one write into an existing worktree is the user's **Save version** on this
   app's own screen, on this computer only. It creates `.design/` and
   `.design/.versions/` if absent and one new `<id>.html` and `<id>.json` pair
   under a generated id, through folders opened one by one without following

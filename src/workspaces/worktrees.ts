@@ -1,11 +1,65 @@
 import { execFile } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, readlink, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { Target } from "../config.ts";
 import { readFailure } from "../devices.ts";
 import { fromPatch, MAX_LINES, type Diff } from "../diff.ts";
 
 const run = promisify(execFile);
+
+// Git's discovery and initialization must agree on the folder. Inherit no Git redirects, configuration or templates.
+const setupGit = (cwd: string, args: string[]) => run("git", args, { cwd, timeout: 10_000, maxBuffer: 64 * 1024,
+  env: { PATH: process.env.PATH, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_DISCOVERY_ACROSS_FILESYSTEM: "1" } });
+
+const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const initializing = new Set<string>();
+
+/** Only Git's definite "no repository" counts. A failed listing can also mean a damaged or untrusted repository.
+    Check the open directory so that the write uses the same folder as the probe. */
+async function outsideGit(folder: string, path: string) {
+  if (folder === "/" || folder.split("/").includes(".git") || /[\x00-\x1f\x7f]/.test(folder) || await readlink(path) !== folder) return false;
+  if (await lstat(path + "/.git").then(() => true, (error) => error.code !== "ENOENT")) return false;
+  return setupGit(path, ["rev-parse", "--git-dir"]).then(() => false, (error) =>
+    error.code === 128 && error.stderr.trim() === "fatal: not a git repository (or any of the parent directories): .git");
+}
+
+/** Local Linux only. Reserve .git exclusively, then run Git inside that new directory. Pin both directories as for
+    design saves. A race or a failed init never authorizes removing or reusing anything that now occupies the name. */
+export const localGitSetup = {
+  async available(folder: string) {
+    await using root = await open(folder, directoryFlags).catch(() => null);
+    return !!root && await outsideGit(folder, "/proc/self/fd/" + root.fd).catch(() => false);
+  },
+  async initialize(target: Target) {
+    const folder = target.directory;
+    // Two nested workspaces could both pass discovery before either has created its repository.
+    for (const other of initializing) if (folder === other || folder.startsWith(other + "/") || other.startsWith(folder + "/")) return false;
+    initializing.add(folder);
+    try { return await initializeRepository(target); }
+    finally { initializing.delete(folder); }
+  },
+};
+
+async function initializeRepository(target: Target) {
+  const folder = target.directory;
+  await using root = await open(folder, directoryFlags).catch(() => null);
+  if (!root) return false;
+  const path = "/proc/self/fd/" + root.fd;
+  if (!await outsideGit(folder, path) || await readlink(path) !== folder) return false;
+  const created = await mkdir(path + "/.git", { mode: 0o700 }).then(() => true, (error) => {
+    if (error.code === "EEXIST") return false;
+    throw error;
+  });
+  if (!created) return false;
+  await using git = await open(path + "/.git", directoryFlags);
+  const cwd = "/proc/self/fd/" + git.fd;
+  if (await readlink(cwd) !== folder + "/.git" || (await readdir(cwd)).length) throw new Error("Changed Git directory");
+  await setupGit(cwd, ["--git-dir=.", "--work-tree=..", "init", "--template=", "-b", "main"]);
+  if (projectIn(await worktrees(target)) !== folder) throw new Error("Cannot verify Git repository");
+  return true;
+}
+
 /** git's arguments for a read in `folder`. No optional locks: reading a worktree's state must not take the index lock
     from an agent running git there. */
 const gitArgs = (folder: string, args: string[]) => ["--no-optional-locks", "--literal-pathspecs", "-C", folder, ...args];
@@ -150,12 +204,23 @@ export interface Change {
   removed: number;
 }
 
-/** A worktree's uncommitted work compared with HEAD: what `git diff HEAD` shows, then untracked files. Throws a phrase safe to show. */
+/** Compare with HEAD, or with Git's empty tree before the first commit. Ask Git for the tree's name in the
+    repository's object format without writing it. No extra commands for a repository with commits. */
+async function diffFromHead(folder: string, run: Git, args: string[]) {
+  const diff = (base: string) => run(folder, ["diff", base, "--no-renames", ...args]);
+  try { return await diff("HEAD"); }
+  catch (error) {
+    if (!(error instanceof GitRefused) || !(await run(folder, ["status", "--porcelain=v2", "--branch", "-uno"])).startsWith("# branch.oid (initial)\n")) throw error;
+    return diff((await run(folder, ["hash-object", "-t", "tree", "/dev/null"])).trim());
+  }
+}
+
+/** A worktree's uncommitted work, then untracked files. Throws a phrase safe to show. */
 export async function changes(folder: string, run: Git = localGit): Promise<Change[]> {
   let counted: string, named: string, status: string;
   try {
-    [counted, named, status] = await Promise.all([run(folder, ["diff", "HEAD", "--no-renames", "--numstat", "-z"]),
-      run(folder, ["diff", "HEAD", "--no-renames", "--name-status", "-z"]),
+    [counted, named, status] = await Promise.all([diffFromHead(folder, run, ["--numstat", "-z", "--"]),
+      diffFromHead(folder, run, ["--name-status", "-z", "--"]),
       run(folder, ["status", "--porcelain", "--no-renames", "--untracked-files=all", "-z"])]);
   } catch (error) { throw readFailure(error, "git cannot read this worktree's changes"); }
   const entries = (text: string) => text.split("\0").filter(Boolean);
@@ -182,7 +247,7 @@ export async function fileDiff(folder: string, change: Change, run: Git = localG
   let patch: string;
   try {
     // Comparing two paths, git answers 1 when they differ.
-    patch = change.status !== "untracked" ? await run(folder, ["diff", "HEAD", "--no-renames", "--", change.file])
+    patch = change.status !== "untracked" ? await diffFromHead(folder, run, ["--", change.file])
       : await run(folder, ["diff", "--no-index", "--", "/dev/null", change.file], true);
   } catch (error) { throw readFailure(error, "git cannot show this file's changes"); }
   // A binary file or a mode change has no lines to show.

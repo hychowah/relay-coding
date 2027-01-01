@@ -200,6 +200,12 @@ const readBar = oneAtATime(async () => {
   const current = barSessions(body).find((session) => pathOf(session) === opened());
   const shown = state.snapshot?.session;
   if (shown && current && (current.status !== shown.status || current.asking !== shown.asking || current.replyRevision > (shown.replyRevision || 0))) loadSnapshot();
+  // A session opened before Git setup keeps its code pane and terminal in the same folder.
+  const root = state.browserRoot;
+  if (root?.targetId === space && !root.git) {
+    const tree = body.worktrees?.find((tree) => tree.folder === root.folder);
+    if (tree) state.browserRoot = { ...root, git: true, branch: tree.branch };
+  }
   update({ bar: rowsOnly ? { ...state.bar, sessions: body.sessions, finished: body.finished, cleanupDays: body.cleanupDays, warning: body.warning, unreadable: body.unreadable } : body, barError: '' });
 });
 const loadBar = () => {
@@ -343,6 +349,10 @@ const app = {
   askCode(reference) { codeDrafts.get(opened())?.(reference); },
   chooseFolder: () => update({ folderPickerOpen: true }),
   closeFolder: () => update({ folderPickerOpen: false }),
+  // The graph's refresh alone leaves the sidebar with its old worktrees until a full listing.
+  gitInitialized(id) {
+    if (state.space === id) loadBar();
+  },
   addWorkspace(workspace) {
     if (!state.workspaces.some((entry) => entry.id === workspace.id)) state.workspaces = [...state.workspaces, workspace];
     update({ folderPickerOpen: false });

@@ -246,6 +246,10 @@ as they were once the app has read the same state. Not verified: Relay itself ca
 long a real overview takes. How Claude Code writes a message from another of its own sessions, and the output of a command
 typed in its terminal, was not read from a real transcript of its newest version.
 
+Git setup uses real Git in temporary directories. `tests/workspaces.test.ts` covers confirmation, concurrent requests,
+changed folders and the first worktree before any commit. `tests/remote-devices.test.ts` checks refusal on a stand-in
+device. `tests/browser/orchestrator.test.ts` checks Cancel and the transition to **Start orchestrator** with stand-in agents.
+
 Starting and handing over an orchestrator is verified only against stand-ins: its rules in `tests/orchestrator.test.ts`,
 over a made-up mailbox and sessions, with the server cut off during the request, the start and the stop, and its routes
 in `tests/orchestrator-routes.test.ts`, over the mailbox package's own claim and release, a stand-in Claude Code, a

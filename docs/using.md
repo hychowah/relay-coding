@@ -18,8 +18,8 @@ press **Source** or close the file to end that.
 
 ## Layout
 
-The screen combines coding sessions with a code browser. Its only write is
-**Save version**, which adds a design snapshot on this computer. Select a workspace
+The screen combines coding sessions with a code browser. On this computer you can save
+a design snapshot with **Save version** or set up a repository with **Initialize Git**. Select a workspace
 (a configured target, or a folder added through **Open workspace… › Choose a folder…**)
 and a worktree to browse files without opening a session. The left sidebar switches
 between **Files** and **Sessions**; code and diffs open in tabs in **Code only**, and the selected
@@ -312,6 +312,13 @@ go on; only the cards do. It lists 12 sessions and counts the rest. A hidden wor
 It opens on one screen only, once, and never over an open session, an unsent request or the **+** form. Later, and on your other
 screens, the button with its times at the top of **You** opens it, until you are away again. No agent or model is used for it.
 
+An orchestrator needs a Git repository. For a workspace folder outside Git on this computer (Linux), press
+its ring and choose **Initialize Git**. Check the folder path and choose **Create repository** or **Cancel**.
+This creates a new `.git` folder with `main` as the first branch. Your files stay as they are, with nothing staged
+or committed. **Start orchestrator** then appears in the same panel. In a folder you added through
+**Choose a folder…**, you can also use **New session** without Git.
+If the folder is missing from the workspace menu, add it through **Open workspace… › Choose a folder…** first.
+
 A ring without an orchestrator, or a quiet project without one, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the
 session to take the role, shown under your message. A permission mode that skips approvals is named on the button.
@@ -439,7 +446,7 @@ opens as a dialog, so adding a folder or cancelling preserves the session and dr
 adding one shows it in the code pane, which closes the previous worktree's terminal. An unstarted form stays in its original workspace when a folder
 is added; the new folder is available in the workspace menu. Open file tabs,
 expanded folders and reading positions are retained per worktree while the screen is
-open. **Review changes** shows uncommitted changes against HEAD; a changed file's
+open. **Review changes** compares your files with HEAD, or with an empty tree before the first commit. A changed file's
 **Code / Diff** buttons switch views; each tab keeps its own mode. Markdown files
 (`.md` and `.markdown`), including READMEs, open as a formatted **Preview** with
 headings, lists, tables and code blocks. **Source** shows their read-only text;

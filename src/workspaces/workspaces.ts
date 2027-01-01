@@ -1,8 +1,8 @@
 // The workspaces of this app: which exist and which the menu shows, their worktrees, and what a session's folder and a
 // project mean among them. What a listing says of a folder or a project is decided in places.ts, and git is read in
 // worktrees.ts, on the machine a workspace's folders are on (workspace-host.ts). A method's name says what it reads:
-// `listNow` and `openable` ask git now, `relistFor` lists this computer's workspaces again when it has to, and the others
-// use the last listing, which never connects to a device.
+// `listNow` and `openable` ask git now, `relistFor` lists this computer's workspaces again when it has to, and `gitSetup`
+// probes one folder here. The other reads use the last listing, which never connects to a device.
 import { existsSync } from "node:fs";
 import type { Target } from "../config.ts";
 import { LOCAL_DEVICE, placeOf } from "../devices.ts";
@@ -35,6 +35,8 @@ export interface Workspaces {
   permissionModeFor(folder: string): Promise<string | undefined>;
   /** The projects of the workspaces the menu shows, and where any folder belongs, as last listed. */
   places(): Promise<Places>;
+  /** Where the user can initialize Git for this project. Only the workspace folder itself qualifies. */
+  gitSetup(project: string): Promise<{ id: string; folder: string } | undefined>;
   /**
    * The workspace of the menu that a project's orchestrator starts in, as last listed: the one on the project's working
    * folder, else the first whose own listing has that folder as its main worktree. So one that cannot tell the working
@@ -45,7 +47,7 @@ export interface Workspaces {
 
 /** `targets` are the targets file's; `folders` are the user's added folders and which workspaces they hid. */
 export function createWorkspaces({ targets, folders, hostOf }: { targets: Target[]; folders: { list(): Target[]; visible(id: string): boolean };
-  hostOf: (target: Target) => Pick<WorkspaceHost, "worktrees" | "known"> }): Workspaces {
+  hostOf: (target: Target) => Pick<WorkspaceHost, "worktrees" | "known" | "gitSetup"> }): Workspaces {
   const all = () => [...targets, ...folders.list()];
   const visible = () => all().filter((target) => folders.visible(target.id));
   // By the targets, because `folders.list()` makes new objects each time.
@@ -71,6 +73,10 @@ export function createWorkspaces({ targets, folders, hostOf }: { targets: Target
     relistFor: (folders) => relistFor(all().filter((target) => !target.device), folders.filter((folder) => placeOf(folder).device === LOCAL_DEVICE)),
     permissionModeFor: async (folder) => placeIn(await lastListed(all()), folder)?.target.permissionMode,
     places: async () => placesOf(await listed(), existsSync),
+    async gitSetup(project) {
+      const target = visible().find((target) => !target.device && target.directory === project);
+      if (target && await hostOf(target).gitSetup?.available(project)) return { id: target.id, folder: project };
+    },
     async orchestratorSpace(project) {
       const spaces = (await listed()).filter((space) => startsOrchestrator(space) && projectIn(space.trees) === project), folder = placesOf(spaces, existsSync).projects[0]?.folder;
       return spaces.find(({ target }) => target.directory === folder) ?? spaces.find(({ trees }) => trees[0]!.folder === folder);

@@ -78,6 +78,86 @@ test("the Changes routes refuse a worktree or file that git does not report", as
   }
 });
 
+test("only a confirmed local workspace gets a new Git repository, immediately ready for an orchestrator", { skip: process.platform !== "linux" }, async (t) => {
+  const { request, post, dir } = await setup(t);
+  const folder = join(dir, "new project"), file = join(folder, "drawing.txt");
+  mkdirSync(folder);
+  writeFileSync(file, "draft");
+  const read = async () => (await request("/api/orchestrators?" + new URLSearchParams({ project: folder }))).json();
+  assert.equal((await read()).gitSetup, undefined);
+  const { workspace: { id } } = await (await post("/api/workspaces", { folder })).json();
+  const route = `/api/workspaces/${id}/initialize-git`, confirmed = { confirmFolder: folder };
+  const before = await read();
+  assert.deepEqual([before.gitSetup, before.workspace], [{ id, folder }, undefined]);
+  assert.equal((await post(route, {})).status, 400);
+  assert.equal((await post(route, { confirmFolder: dir })).status, 400);
+  assert.equal((await post(route, confirmed, { "Sec-Fetch-Site": "cross-site" })).status, 403);
+  assert.equal(existsSync(join(folder, ".git")), false);
+  const results = await Promise.all([post(route, confirmed), post(route, confirmed)]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
+  const after = await read();
+  assert.deepEqual([after.gitSetup, after.workspace.id, after.workspace.folder, after.role.kind], [undefined, id, folder, "never"]);
+  const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" });
+  assert.equal(git("symbolic-ref", "HEAD"), "refs/heads/main\n");
+  assert.equal(git("rev-list", "--all"), "");
+  assert.equal(git("ls-files"), "");
+  assert.equal(fs.readFileSync(file, "utf8"), "draft");
+  assert.equal((await post(route, confirmed)).status, 409);
+  // Review changes works before the first commit, also when the user has staged a file.
+  const review = async (what: string) => (await request(`/api/workspaces/${id}/worktrees/${what}?` + new URLSearchParams({ worktree: folder, file: "drawing.txt" }))).json();
+  assert.deepEqual((await review("changes")).changes, [{ file: "drawing.txt", status: "untracked", added: 0, removed: 0 }]);
+  git("add", "drawing.txt");
+  assert.deepEqual((await review("changes")).changes, [{ file: "drawing.txt", status: "added", added: 1, removed: 0 }]);
+  assert.equal((await review("file")).diff.added, 1);
+});
+
+test("Git setup cannot run together in a workspace and its subfolder", { skip: process.platform !== "linux" }, async (t) => {
+  const { post, dir } = await setup(t);
+  const parent = join(dir, "outer"), child = join(parent, "inner");
+  mkdirSync(child, { recursive: true });
+  const setupFor = async (folder: string) => {
+    const { workspace } = await (await post("/api/workspaces", { folder })).json();
+    return () => post(`/api/workspaces/${workspace.id}/initialize-git`, { confirmFolder: folder });
+  };
+  const outer = await setupFor(parent), inner = await setupFor(child);
+  const results = await Promise.all([outer(), inner()]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
+  assert.notEqual(existsSync(join(parent, ".git")), existsSync(join(child, ".git")));
+});
+
+test("Git setup rechecks the configured workspace and refuses links, existing Git data and nested folders", { skip: process.platform !== "linux" }, async (t) => {
+  const { request, post, dir } = await setup(t, (dir) => {
+    const directory = join(dir, "project");
+    mkdirSync(directory);
+    return [{ id: "project", name: "Project", directory, description: "", agents: ["claude"], permissionMode: "default" }];
+  });
+  const folder = join(dir, "project"), moved = join(dir, "moved"), meta = join(folder, ".git");
+  const offer = async () => (await (await request("/api/orchestrators?" + new URLSearchParams({ project: folder }))).json()).gitSetup;
+  const initialize = () => post("/api/workspaces/project/initialize-git", { confirmFolder: folder });
+  assert.deepEqual(await offer(), { id: "project", folder });
+  fs.renameSync(folder, moved);
+  symlinkSync(moved, folder);
+  assert.equal((await initialize()).status, 409);
+  assert.equal(existsSync(join(moved, ".git")), false);
+  fs.unlinkSync(folder);
+  mkdirSync(folder);
+  symlinkSync(moved, meta);
+  assert.equal(await offer(), undefined);
+  assert.equal((await initialize()).status, 409);
+  assert.deepEqual(fs.readdirSync(moved), []);
+  fs.unlinkSync(meta);
+  mkdirSync(meta);
+  assert.equal((await initialize()).status, 409);
+  assert.deepEqual(fs.readdirSync(meta), []);
+  fs.rmdirSync(meta);
+  execFileSync("git", ["init", "-q", dir]);
+  assert.equal(await offer(), undefined);
+  assert.equal((await initialize()).status, 409);
+  assert.equal(existsSync(meta), false);
+  await post("/api/workspaces/project/remove", {});
+  assert.equal((await initialize()).status, 404);
+});
+
 test("the folder browser lists only subfolders, from the home folder by default", async (t) => {
   const { request, dir } = await setup(t);
   const home = process.env.HOME;

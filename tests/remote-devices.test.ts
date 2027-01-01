@@ -67,6 +67,14 @@ test("a target on another device must name a configured device and only the agen
   assert.deepEqual(placeOf("/srv/robot/ws"), { device: "local", folder: "/srv/robot/ws" });
 });
 
+test("Git setup on a device cannot initialize the same folder here", async (t) => {
+  const { request, post, dir } = await withDevices(t, { arm: {} }, (directory) => [{ ...workspace("arm", "arm", ["codex"]), directory }]);
+  const read = await request("/api/orchestrators?" + new URLSearchParams({ project: "arm:" + dir }));
+  assert.equal((await read.json()).gitSetup, undefined);
+  assert.equal((await post("/api/workspaces/arm/initialize-git", { confirmFolder: dir })).status, 403);
+  assert.equal(existsSync(join(dir, ".git")), false);
+});
+
 test("the worker matches this computer's Codex build, or names the files a device needs", async (t) => {
   assert.equal(targetOf("Linux aarch64\n"), "aarch64-unknown-linux-musl");
   assert.equal(targetOf("Darwin arm64"), "aarch64-apple-darwin");

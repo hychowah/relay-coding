@@ -119,7 +119,7 @@ export function useCodeBrowser(root, inSight) {
         : { unavailable: doc.body.error, file: current.active, root: id, readMode });
     });
     return () => { closed = true; stop(); };
-  }, [id, current.active, current.pane === 'design', readMode, revision]);
+  }, [id, root?.git, current.active, current.pane === 'design', readMode, revision]);
   const remember = (file, position) => setSaved((all) => {
     const previous = all[id];
     return previous ? { ...all, [id]: { ...previous, positions: { ...previous.positions, [file]: { ...previous.positions?.[file], ...position } } } } : all;

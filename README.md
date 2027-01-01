@@ -108,7 +108,7 @@ click, which also wakes a stopped session, and an orchestrator can start Claude 
 - **Chat**: send messages and files, answer questions and approvals, change model or effort, resume or stop a run.
   To approve Claude Code's tools here, first [add its hook](docs/setup.md#claude-code-permission-hook).
 - **Code**: open files, search, and review uncommitted changes in any worktree. Select code and choose **Ask agent** to
-  quote it in your next message. The app writes into a worktree only when you save a version of a design.
+  quote it in your next message. You can save a version of a design or initialize Git in a local workspace.
 
   ![The code browser of the same session: the files of its worktree in the sidebar, and src/tiles.ts open with the change that the chat describes. Buttons above the code find text, copy the file and ask the agent.](docs/images/code.png)
 

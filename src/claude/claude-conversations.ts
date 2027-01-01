@@ -1,4 +1,4 @@
-import type { AgentConversations, ConversationPage, Listed, PendingPrompt, SessionActivity } from "../agent-conversations.ts";
+import type { AgentConversations, ConversationPage, Listed, PendingPrompt, SentWords, SessionActivity } from "../agent-conversations.ts";
 import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
@@ -40,6 +40,7 @@ type ClaudeSessionFields = {
 interface Conversation {
   id: string;
   title: string;
+  sent?: SentWords;
   folder: string;
   startedAt: number; // ms, or zero
   lastWriteAt: number; // ms
@@ -185,9 +186,9 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     });
   }
 
-  function conversation(file: TranscriptFile, about: { folder: string; title: string; startedAt: number }, running: claudeCode.Roster | undefined, reply: LatestReply): Conversation {
+  function conversation(file: TranscriptFile, about: { folder: string; title: string; sent?: SentWords; startedAt: number }, running: claudeCode.Roster | undefined, reply: LatestReply): Conversation {
     const live = running?.get(file.id);
-    return { id: file.id, title: oneLine(live?.name || about.title, 200), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
+    return { id: file.id, title: oneLine(live?.name || about.title, 200), ...(about.sent ? { sent: about.sent } : {}), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
       running: !!live, ...(running ? {} : { unlisted: true as const }), busy: !!live?.busy, blocked: !!live?.blocked,
       asking: !!live?.asking || keptAsking(file.id, reply), terminal: !!live?.terminal };
   }
@@ -231,8 +232,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   }
 
   const rowOf = (conversation: Conversation, now = activity(conversation)): Listed => {
-    const { id, title, folder, startedAt, lastWriteAt, reply } = conversation;
-    return { id, title, folder, startedAt, lastWriteAt, ...reply, activity: now };
+    const { id, title, sent, folder, startedAt, lastWriteAt, reply } = conversation;
+    return { id, title, ...(sent ? { sent } : {}), folder, startedAt, lastWriteAt, ...reply, activity: now };
   };
 
   // A listed transcript's row for the sidebar, described through this listing's cache.

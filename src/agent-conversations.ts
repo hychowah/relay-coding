@@ -66,13 +66,17 @@ export interface Candidate {
     given as `from` to a later look for the same, it reads only what was written since. */
 export type FirstPrompt = (time: number, from: number, counts: (text: string) => boolean) => Promise<{ at?: number; end: number }>;
 
+/** The beginning of a conversation's first message as its title would have it, when another session or a script wrote that message.
+    `copied`: the user wrote it, and `words` is the title in a session's details that they copied into it. */
+export interface SentWords { by: "session" | "script" | "copied"; words: string }
+
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with
-    `oneLine` (agent-shared.ts). `startedAt`: when it started (ms), or zero. `replyRevision`: the position of its latest
+    `oneLine` (agent-shared.ts). `sent`: what its title is without a name, when those are another sender's words (`promptTitle`), also while it has a name. `startedAt`: when it started (ms), or zero. `replyRevision`: the position of its latest
     readable agent output, or zero, and `lastReply` the start of that output on one line; `lastEntryAt`: when its latest
     message or step was written (ms), or zero. A row not listed may have none of the three.
     `activity`: what it is doing, one answer for its row, the workspace counts and its snapshot; `running`: its row
     shows as active. */
-export interface Listed { id: string; title: string; folder: string; startedAt: number; lastWriteAt: number; replyRevision: number; lastReply: string; lastEntryAt: number;
+export interface Listed { id: string; title: string; sent?: SentWords; folder: string; startedAt: number; lastWriteAt: number; replyRevision: number; lastReply: string; lastEntryAt: number;
   activity: SessionActivity & { running: boolean } }
 
 /** A conversation as its snapshot shows it. `before`: the position of the page's first record, when records come

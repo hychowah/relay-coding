@@ -51,7 +51,7 @@ export function writerOf(text: string, origin?: Origin): Written {
     return { words: message.body, claim: { session: message.from, ...(message.messageId ? { messageId: message.messageId } : {}) }, ...(kind ? { kind } : {}) };
   }
   const peer = peerMessage(text);
-  if (peer) return { sender: { by: "session", name: `Another ${peer} session` } };
+  if (peer) return { sender: { by: "session", name: `Another ${peer.from} session` } };
   const script = scriptMessage(text);
   if (script) return { words: script.body, sender: { by: "script", name: oneLine(script.from, 80) } };
   const own = appText(text);

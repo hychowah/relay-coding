@@ -792,6 +792,8 @@ A message whose answer did not come back is not sent again: check the conversati
   Until a title is available, the app shows the start of your request without
   the attachment paths. This also works for older sessions. Opening a session
   never requests a title.
+- **Sessions without a name.** A Claude Code, Codex or Antigravity session that has no name yet is called after the first words of its
+  first message; when another session or a script sent that message, after what they wrote, without the line that names them.
 - **Rename** a session by clicking its title in the session header: Enter or
   clicking elsewhere saves, Escape keeps the old name. The name is saved in this
   app's data folder only; the agent keeps its own name for the session.

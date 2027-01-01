@@ -3,7 +3,7 @@
 // shows, its history and watch, and the policy a conversation loads in. server.ts checks the screen's input and
 // routes; this module trusts it.
 import { randomUUID } from "node:crypto";
-import type { AgentConversations, Listed, SessionActivity } from "../agent-conversations.ts";
+import type { AgentConversations, Listed, SentWords, SessionActivity } from "../agent-conversations.ts";
 import { asks, oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks, type Entry, type Request } from "../blocks.ts";
 import { DEFAULT_MODE, fromRecord, MODE_CHOICES, PERMISSION_MODES, type Codex, type LoadPolicy, type PermissionMode, type Policy } from "./codex.ts";
@@ -29,6 +29,7 @@ const CODEX_ASKING = QUESTION_DAYS * 24 * 60 * 60_000; // how far back an unlist
 interface Conversation {
   id: string;
   title: string;
+  sent?: SentWords;
   folder: string;
   startedAt: number; // ms, or zero
   lastWriteAt: number; // ms
@@ -61,10 +62,10 @@ async function describe(file: TranscriptFile, name: string | undefined) {
 const codexRuns = (file: TranscriptFile, turn?: codexTranscript.Turn) =>
   Date.now() - file.mtime < (turn === "working" ? CODEX_TURN : CODEX_RECENT);
 
-function conversation(file: TranscriptFile, about: { folder: string; title: string; startedAt: number }, reply: LatestReply, turn?: codexTranscript.Turn,
+function conversation(file: TranscriptFile, about: { folder: string; title: string; sent?: SentWords; startedAt: number }, reply: LatestReply, turn?: codexTranscript.Turn,
   followUps?: string[]): Conversation {
   const runs = codexRuns(file, turn);
-  return { id: file.id, title: about.title, folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
+  return { id: file.id, title: about.title, ...(about.sent ? { sent: about.sent } : {}), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
     running: runs, atRest: turn === "idle", busy: runs && turn === "working", asking: typeof turn === "object",
     ...(typeof turn === "object" ? { question: turn.question } : {}), ...(followUps?.length ? { followUps } : {}) };
 }
@@ -152,8 +153,8 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
   // A conversation this app's connection follows shows as active however long its rollout has been quiet.
   const rowOf = (conversation: Conversation, { followed, ...now } = activityOf(conversation)): Listed => {
-    const { id, title, folder, startedAt, lastWriteAt, reply } = conversation;
-    return { id, title, folder, startedAt, lastWriteAt, ...reply, activity: { ...now, running: conversation.running || followed } };
+    const { id, title, sent, folder, startedAt, lastWriteAt, reply } = conversation;
+    return { id, title, ...(sent ? { sent } : {}), folder, startedAt, lastWriteAt, ...reply, activity: { ...now, running: conversation.running || followed } };
   };
 
   // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection

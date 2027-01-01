@@ -247,11 +247,17 @@ routes of all four agents in `tests/received-messages.test.ts`, over synthetic t
   would make a script's message show as the user's.
 - The mailbox's messages: all 1,195 that Claude Code received were one string with one prompt, and 1,151 had the mailbox's whole form. None of
   those 1,151, and none of 117 in Codex, was joined with other text.
-- Claude Code's `origin.kind` on prompts: `human`, `task-notification` and `peer`.
+- Claude Code's `origin.kind` on prompts: `human`, `task-notification` and `peer`. All 390 `peer` prompts had the form "Another …
+  session sent a message:". All counts of Claude Code are from version 2.1.358.
 
 Not verified: the forms of a terminal command's output in Claude Code and of its line for a stopped request. Two rare cases can name
 the wrong sender, but never the user for another's words: an undone first message in an OpenCode session that another app
 started, and a whole mailbox message that the user pasted into Claude Code's terminal.
+
+What a session without a name is called is verified only against stand-ins, for each agent and form in
+`tests/received-messages.test.ts`. How agy cuts its preview was
+not read from real records. The tag that Claude Code 2.1.358 puts around the words after "Another … session sent a message:" was seen in one
+kind of message only, a subagent's report.
 
 Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts` (that no
 word goes without a mark, over many made-up texts), the two

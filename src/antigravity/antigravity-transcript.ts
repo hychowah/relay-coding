@@ -45,12 +45,12 @@ const BUSY_MS = 200;
 const IDLE = "CASCADE_RUN_STATUS_IDLE";
 
 /**
- * One top-level conversation in agy's list. `title`: agy's own title, else its preview, untrusted and unbounded.
+ * One top-level conversation in agy's list. `title`: agy's own title, else its preview (`isPreview`), untrusted and unbounded.
  * `working`: agy's status says it is not idle, which an agy that ended mid-turn leaves as it was. `settled`: its status
  * is idle and nothing of it runs in the background (`not_fully_idle` 0). `modifiedAt`: when agy last wrote its row (ms),
  * or 0.
  */
-export interface Summary { id: string; title: string; folder: string; working: boolean; settled: boolean; modifiedAt: number }
+export interface Summary { id: string; title: string; isPreview?: true; folder: string; working: boolean; settled: boolean; modifiedAt: number }
 
 /** The database files agy writes the list to: the database and its write-ahead log. */
 export const databaseFiles = (root: string) => [join(root, DATABASE), join(root, `${DATABASE}-wal`)];
@@ -71,7 +71,7 @@ export function summaries(root: string): { summaries: Summary[]; unreadable?: tr
       const id = row.conversation_id, folder = folderOf(row.workspace_uris);
       if (typeof id !== "string" || !UUID.test(id) || !folder || (typeof row.parent_conversation_id === "string" && row.parent_conversation_id))
         return [];
-      return [{ id, folder, title: text(row.title) || text(row.preview), working: typeof row.status === "string" && row.status !== IDLE,
+      return [{ id, folder, title: text(row.title) || text(row.preview), ...(!text(row.title) && text(row.preview) ? { isPreview: true as const } : {}), working: typeof row.status === "string" && row.status !== IDLE,
         settled: row.status === IDLE && row.not_fully_idle === 0, modifiedAt: timeOf(row.last_modified_time) }];
     }) };
   } catch {

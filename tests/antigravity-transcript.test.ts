@@ -87,7 +87,7 @@ test("the list gives top-level conversations with a file: workspace, their title
   assert.equal(unreadable, undefined);
   assert.deepEqual(found.sort((a, b) => a.id.localeCompare(b.id)), [
     { id: ID, title: "Agy's title", folder: "/srv/example/notes", working: true, settled: false, modifiedAt: modified },
-    { id: "a9000002-0000-4000-8000-000000000002", title: "Only a preview", folder: "/srv/example/planner", working: false, settled: true, modifiedAt: Date.UTC(2026, 11, 11, 3) },
+    { id: "a9000002-0000-4000-8000-000000000002", title: "Only a preview", isPreview: true, folder: "/srv/example/planner", working: false, settled: true, modifiedAt: Date.UTC(2026, 11, 11, 3) },
     { id: "a9000006-0000-4000-8000-000000000006", title: "Background", folder: "/srv/example/notes", working: false, settled: false, modifiedAt: modified },
   ]);
 });

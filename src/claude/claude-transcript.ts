@@ -3,7 +3,7 @@
 // thinking and each tool call on lines of their own, each with its own uuid, and a tool's result on a user line.
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { namesSender } from "../agent-shared.ts";
+import { namesSender, promptTitle } from "../agent-shared.ts";
 import { outputText, type Entry, type Origin, type Part } from "../blocks.ts";
 import { displayedClaudeAttachments } from "./claude-attachments.ts";
 import { claudeModelId, EFFORT_LEVELS } from "./claude.ts";
@@ -33,12 +33,12 @@ export const newest = async (id: string) => (await present((await places(id)).ma
 
 /**
  * A conversation's folder, start and title: a title line anywhere in the first and last windows, the last one
- * winning, else the first prompt; none for a subagent's.
+ * winning, else the first prompt, with `sent` as `promptTitle` says; none for a subagent's.
  */
 export async function describe(path: string, size: number) {
   const head = await lines(path, 0, Math.min(size, WINDOW));
   const tail = size > WINDOW ? await lines(path, size - WINDOW, size) : [];
-  let folder = "", startedAt = 0, prompt = "", title = "";
+  let folder = "", startedAt = 0, prompt: ReturnType<typeof promptTitle> = { title: "" }, title = "";
   for (const { text } of [...head, ...tail]) {
     if (!/"(ai-title|custom-title|summary|user)"/.test(text) && folder) continue;
     const record = parse(text);
@@ -51,9 +51,9 @@ export async function describe(path: string, size: number) {
     const content = record?.message?.content;
     const said = record?.type !== "user" || record.isMeta || record.isCompactSummary ? "" : typeof content === "string" ? content
       : Array.isArray(content) ? content.map((part: any) => part?.type === "text" && typeof part.text === "string" ? part.text : "").join("\n") : "";
-    if (said.trim() && !said.trim().startsWith("<")) prompt ||= said.trim();
+    if (!prompt.title && said.trim() && !said.trim().startsWith("<")) prompt = promptTitle(said);
   }
-  return folder ? { folder, startedAt, title: title || prompt || "Claude conversation" } : undefined;
+  return folder ? { folder, startedAt, ...prompt, title: title || prompt.title || "Claude conversation" } : undefined;
 }
 
 /** An entry with its line's uuid and kind: text a person typed, the agent's line, or another (results, injected text). `effort`:

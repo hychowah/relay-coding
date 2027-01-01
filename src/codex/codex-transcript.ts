@@ -6,6 +6,7 @@
 import { open, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { oneLine, promptTitle } from "../agent-shared.ts";
 import { outputText, type Entry, type Part } from "../blocks.ts";
 import { UUID, QUESTION_LENGTH } from "../config.ts";
 import { lineBatches, lines, parse, WINDOW, type Line } from "../jsonl.ts";
@@ -85,11 +86,11 @@ async function* openingRecords(path: string, size: number) {
 }
 
 /**
- * A conversation's folder, start and title (a supplied name, else its first prompt), and whether it ran on another
+ * A conversation's folder, start and title (a supplied name, else its first prompt, with `sent` as `promptTitle` says), and whether it ran on another
  * device (`onDevice`) and whether a script started it (`byScript`, with `codex exec`); none for a subagent's.
  */
 export async function describe(path: string, size: number, name: string | undefined) {
-  let folder = "", startedAt = 0, prompt = "", onDevice = false, byScript = false;
+  let folder = "", startedAt = 0, prompt: ReturnType<typeof promptTitle> = { title: "" }, onDevice = false, byScript = false;
   for await (const record of openingRecords(path, size)) {
     if (record?.type === "session_meta") {
       const payload = record.payload;
@@ -98,10 +99,10 @@ export async function describe(path: string, size: number, name: string | undefi
       onDevice ||= payload?.originator === DEVICE_CLIENT;
       byScript ||= payload?.originator === "codex_exec" || payload?.source === "exec";
       startedAt ||= Date.parse(payload?.timestamp ?? record.timestamp) || 0;
-    } else if (!name && !prompt) prompt = firstRequest(record);
-    if (folder && (name || prompt)) break;
+    } else if (!prompt.title) prompt = promptTitle(firstRequest(record), (words) => oneLine(words.slice(0, 80), 80));
+    if (folder && prompt.title) break;
   }
-  return folder ? { folder, startedAt, title: name || prompt.slice(0, 80) || basename(folder), onDevice, byScript } : undefined;
+  return folder ? { folder, startedAt, ...prompt, title: name || prompt.title || basename(folder), onDevice, byScript } : undefined;
 }
 
 /**

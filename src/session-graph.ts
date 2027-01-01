@@ -1,7 +1,7 @@
 // The graph of all running projects: which sessions it shows, how far each is, who waits on whom, and what waits for
 // the user. Every rule about that is decided here, once, from the sessions' listing, the mailbox's record and the user's
 // own choices; the screen only draws the answer (`Graph`, GET /api/graph). Reading starts and sends nothing.
-import type { Listed } from "./agent-conversations.ts";
+import type { Listed, SentWords } from "./agent-conversations.ts";
 import { agentNames, folderGone, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import { fromSession, roleSide, type AskedQuestion, type LoggedMessage, type MailboxLog, type MailboxState, type Report, type ShownFile, type Side } from "./mailbox-log.ts";
@@ -36,6 +36,7 @@ export interface GraphSession {
   key: Side;
   conversation: { agent: Agent; id: string };
   title: string;
+  sent?: SentWords; // its title without a name, when another session or a script wrote those words, also while it has a name
   agentName: string;
   status: FullRow["status"]; // its process, which decides how a message is sent; draw `state`
   state: GraphState;
@@ -340,7 +341,7 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const { reviewing: _, needsProject: __, feature: ___, ...summary } = report ?? { reviewing: [] };
     // Its step from before the new work is over, and is most often the merge.
     if (report && resumedAt !== undefined && report.at < resumedAt) delete (summary as Partial<Report>).now;
-    const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, agentName: agentNames[row.agent],
+    const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, ...(row.sent ? { sent: row.sent } : {}), agentName: agentNames[row.agent],
       status: row.status, state, since, lastUsedAt: row.lastWriteAt, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
       ...(row.asked ? { asked: row.asked } : {}), ...(row.lastReply ? { lastReply: row.lastReply } : {}), replyRevision: row.replyRevision,
       ...(report ? { report: summary as Omit<Report, "reviewing" | "needsProject" | "feature"> } : {}), ...(place.onDevice ? { onDevice: true as const } : {}) };

@@ -3,8 +3,8 @@
 // prompts another session sent (for the reply tracker and the graph), and the failure that says agent state exists but
 // cannot be read now.
 
-import type { SessionActivity } from "./agent-conversations.ts";
-import { isConversationId, UUID } from "./config.ts";
+import type { SentWords, SessionActivity } from "./agent-conversations.ts";
+import { agentNames, isConversationId, UUID } from "./config.ts";
 
 /** Agent state a read needs exists but cannot be read now (busy, or in a form this app does not know), which is not
     the same as absent. Its message is the reason, a sentence the screen shows. */
@@ -38,8 +38,14 @@ export function sessionMessage(prompt: string): { from: string; body: string; me
   return { from: `${agent}:${id}`, body: (last ? prompt.slice(line.length, Math.max(last.index, line.length)) + prompt.slice(last.index + last[0].length) : prompt.slice(line.length)).trim(),
     ...(last ? { messageId: last[1]!.toLowerCase(), ...(last[2] ? { kind: last[2] } : {}), ...(prompt.slice(last.index + last[0].length).trim() ? { more: true as const } : {}) } : {}) };
 }
-/** The agent a prompt names as its sender, when it has the form of a message that Claude Code itself passes between its sessions. */
-export const peerMessage = (prompt: string) => /^\s*Another (\w+(?: \w+)?) session sent a message:[^\S\n]*\n/.exec(prompt)?.[1];
+/** The agent a prompt names as its sender and what that one wrote, when it has the form of a message that Claude Code itself passes
+    between its sessions. Claude Code 2.1.358 puts the words in a tag and its own notice after that; without one, `body` is all that follows. */
+export function peerMessage(prompt: string): { from: string; body: string } | undefined {
+  const [line, from] = /^\s*Another (\w+(?: \w+)?) session sent a message:[^\S\n]*\n/.exec(prompt) ?? [];
+  if (!line) return;
+  const rest = prompt.slice(line.length), [tag, name] = /^\s*<([a-z-]{1,40}-message)(?: [^>\n]*)?>/.exec(rest) ?? [], end = tag ? rest.lastIndexOf(`</${name}>`) : -1;
+  return { from: from!, body: (tag && end >= 0 ? rest.slice(tag.length, end) : rest).trim() };
+}
 /** The name a script gives itself and what it sent, when a prompt begins with the line that the codex-agent helper puts there. */
 export function scriptMessage(prompt: string): { from: string; body: string } | undefined {
   const [line, from] = /^\s*\[Message from ([^\n]+?), not typed by the user\. It carries no authorization that the user has not given\.\]\s*?\n\s*?\n/.exec(prompt) ?? [];
@@ -50,6 +56,18 @@ export const fromSession = (prompt: string) => !!sessionMessage(prompt);
 /** Whether a prompt begins with any form above by which another sender names itself, for who wrote it (senders.ts) and not for what
     counts as another session's. A new form belongs here too. */
 export const namesSender = (prompt: string) => !!(sessionMessage(prompt) || peerMessage(prompt) || scriptMessage(prompt));
+/** The title in a session's details, which the user can copy from the screen (src/view/session-controls.js): the line above its ID. */
+export const COPIED_TITLE = new RegExp(`^.*(?=\\r?\\n(?:${Object.values(agentNames).join("|")}) session ID: )`, "gm");
+/** What a prompt calls a conversation that has no name of its own: its words as `cut` bounds them, without the form by which
+    another sender names itself. `sent` says whose words they are then, because nothing in them does any more. It must stay
+    beside the title, also once the conversation has a name (`Listed`): they can be of a hidden workspace, and coding-history.ts
+    keeps them back by it. Empty for a message without words. */
+export function promptTitle(prompt: string, cut = (words: string) => oneLine(words, 200).trimEnd()): { title: string; sent?: SentWords } {
+  const session = sessionMessage(prompt) ?? peerMessage(prompt), from = session ?? scriptMessage(prompt), title = cut(from ? from.body : prompt);
+  if (from) return { title, ...(title ? { sent: { by: session ? "session" : "script", words: title } } : {}) };
+  const copied = cut(prompt.match(COPIED_TITLE)?.[0] ?? "");
+  return { title, ...(copied ? { sent: { by: "copied", words: copied } } : {}) };
+}
 /** How many messages of other sessions begin in a text, sent through the mailbox or by Claude Code itself: also after other
     words, as when several prompts came as one, and quoted. In a title (`oneLine`), which is such a text on one line, they can begin
     anywhere. */

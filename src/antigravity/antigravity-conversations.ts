@@ -4,7 +4,7 @@
 // its workspace's mode and refuses while another program runs it, and a settings change for a conversation agy lists.
 // server.ts checks the screen's input and routes start, stop and answers to the driver; this module trusts that input.
 import type { AgentConversations, ConversationPage, Listed, SessionActivity } from "../agent-conversations.ts";
-import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
+import { namesSender, oneLine, promptTitle, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import { MODE_CHOICES, type AntigravityAcp, type AntigravityLive, type SettingsChange } from "./antigravity-acp.ts";
@@ -59,10 +59,14 @@ function activityOf(summary: agy.Summary, file: TranscriptFile, live: Antigravit
   return live?.preparing || live?.turnStartedAt || otherProgram(summary, file, live) ? { status: "running" } : { status: "idle", ...atRest(), ...(live?.process || (summary.working && notOwn(summary, live)) ? {} : { needsFolder: true as const }) };
 }
 
-// Its row: agy's title, else its first prompt, bounded as every agent's title is.
-const titled = (summary: agy.Summary, prompt: string) => oneLine(summary.title || prompt || "Antigravity conversation", 200);
+// Its row: agy's title, else its preview, else its first prompt, bounded as every agent's title is. A preview begins as that
+// prompt does, so where another sender wrote the prompt, its words go before the preview too.
+function titled({ title, isPreview }: agy.Summary, prompt: string): Pick<Listed, "title" | "sent"> {
+  const first = promptTitle(prompt), own = isPreview && namesSender(prompt) ? "" : title;
+  return { ...first, title: oneLine(own || first.title || "Antigravity conversation", 200) };
+}
 function rowOf(summary: agy.Summary, file: TranscriptFile, { prompt, startedAt }: About, reply: LatestReply, activity: SessionActivity): Listed {
-  return { id: summary.id, title: titled(summary, prompt), folder: summary.folder,
+  return { id: summary.id, ...titled(summary, prompt), folder: summary.folder,
     startedAt, lastWriteAt: file.mtime, ...reply, activity: { ...activity, running: activity.status !== "idle" } };
 }
 
@@ -150,7 +154,7 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       const byId = new Map(summaries.flatMap((summary) => wanted.has(summary.id) ? [[summary.id, summary]] : []));
       return titlesOf(await present([...byId.keys()].map((id) => ({ id, path: agy.transcriptPath(root, id) }))), async (file) => {
         const summary = byId.get(file.id)!;
-        return titled(summary, summary.title ? "" : (await agy.describe(file.path, file.size, acp.attachmentRoot)).prompt);
+        return titled(summary, summary.title && !summary.isPreview ? "" : (await agy.describe(file.path, file.size, acp.attachmentRoot)).prompt).title;
       });
     },
 

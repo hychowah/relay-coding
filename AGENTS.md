@@ -220,8 +220,9 @@ hosts). The coding mailbox follows its own guide.
   `src/coding-history.ts`, and only to answer what the user asks it. A result may carry session ids,
   titles, states, times, what a session says it does now, project and worktree names, what waits for the user in its own words, the
   user's and other agents' messages, and replies. It never carries anything of a hidden workspace,
-  tool output, a folder path, a private address or a recognisable key; one cleaning step removes the
-  last three before any other code gets the text. Reading starts, sends and changes nothing, and
+  tool output, a folder path, a private address or a recognisable key. What is hidden is decided on the text as it came;
+  then one cleaning step takes the last three, with a mark in their place, before a text is cut or answered. It can
+  miss some (docs/api.md). Reading starts, sends and changes nothing, and
   keeps no copy on disk. Until the user decides after the trial, only the trial's copy of this app
   serves these operations. Every other operation and its result carries no session data: no
   conversation id, title or folder. Outside the report form above, the view context carries only a

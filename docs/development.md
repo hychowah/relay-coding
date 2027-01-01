@@ -236,7 +236,8 @@ Record which steps passed, the Codex version, and the device's platform here.
 
 ## What is verified
 
-Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts`, the two
+Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts` (that no
+word goes without a mark, over many made-up texts), the two
 operations in `tests/coding-history.test.ts` (over the app's own routes, synthetic Claude Code and Codex transcripts and a
 synthetic mailbox, and, for the kinds of decision, over made-up snapshots), and the copy's server, start and stop in
 `tests/reading-copy.test.ts`. Which repository a folder is in is tested in `tests/own-repository.test.ts` over real Git

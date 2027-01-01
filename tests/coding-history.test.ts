@@ -337,3 +337,34 @@ test("a folder that no workspace lists gives no name of its own", async (t) => {
   assert.deepEqual(shown.map(({ name, sessions }: any) => [name, sessions[0].sessionId]), [["orchard", there.side]], "and the folder nobody listed is left out while one is hidden");
   assert.equal((await w.messages(there.side)).project, "orchard");
 });
+
+test("what is hidden is decided before the cleaning, whatever name the session that is not shown has", async () => {
+  const id = (n: number) => `c100000${n}-0000-4000-8000-000000000000`, at = Date.UTC(2026, 0, 1), own = "orchestrator:/srv/one", far = "orchestrator:/srv/far";
+  const line = "Message a mentioned session with the coding mailbox's send_to_session (provider:sessionId as given).";
+  assert.ok(readFileSync(new URL("../src/view/mentions.js", import.meta.url), "utf8").includes(line), "the screen still writes this line");
+  const ask = async (title: string, texts: string[], more: object = {}) => {
+    const session = { key: `claude:${id(1)}`, conversation: { agent: "claude", id: id(1) }, title, agentName: "", status: "idle", state: "idle", since: at, lastUsedAt: at, replyRevision: 1, ...more };
+    const graph = { projects: [{ key: own, name: "One", sessions: [session] }], quiet: [], lines: [], features: [], forYou: { decisions: [], count: 0 }, tells: false, hideAfterHours: 48, workspaces: [{ key: own, project: "/srv/one", name: "One", targets: ["one"] }, { key: far, project: "/srv/far", name: "Far", targets: ["far"], hidden: true }] };
+    const blocks = texts.map((text, index) => ({ kind: "user", id: `u${index}`, at, text }));
+    const history = createCodingHistory({ graph: async () => graph, hidden: () => ["/srv/far"], conversation: async () => ({ session: { status: "idle", asking: false, replyRevision: 1 }, blocks, before: null }), history: async () => undefined } as unknown as Source);
+    return { shown: (await history.call("sessions.overview", {}) as any).projects[0].sessions[0], read: await history.call("sessions.messages", { sessionId: session.key }) as any };
+  };
+  // Names that the cleaning would change, or take the rest of their line with.
+  for (const name of ["Launch", "Fix refresh token", "Rotate the API key", "Reset password", "Authorization", "Cookie", "Token: launch", "Move /home/robin/x", "Use \\e]0; launch", "$deliver-change launch", "Launch = now", "Costs $& more"]) {
+    const { read } = await ask("Mine", [`Ask @${name} about it.\n\n@${name} = claude:${id(9)} · Secretplan · secret-branch\n${line}`]);
+    assert.deepEqual(read.messages.map(({ text }: any) => text), [`Ask @[a session that is not shown] about it.\n\n${line}`], name);
+  }
+  // A line of a mention in a form that is not known, and a quoted message.
+  for (const text of [`Ask @Launch.\n\n@Launch = other:${id(9)} · Secretplan\n${line}`, `Look:\n> @Launch = claude:${id(9)} · Secretplan\n> ${line}`, `Look:\n> Sent by Claude session ${id(9)}\n> Secretplan`]) {
+    const { read } = await ask("Mine", [text, "Mine."]);
+    assert.deepEqual(read.messages.map((message: any) => message.text), ["Mine."]);
+    assert.equal(read.complete, false);
+  }
+  for (const title of ["Ask @$deliver-change launch", "Ask (@Launch plan) now", "@✨ Launch", "@\"Launch\"", "@_launch", "@“Launch”"]) assert.equal((await ask(title, [])).shown.title, "Untitled session", title);
+  assert.equal((await ask("Write to help@example.com", [])).shown.title, "Write to help@example.com");
+  const { shown } = await ask("Mine", [], { state: "waiting", waitsFor: `claude:${id(9)}`, waitsForName: "Secretplan" });
+  assert.equal(shown.waitsFor, "a session that is not shown");
+  assert.doesNotMatch(JSON.stringify(shown), /Secretplan/);
+  // A tag of Claude Code that nothing closes is the user's own word.
+  assert.deepEqual((await ask("Mine", ["<system-reminder> shows up. Why?", "<bash-stdout>x</bash-stdout>Mine"])).read.messages.map(({ text }: any) => text), ["<system-reminder> shows up. Why?", "Mine"]);
+});

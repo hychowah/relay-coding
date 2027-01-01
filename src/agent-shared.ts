@@ -38,11 +38,11 @@ export function sessionMessage(prompt: string): { from: string; body: string } |
 /** Whether a prompt in a transcript is a message of another session, and so not the user's own. */
 export const fromSession = (prompt: string) => !!sessionMessage(prompt);
 /** How many messages of other sessions begin in a text, sent through the mailbox or by Claude Code itself: also after other
-    words, as when several prompts came as one. In a title (`oneLine`), which is such a text on one line, they can begin
+    words, as when several prompts came as one, and quoted. In a title (`oneLine`), which is such a text on one line, they can begin
     anywhere. */
 export const sessionMessagesIn = (text: string, oneLine = false) =>
   (text.match(oneLine ? /\bSent by (?:Claude|Codex|Antigravity|OpenCode) session \S|\bAnother \w+(?: \w+)? session sent a message/g
-    : /^[^\S\n]*(?:Sent by (?:Claude|Codex|Antigravity|OpenCode) session \S|Another \w+(?: \w+)? session sent a message)/gm) ?? []).length;
+    : /^(?:[^\S\n]|>)*(?:Sent by (?:Claude|Codex|Antigravity|OpenCode) session \S|Another \w+(?: \w+)? session sent a message)/gm) ?? []).length;
 
 /** A watch's start: it calls its `onChange` on a change and gives its stop, or nothing to stop. */
 type Start = () => Promise<(() => void) | undefined> | (() => void) | undefined;

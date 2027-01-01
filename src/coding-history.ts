@@ -1,9 +1,10 @@
 // What Relay's agent may know of the user's sessions, decided only here: an overview of the projects and of what waits for
 // the user, and the messages of one session. It reads, and starts, sends, changes and keeps nothing.
 //
-// Every text that `source` answers is cleaned (coding-text.ts) where it is read, before anything else has it: the graph in
-// `take`, a conversation and its older pages in `open` and `openBefore`. Only `visible` also sees the graph as it came, to compare folders and
-// lengths, and gives nothing of that on. It is the one decision on what of the user's hidden workspaces stays out. Each answer is made from fields named
+// Two steps, in this order. What is hidden is decided on the texts as they came, because a cleaning can change the form that
+// says whose words they are: in `visible` for the graph, and in `messageOf` for a message. Then every text is cleaned
+// (coding-text.ts) before it is cut or put in an answer: the graph in `take`, what a session asks in `asksOf`, and a message
+// where `messageOf` makes it. Nothing else of what came leaves those four. Each answer is made from fields named
 // here, never by leaving some of a larger value out, so a new field of the app does not leave by itself. States, decisions,
 // their order and their count are the graph's and For you's (session-graph.ts, for-you.ts), never worked out again.
 import { createHash } from "node:crypto";
@@ -94,11 +95,11 @@ interface Visible { projects: { name: string; sessions: ShownSession[] }[]; sess
 /** Whether a title has words that may not be the user's own, or may be of a session that is not shown: the first message of a
     session becomes its title, on one line and cut. A name after @ can be a hidden session's title, which the cut may have
     parted from the line that says so. */
-const namesAnother = (title: string, hides: boolean) => hides ? sessionMessagesIn(title, true) > 0 || PRESSED.test(title) || /(?<!\S)@[\p{L}\p{N}[]/u.test(title) : sessionMessagesIn(title) > 0;
+const namesAnother = (title: string, hides: boolean) => hides ? sessionMessagesIn(title, true) > 0 || PRESSED.test(title) || /(?<![\p{L}\p{N}])@/u.test(title) : sessionMessagesIn(title) > 0;
 
 /**
- * What of the graph is not hidden. `raw` is the graph as the app gave it, for the one comparison of folders, and `graph`
- * the same one cleaned. While anything is hidden, a case in which something hidden could pass for shown answers nothing or
+ * What of the graph is not hidden. `raw` is the graph as the app gave it, by which that is decided, and `graph` the same
+ * one cleaned, which gives the words. While anything is hidden, a case in which something hidden could pass for shown answers nothing or
  * leaves that part out: the app draws all workspaces while its list is damaged, without the mailbox it cannot tell which
  * project an orchestrator works for, and a new worktree outside a hidden repository's folder can count as a project, or as
  * the one around it (`mayBeHidden`).
@@ -114,12 +115,13 @@ function visible(raw: ScreenGraph, saved: readonly string[], graph: ScreenGraph)
   const missing: string[] = [], names = new Map<string, string>(), sessions = new Map<string, ShownSession>();
   const all = [...graph.projects, ...graph.quiet.map((quiet) => ({ ...quiet, sessions: [] as GraphSession[] }))];
   if (all.some(({ key, orchestrator, sessions }) => isHidden(key) || [...(orchestrator ? [orchestrator] : []), ...sessions].some(({ mayBeHidden }) => mayBeHidden))) missing.push("Sessions that may belong to a hidden workspace are left out.");
+  const titles = new Map([...raw.projects, ...raw.quiet].flatMap(({ orchestrator, ...rest }) => [...(orchestrator ? [orchestrator] : []), ...("sessions" in rest ? rest.sessions : [])]).map(({ conversation, title }) => [idOf(conversation), title]));
   const projects = all.filter(({ key }) => !isHidden(key)).map(({ key, name, orchestrator, sessions: own }) => {
     // A folder that no workspace lists can have the user's name.
     const project = listed(key) ? oneLine(name, 120) : "Outside the workspaces";
     names.set(key, project);
     return { name: project, sessions: [...(orchestrator ? [orchestrator] : []), ...own].filter(({ mayBeHidden }) => !mayBeHidden).map((session) => {
-      const title = namesAnother(session.title, hides) || (!listed(key) && session.title === name) ? "" : oneLine(session.title, 200);
+      const title = namesAnother(titles.get(idOf(session.conversation)) ?? "@", hides) || (!listed(key) && session.title === name) ? "" : oneLine(session.title, 200);
       const shown = { sessionId: idOf(session.conversation), title: title || "Untitled session", project, ...(session === orchestrator ? { orchestrator: true as const } : {}), session };
       sessions.set(shown.sessionId, shown).set(session.key, shown);
       return shown;
@@ -138,8 +140,9 @@ function visible(raw: ScreenGraph, saved: readonly string[], graph: ScreenGraph)
   return { projects, sessions, decisions, names, shortened, hides, missing, ...(unsure ? { unsure } : {}), ...(count === undefined ? {} : { needsYou: count - left.filter(({ answering }) => !answering).length }) };
 }
 
-/** What a session asks in its own conversation, whole, from its cleaned snapshot. */
-function asksOf({ session, blocks }: Snapshot, agent: Agent): SessionAsk[] {
+/** What a session asks in its own conversation, whole. Cleaned first, because it is made one line of there. */
+function asksOf(snapshot: Snapshot, agent: Agent): SessionAsk[] {
+  const { session, blocks } = cleaned(snapshot);
   const { status, asking, asked, held, replyRevision, permissionRequest, prompt, messageQueue } = session;
   return asksIn({ listed: { id: "", title: "", folder: "", startedAt: 0, lastWriteAt: 0, lastEntryAt: 0, lastReply: "", replyRevision, activity: { status, asking, asked, held, running: false } },
     page: { blocks, waits: { permissionRequest, prompt, messageQueue } } as Parameters<typeof asksIn>[0]["page"] }, agentNames[agent]).asks;
@@ -182,13 +185,15 @@ function conversationIn(sessionId: unknown): Conversation | undefined {
 const PRESSED = /(?:I approve one change session in [^\n]* for this request from a session in |I asked the orchestrator of [^\n]* to start one change session for this request:|Keep this change in [^\n]*\. Do not ask )/;
 /** A line under the user's words that says which session they name (src/view/mentions.js), with that session's title. */
 const MENTION = /^(@.+) = ((?:claude|codex|antigravity|opencode):\S+)(?: · .*)?\n?/gm;
+// The line under those, and the beginning of one that `MENTION` does not understand.
+const MENTIONED = "mentioned session with the coding mailbox's send_to_session", NOT_READ = /^(?:[^\S\n]|>)*@[^\n]* = /m;
 
 interface Message { from: "user" | "agent" | "another agent"; sender?: string; at?: string; text: string; cut?: true }
 /** A block as a message, or nothing for what is none; `unshown` for one with the words of a session that is not shown. */
 function messageOf(block: Block, agent: Agent, { sessions, hides }: Visible): Message | "unshown" | undefined {
   if (block.kind !== "user" && block.kind !== "agent") return;
   const at = time(block.at), when = at ? { at } : {}, message = (from: Message["from"], words: string, sender?: string): Message | undefined =>
-    words.trim() ? { from, ...(sender ? { sender } : {}), ...when, ...bounded(words, MESSAGE) } : undefined;
+    words.trim() ? { from, ...(sender ? { sender } : {}), ...when, ...bounded(cleaned(words), MESSAGE) } : undefined;
   if (block.kind === "agent") return message("agent", block.text);
   let words = agent === "claude" ? typedOf(block.text) : block.text;
   const sent = sessionMessage(words), sender = sent && sessions.get(sent.from)?.sessionId, others = sessionMessagesIn(words);
@@ -199,9 +204,10 @@ function messageOf(block: Block, agent: Agent, { sessions, hides }: Visible): Me
   if (!hides) return message("user", words);
   if (PRESSED.test(words)) return "unshown";
   const away = [...words.matchAll(MENTION)].filter(([, , side]) => !sessions.has(side!)).sort(([, a], [, b]) => b!.length - a!.length);
-  for (const [line] of away) words = words.replace(line, "");
+  for (const [line] of away) words = words.replace(line, () => "");
+  if (words.includes(MENTIONED) && NOT_READ.test(words.replace(MENTION, ""))) return "unshown";
   // The longest name first, because one can begin with another.
-  for (const [, name] of away) words = words.replaceAll(name!, "@[a session that is not shown]");
+  for (const [, name] of away) words = words.replaceAll(name!, () => "@[a session that is not shown]");
   return message("user", words);
 }
 
@@ -220,8 +226,6 @@ export function createCodingHistory(source: Source) {
     try { saved = source.hidden(); } catch { throw new NoAnswer(HIDDEN_UNSURE); }
     return visible(raw, saved, take(raw));
   }
-  const open = async (of: Conversation) => cleaned(await source.conversation(of));
-  const openBefore = async (of: Conversation, before: string) => cleaned(await source.history(of, before));
 
   async function overview(page?: string) {
     const [, from = "0", mark] = /^(\d{1,6})\.([\da-f]{16})$/.exec(page ?? "") ?? [], start = Number(from);
@@ -232,7 +236,7 @@ export function createCodingHistory(source: Source) {
     const wanted = sessionsIn(now.decisions.slice(start, start + DECISIONS_READ));
     if (wanted.length) {
       await each(wanted, async ([sessionId, conversation]) => {
-        const found = await open(conversation).catch(() => undefined);
+        const found = await source.conversation(conversation).catch(() => undefined);
         asks.set(sessionId, found && asksOf(found, conversation.agent));
       });
       // Again after the last text was read, so that what the user hid meanwhile stays out.
@@ -260,7 +264,7 @@ export function createCodingHistory(source: Source) {
     }
     if (at >= now.decisions.length) for (; at < now.decisions.length + sessions.length; at++) {
       const { shown: { sessionId, title, orchestrator, session }, project } = sessions[at - now.decisions.length]!, since = time(session.since), doing = oneLine(session.report?.now ?? session.report?.purpose ?? "", LINE);
-      const waitsFor = session.waitsFor && (now.sessions.get(session.waitsFor)?.sessionId ?? (now.names.has(session.waitsFor) ? `the orchestrator of ${now.names.get(session.waitsFor)}` : undefined));
+      const waitsFor = session.waitsFor && (now.sessions.get(session.waitsFor)?.sessionId ?? (now.names.has(session.waitsFor) ? `the orchestrator of ${now.names.get(session.waitsFor)}` : "a session that is not shown"));
       const line = { sessionId, title, agent: agentNames[session.conversation.agent], ...(orchestrator ? { orchestrator } : {}), state: stateOf(session), ...(since ? { since } : {}), ...(session.stage ? { stage: session.stage } : {}), ...(doing ? { now: doing } : {}), ...(waitsFor ? { waitsFor } : {}) };
       const fresh = drawn !== project;
       if (fresh) answer.projects.push({ name: now.projects[project]!.name, sessions: [] });
@@ -282,7 +286,7 @@ export function createCodingHistory(source: Source) {
     let next: string | null = cursor ?? "0", read = 0, length = 0, failed = false, lost = false, place: string | undefined = mark;
     try {
       while (next !== null && read < PAGES_READ && length < 2 * ANSWER) {
-        const at: string = next, page: Pick<Snapshot, "blocks" | "before"> | undefined = at === "0" ? await open(of) : await openBefore(of, at);
+        const at: string = next, page: Pick<Snapshot, "blocks" | "before"> | undefined = at === "0" ? await source.conversation(of) : await source.history(of, at);
         if (!page) { next = null; lost = at !== "0"; break; }
         read++;
         next = page.before;

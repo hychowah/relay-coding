@@ -138,23 +138,34 @@ could not be read or was left out. Sessions long at rest are not in the overview
 not on the graph.
 
 Folder paths, private addresses and recognisable keys become `[path]`, `[address]` and `[key]`. Text that is JSON as a
-whole, as most approvals' input is, is cleaned by its values and written again. Colour codes go. Web routes that look like
-paths go too, as does a word of 24 characters or more that looks random.
+whole, as most approvals' input is, is cleaned value by value, and the rest of it stays as written. Characters that show
+nothing go, and what a terminal never shows, such as a colour code or a whole window title; nothing else goes without a
+mark in its place. Web routes that look like paths go too, as does a word of 24 characters or more that looks random,
+which a long file name with capitals and digits can be.
 
 What still gets past the cleaning: a secret in plain words (`the password is …`) or under a name that says nothing
 (`pw`, `auth`, `session_id`), and the words after the first one of a secret without quotes; a machine's name in plain words
 (`ssh devbox`) or under an ending of its own (`nas.home`); a path after a space or a quote mark in it when it stands without
 quotes, a relative one (`./home/x`), a folder alone at the root with an unusual name (`/acme`), and one in the path of a
-public link (`https://example.com/home/x`); part of an address (`192.168.1.x`).
+public link (`https://example.com/home/x`); part of an address (`192.168.1.x`). Also:
+
+- what is written with named HTML entities (`&quot;password&quot;: &quot;x&quot;`);
+- a path in italics with underscores (`_/acme/x_`);
+- a secret passed as a function's argument (`setItem('token', 'x')`);
+- what is encoded twice in two different ways, or coloured letter by letter.
 
 Nothing of a hidden workspace is in an answer, and a session in one gets the same answer as one that is gone. While a
 workspace is hidden, the operations also leave out projects that no workspace lists, messages with the words of a
-session that is not shown, titles that name another session, and messages that wait for a session that is gone. They also
-leave out a session whose folder Git's own files do not surely give to its project: one in a hidden repository inside a
-visible one, in a worktree of it, in another unlisted repository there, or in a folder that is gone outside
-`.claude/worktrees`. `missing` says so. They refuse while the mailbox cannot be read, and, hidden or
-not, when the saved list and the graph do not agree on what is hidden. The words of a session that shows, and the
-user's own, can still name a hidden project.
+session that is not shown, titles that name another session, and messages that wait for a session that is gone. They
+also leave out a session whose folder Git's own files do not surely give to its project: one in a hidden repository
+inside a visible one, in a worktree of it, in another unlisted repository there, in another worktree of a hidden
+repository that the visible project is a folder of, or in a folder that is gone outside `.claude/worktrees`. `missing`
+says so. They refuse while the mailbox cannot be read, and, hidden or not, when the saved list and the graph do not
+agree on what is hidden. The words of a session that shows, and the user's own, can still name a hidden project.
+`waitsFor` says of a session that is not shown only that.
+
+While nothing is hidden, a message of another session that follows the user's own words in one block is given as the
+user's.
 
 ## Starts from another app
 

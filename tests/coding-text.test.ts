@@ -79,7 +79,7 @@ test("a recognisable key goes", () => {
   check([
     [`Authorization: Bearer ${body}`, [body]], [`-H 'Authorization: Basic cm9iaW46cHcxMg=='`, ["cm9iaW4"]], ["Bearer abcdefghijklmnopqrst", ["abcdefgh"]],
     ["password=hunter2 and PASSWD: hunter3", ["hunter2", "hunter3"], ["password=", "and"]],
-    ["{\"password\": \"my pass word\", \"x\": 1}", ["my pass", "word\","], ["\"x\":1"]],
+    ["{\"password\": \"my pass word\", \"x\": 1}", ["my pass", "word\","], ["\"x\": 1"]],
     ["{\\\"api_key\\\":\\\"abc12\\\",\\\"x\\\":1}", ["abc12"], ["x"]],
     ["MY_API_KEY=abc DB_PASSWORD='d e f' client-secret: xyz1", ["abc", "d e f", "xyz1"]],
     ["login --password hunter2 --token abc12 -v", ["hunter2", "abc12"], ["-v"]],
@@ -187,6 +187,71 @@ test("every text in a value is cleaned, its other parts are as they were, and co
   assert.deepEqual(cleaned(value), { a: ["[path]", { b: { c: "[address]" } }], n: 5, yes: true, none: null, id: value.id, "new field": "[path]" });
   assert.equal(cleaned("a\u0000b\u202ec\tnew\nline \ud800"), "abc\tnew\nline \ufffd");
   assert.ok(!cleaned("/ho\u200bme/robin/x and 10.1\u0000.2.3").match(/robin|10\.1/), "what shows nothing cannot split a path or an address");
+});
+
+test("a typed title of a terminal takes no words with it, and without its end only its beginning goes", () => {
+  for (const text of [String.raw`printf '\033]0;build\007'; rm -rf build; git push --force`, String.raw`Add printf '\e]0;%s\a' to the prompt. Shall I drop the table?`, String.raw`the \x1b_ and \x1bP forms. Shall I?`, "Bash\n" + JSON.stringify({ command: String.raw`printf '\033]0;build\007'; rm -rf build` }, null, 2)]) assert.equal(cleaned(text), text);
+  assert.equal(cleaned("a \x1b]0;title and more. Shall I?"), "a 0;title and more. Shall I?");
+  assert.equal(cleaned("a \x1b]0;title\x07b \x1b[1mc\x1b[0m"), "a b c");
+});
+
+test("what is taken does not come back with its neighbours, whatever codes it was written in", () => {
+  for (const [text, says] of [["https://example.com/?cwd=%2Fhome%2F%E5%BC%A0%E4%B8%89%26x%3D1", "https://example.com/?cwd=[path]%26x%3D1"], ["password%3Dhunter%21%40%23%26user%3Dx", "password%3D[key]%26user%3Dx"], ["Authorization%3A%20Bearer%20hunter2abc and", "Authorization%3A%20[key] and"]]) assert.equal(cleaned(text), says);
+});
+
+test("a path of Windows goes whole after a typed line break, tab or colour code", () => {
+  for (const [text, says] of [[String.raw`it says {"out":"done\nC:\\Users\\robin\\notes\\x.txt"} ok`, String.raw`it says {"out":"done\n[path]"} ok`], [String.raw`echo "done\nC:\Users\robin\x"`, String.raw`echo "done\n[path]"`], [String.raw`{"a":"x\tD:\\work\\robin"} ok`, String.raw`{"a":"x\t[path]"} ok`],
+    [String.raw`x\n~\\robin\\x ok`, String.raw`x\n[path] ok`], [String.raw`x\n\\\\nas\\robin\\x ok`, String.raw`x\n[path] ok`], [String.raw`\u001b[32mC:\\Users\\robin\\x ok`, String.raw`\u001b[32m[path] ok`]]) assert.equal(cleaned(text), says);
+});
+
+test("a secret set through a subscript or in a list of options goes", () => check([
+  ["os.environ[\"API_KEY\"]=\"hunter2\"", ["hunter2"]], ["process.env['API_KEY'] = 'hunter2'; run()", ["hunter2"], ["; run()"]], ["config[\"password\"] = \"hunter2\"", ["hunter2"]], ["headers['Authorization'] = 'hunter2'", ["hunter2"]],
+  ["CMD [\"run\", \"--password\", \"hunter2\", \"now\"]", ["hunter2"], ["now"]], ["[\"--token\",\"hunter2\",\"-v\"]", ["hunter2"], ["-v"]], ["docker login -u x -p hunter2 example.com", ["hunter2"], ["example.com"]], ["mysql --password hunter2 -e x", ["hunter2"], ["mysql --password [key] -e x"]],
+]));
+
+test("the name of a secret in Markdown takes nothing of the sentence after it", () => {
+  for (const text of ["I left `API_KEY=` empty in .env. Shall I deploy to production?", "Rename `token:` to `accessToken:` and then drop the table. OK?", "- `password:` the user's word\n- `name:` the user's name\n\nShall I migrate?"]) assert.equal(cleaned(text), text);
+  assert.equal(cleaned("grep for `-----BEGIN PRIVATE KEY-----` found none. Shall I go on?"), "grep for `[key]` found none. Shall I go on?");
+  assert.equal(cleaned(`${k("-----BEGIN PRIV", "ATE KEY-----")}\nMIIEvQIBADANBgkqhkiG9w0BAQ\nAb3dEf+/x9\n\nShall I go on?`), "[key]\n\nShall I go on?");
+});
+
+test("JSON keeps all it does not take as it was written", () => {
+  for (const [text, says] of [["{\"password\":123456}", "{\"password\":\"[key]\"}"], ["{\"password\":\"hunter2\",\"password\":\"\"}", "{\"password\":\"[key]\",\"password\":\"\"}"], ["{\"/home/a/x\":1,\"/home/b/x\":2}", "{\"[path]\":1,\"[path]\":2}"],
+    ["{ \"id\":12345678901234567890, \"v\":1.10,\"cwd\":\"/home/robin\" }", "{ \"id\":12345678901234567890, \"v\":1.10,\"cwd\":\"[path]\" }"], ["[{\"value\":[\"hunter2\",{\"a\":7}],\"name\":\"DB_PASSWORD\"}]", "[{\"value\":[\"[key]\",{\"a\":\"[key]\"}],\"name\":\"DB_PASSWORD\"}]"]]) assert.equal(cleaned(text), says);
+  const deep = `${"[".repeat(6000)}"/home/robin/x"${"]".repeat(6000)}`;
+  assert.equal(cleaned(deep), deep.replace("/home/robin/x", "[path]"));
+});
+
+/** Whether `answer` is `text` with a mark for every part that is not there. Only what a terminal never shows may go without
+    one, which is told here by forms of its own. */
+function accounts(text: string, answer: string): boolean {
+  const shown = text.replace(/\x1b\[[\d;]*m|\x1b\][^\x07\x1b\n]*\x07|\x1b\]|[\u200b\u00ad\x00]/g, ""), parts = answer.split(/(?:\\*["'`])?\[(?:path|address|key)\](?:\\*["'`])?/);
+  if (parts.length === 1) return shown === answer;
+  if (!shown.startsWith(parts[0]!)) return false;
+  let at = parts[0]!.length;
+  for (const part of parts.slice(1, -1)) { const next = shown.indexOf(part, at + 1); if (next < 0) return false; at = next + part.length; }
+  return shown.endsWith(parts.at(-1)!) && shown.length - parts.at(-1)!.length > at;
+}
+
+test("no word goes without a mark in its place", () => {
+  assert.ok(accounts("a /x/y b", "a [path] b") && !accounts("a b c", "a c") && !accounts("a /x/y b c", "a [path] c d") && !accounts("a b", "a [key]b"));
+  const parts = ["/home/robin/x", "~/robin", "C:\\\\Users\\\\robin", "10.9.8.7", "http://nas:3000/x", "password=", "password: ", "`token:` ", "token='", "\"API_KEY\"", "]=", "--password ", "Authorization: ", "Bearer ", "cookie: a=b; ", k("-----BEGIN PRIV", "ATE KEY-----"), "https://a:b@example.com/", "ssh a@box",
+    "\"", "'", "`", "[", "]", "{", "}", "(", ")", "<", ">", "|", ",", ":", "=", "&", "%20", "%2Fhome%2F", "%E5%BC%A0", "%26x%3D", "%FF", "&#47;", "\\n", "\\t", "\\a", "\\007", "\\\"", "\\\\", "\\e]0;", "\\033[1m", "\\u001b[0m", "\\u003e", "\x1b[1m", "\x1b]0;", "\x07", "\u200b", "\uff0c", "\uff1d", "\n", "\n\n", " ", " ", " ", "\t"];
+  let seed = 11;
+  // Mulberry32: the same texts in every run, and no short circle.
+  const pick = (count: number) => { let n = Math.imul((seed = (seed + 0x6d2b79f5) | 0) ^ (seed >>> 15), seed | 1); n ^= n + Math.imul(n ^ (n >>> 7), n | 61); return ((n ^ (n >>> 14)) >>> 0) % count; };
+  for (let round = 0; round < 40_000; round++) {
+    let text = "";
+    for (let index = 0, count = 3 + pick(14); index < count; index++) text += parts[pick(parts.length)]! + (pick(2) ? `word${index}` : "");
+    if (text.includes("\x07")) text = text.replaceAll("\x07", text.includes("\x1b]") ? "\x07" : "");
+    const answer = cleaned(text), bare = text.replace(/(\x1b\][^\x07\x1b\n]*\x07)|\x07/g, "$1");
+    assert.ok(accounts(bare, answer), `${JSON.stringify(text)} became ${JSON.stringify(answer)}`);
+    if (round % 4) continue;
+    // The same as values of JSON, which a way of its own cleans.
+    const inside = JSON.parse(cleaned(JSON.stringify({ first: bare, more: [bare, 7] })));
+    assert.deepEqual([Object.keys(inside), inside.more.length, inside.more[1]], [["first", "more"], 2, 7]);
+    for (const value of [inside.first, inside.more[0]]) assert.ok(accounts(bare, value), `in JSON, ${JSON.stringify(bare)} became ${JSON.stringify(value)}`);
+  }
 });
 
 test("a long text is cleaned in a short time", () => {

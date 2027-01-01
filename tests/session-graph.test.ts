@@ -594,6 +594,21 @@ test("a wait that failed tells nobody to wait", () => {
   assert.equal(w.find(two)?.state, "waiting");
 });
 
+test("a wait in reply to a session's answer keeps it from being halted until its orchestrator writes again", () => {
+  const w = world(), one = w.session(), stands = () => [w.find(one)?.state, w.graph().waiting.map(({ kind, session }) => [kind, session])];
+  w.orchestrator();
+  w.say(role, one, "brief", { replyDue: true });
+  w.say(one, role, "answer");
+  const halted = ["halted", [["halted", one]]];
+  assert.deepEqual(stands(), halted, "an answer hands no work back");
+  w.say(role, one, "wait");
+  assert.deepEqual(stands(), ["waiting", []]);
+  w.say(one, role, "answer");
+  assert.deepEqual(stands(), ["waiting", []], "its own words do not end the wait");
+  w.say(role, one, "answer");
+  assert.deepEqual(stands(), halted);
+});
+
 test("an orchestrator whose own change was merged is asleep, like any orchestrator at rest", () => {
   const w = world(), lead = w.session({ lastWriteAt: now - 2 * hour });
   w.say(role, lead, "merged", { at: now - hour });

@@ -202,6 +202,14 @@ const OTHER_MODE: Refusal = { refused: "The saved permission mode has changed me
 const UNREADABLE: Refusal = { refused: "The saved handovers could not be read (orchestrators.json in the data folder), so the app starts and stops no orchestrator.", why: "unavailable" };
 const NO_MAILBOX: Refusal = { refused: "The coding mailbox could not be read just now. Try again.", why: "unavailable" };
 
+/** File errors include paths in their messages. Keep only a short code or the error's class, never its mutable name. */
+function errorLabel(cause: unknown): string {
+  const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+  if (typeof code === "string" && /^[A-Z][A-Z0-9_]{0,31}$/.test(code)) return code;
+  const name = cause instanceof Error ? cause.constructor?.name : undefined;
+  return typeof name === "string" && /^[A-Z][A-Za-z0-9]{0,31}$/.test(name) ? name : "Error";
+}
+
 /**
  * The orchestrators this app starts and hands over. `check` moves everything that can move on by itself; the server
  * calls it from a timer, and nothing here waits for a screen. What concerns one project runs one after another.
@@ -220,20 +228,21 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
   const observations = new Map<string, string>();
 
   /** Log a wait once, again when it runs late, and once after a restart. A postponed stop can change
-      the saved revision on every check. No path, message or agent error belongs in the journal. */
+      the saved revision on every check. No path, message or error text belongs in the journal. */
   function record(takeover: Takeover | undefined, action: Offer | "handover" | "check" | "step" | "prepare" | "ask" | "start" | "keep" | "end",
     outcome: "accepted" | "saved" | "waiting" | "sent" | "unconfirmed" | "started" | "unknown" | "refused" | "stopped" | "idle" | "failed" | "done" | "kept" | "dropped",
-    reason?: WaitReason | Refusal["why"] | "turn-began" | "exception" | "changed") {
+    reason?: WaitReason | Refusal["why"] | "turn-began" | "exception" | "changed", cause?: unknown) {
     try {
       const at = Date.now(), id = takeover && UUID.test(takeover.id) ? takeover.id : undefined;
+      const error = reason === "exception" ? errorLabel(cause) : undefined;
       const overdue = takeover && late(takeover, at);
       if (takeover && (outcome === "waiting" || action === "check" || reason === "changed")) {
-        const key = [takeover.step, action, outcome, reason, overdue, !!takeover.problem].join();
+        const key = [takeover.step, action, outcome, reason, error, overdue, !!takeover.problem].join();
         if (observations.get(takeover.id) === key) return;
         observations.set(takeover.id, key);
       } else if (takeover) observations.delete(takeover.id);
       console.info(JSON.stringify({ event: "orchestrator", at: new Date(at).toISOString(), id, rev: takeover?.rev,
-        by: takeover?.by, step: takeover?.step, action, outcome, reason, late: overdue, problem: !!takeover?.problem }));
+        by: takeover?.by, step: takeover?.step, action, outcome, reason, error, late: overdue, problem: !!takeover?.problem }));
     } catch { /* A log failure must never change what is sent, started or stopped. */ }
   }
 
@@ -407,8 +416,8 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
       const result = await work();
       if (result && "refused" in result) record(undefined, action, "refused", result.why);
       return result;
-    } catch {
-      record(store.get(project).takeover, action, "failed", "exception");
+    } catch (error) {
+      record(store.get(project).takeover, action, "failed", "exception", error);
       return { refused: "The handover could not be saved, so nothing more was done.", why: "unavailable" };
     }
   }

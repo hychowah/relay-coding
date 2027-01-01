@@ -1060,7 +1060,8 @@ A message whose answer did not come back is not sent again: check the conversati
   still reports work, which can include a background task. At `release` the old session still has the role. At `claim`
   the app is waiting for the new session to take it. Check `problem` and the preceding action’s outcome to see if a
   request was refused or delivery was uncertain. An unchanged wait appears again when it runs late (`late: true`)
-  or the server restarts. These lines omit session IDs, paths, messages and error text.
+  or the server restarts. For an unexpected exception, `error` gives a short code such as `ENOSPC` or a class name
+  such as `TypeError`. These lines omit session IDs, paths, messages and stack traces.
 - **Conversations** (Claude Code or Codex, started here, in a terminal or in an
   app; Antigravity's and OpenCode's below) are listed and read
   from their own transcript files, with this app's own readers; reading starts and

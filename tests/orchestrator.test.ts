@@ -893,14 +893,23 @@ test("an uncertain request, a stale press and a cancellation expose no private t
   for (const secret of ["private", OLD, PROJECT, TEXTS.request, TEXTS.keep]) assert.ok(!JSON.stringify(lines).includes(secret));
 });
 
-test("an exception gets a fixed code, and a broken journal never prevents an action", async (t) => {
+test("the journal names exceptions by code or class, and a broken journal never prevents an action", async (t) => {
   const { world, handOver, check, events, log, did, view } = lifecycle(t);
   const warnings = t.mock.method(console, "warn", () => {});
-  world.preparing = () => { throw new Error("sensitive"); };
+  world.preparing = () => { throw Object.assign(new Error("sensitive"), { code: "ENOSPC" }); };
   await handOver();
   await check();
   await check();
-  assert.equal(events().filter((e) => e.action === "check" && e.reason === "exception").length, 1);
+  world.preparing = () => { throw new TypeError("sensitive"); };
+  await check();
+  world.preparing = () => { throw Object.assign(new Error("sensitive"), { code: "EACCES: /sensitive", name: "sensitive" }); };
+  await check();
+  world.preparing = () => { throw Object.assign(new RangeError("sensitive"), { code: "E".repeat(100) }); };
+  await check();
+  assert.deepEqual(events().filter((e) => e.reason === "exception").map((e) => [e.action, e.outcome, e.error]), [
+    ["handover", "failed", "ENOSPC"], ["check", "failed", "ENOSPC"], ["check", "failed", "TypeError"],
+    ["check", "failed", "Error"], ["check", "failed", "RangeError"],
+  ]);
   assert.ok(!JSON.stringify(events()).includes("sensitive"));
   assert.equal(warnings.mock.callCount(), 0);
   world.preparing = () => {};

@@ -11,6 +11,7 @@ import { WHY_LENGTH, type AskView, type ProjectAskRules } from "./project-asks.t
 import type { TakeoverView } from "./orchestrator.ts";
 import type { Absence, LastSession } from "./visits.ts";
 import type { ChangeRecord, ChangeRecords, GraphChoice, GraphChoices, GraphHidden, GraphHideAfter, GraphPlace, GraphPlaces, Stage } from "./store.ts";
+import { ownRepositories } from "./workspaces/own-repository.ts";
 import { chosenIn, hiddenIn, namesOf, type Places } from "./workspaces/places.ts";
 
 const HOUR = 60 * 60_000;
@@ -49,6 +50,8 @@ export interface GraphSession {
   report?: Omit<Report, "reviewing" | "needsProject" | "feature">; // what it last said of itself
   onDevice?: true; // on another device, which the mailbox does not reach
   instead?: Instead; // it cannot get a message
+  /** While a project is hidden: its folder may belong to that one and not to the project it is drawn in. The screen draws it all the same. */
+  mayBeHidden?: true;
 }
 /** Why a project stands on the graph whatever the user chose, strongest first, in the words after "because". */
 export const HOLDS = {
@@ -165,6 +168,8 @@ export interface GraphFacts {
   asks?: Pick<ProjectAskRules, "of" | "covers">;
   hideAfterHours: number;
   hidden: ReadonlySet<string>; // the folders the user hides, as saved
+  /** Asks the disk whether a folder is surely its project's (workspaces/own-repository.ts). Without it nobody can say. */
+  ownRepositories?: (hidden: readonly string[]) => (folder: string, home: string) => boolean;
   chosen?: ReadonlyMap<string, GraphPlace>; // where the user put projects, by folder as saved
   takeovers: Map<string, TakeoverView>; // by project
   /** The mailbox could not be read now, so nobody can say who waits for a reply. */
@@ -444,6 +449,10 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
     if (lead !== undefined) drawn.waitsForName = `${nameOf(lead)} orchestrator`;
     else if (session) drawn.waitsForName = hiddenName(session);
   }
+  if (hidden.size) {
+    const folderOf = new Map(places.projects.map(({ path, folder }) => [path, folder])), isOwn = facts.ownRepositories?.([...hidden].flatMap((project) => [project, folderOf.get(project) ?? project]));
+    for (const { drawn, row, project } of shown) if (!isOwn?.(row.folder, folderOf.get(project) ?? project)) drawn.mayBeHidden = true;
+  }
   const lines = new Map<string, GraphLine>();
   for (const { from, to, kind, at, delivery, reason, replyDue } of messages) {
     if (!to || from === to || !ends.has(from) || !ends.has(to)) continue;
@@ -557,7 +566,7 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
     const told = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>(), toldOf = (session: Side) => told.get(session) ?? kept.get(session);
     const { rows: listed, older, warning } = await listing((conversation) => named.has(sideOf(conversation)) || now - conversation.lastWriteAt < hideAfterHours * HOUR
       || known.placeOf(conversation.folder).linked || choices.get(conversation.agent, conversation.id) !== undefined || also(conversation));
-    const first: GraphFacts = { rows: listed, mailbox: log, recordOf: toldOf, places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, asks, hideAfterHours, hidden: hidden.projects, chosen: placed.projects, takeovers: under, incomplete };
+    const first: GraphFacts = { rows: listed, mailbox: log, recordOf: toldOf, places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, asks, hideAfterHours, hidden: hidden.projects, ownRepositories, chosen: placed.projects, takeovers: under, incomplete };
     const rows = whole ? [...listed, ...await newestAmong(older, first)] : listed;
     let records = told;
     const again = await resumed(rows, toldOf);

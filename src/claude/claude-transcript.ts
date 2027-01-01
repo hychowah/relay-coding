@@ -61,6 +61,14 @@ export interface ClaudeEntry extends Entry { uuid: string; line: "user" | "assis
 
 // User lines that start with these hold text Claude Code added, which no person typed. They are left out.
 const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
+// The tags Claude Code puts around what it writes in the user's place, such as what a command in its terminal said.
+const TAGS = "(?:bash-(?:input|stdout|stderr)|local-command-[a-z-]+|command-(?:name|message|args)|task-notification|system-reminder|user-prompt-submit-hook)";
+const TAGGED = new RegExp(`^\\s*<(${TAGS})(?:\\s[^>]*)?>(?:[^]*?</\\1>|[^]*$)`);
+/** What the user typed of a user's text: nothing of what Claude Code wrote before it in the user's place. */
+export function typedOf(text: string): string {
+  for (let found; (found = TAGGED.exec(text));) text = text.slice(found[0].length);
+  return text;
+}
 // A slash command's echo or output, shown as an event rather than as text someone typed or the agent wrote.
 const COMMAND_OUTPUT = /<(?:local-command-[a-z-]+|command-(?:name|message|args))>/i;
 // hapi's own title tool, in sessions hapi started: shown as the title it set.

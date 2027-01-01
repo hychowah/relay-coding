@@ -218,7 +218,7 @@ hosts). The coding mailbox follows its own guide.
   files, and says why.
 - Relay's agent may read the user's sessions only through the reading operations, all decided in
   `src/coding-history.ts`, and only to answer what the user asks it. A result may carry session ids,
-  titles, states, times, project and worktree names, what waits for the user in its own words, the
+  titles, states, times, what a session says it does now, project and worktree names, what waits for the user in its own words, the
   user's and other agents' messages, and replies. It never carries anything of a hidden workspace,
   tool output, a folder path, a private address or a recognisable key; one cleaning step removes the
   last three before any other code gets the text. Reading starts, sends and changes nothing, and
@@ -263,7 +263,7 @@ hosts). The coding mailbox follows its own guide.
   argument list; and `agy acp` (`src/antigravity/AGENTS.md`), this app's `opencode serve` (`src/opencode/AGENTS.md`), a device's `ssh` connections to its executor and a device's
   private `codex app-server` (`src/codex/AGENTS.md`), each spawned with an argument list because a
   long-lived stream cannot go through `execFile`, which buffers its output, or,
-  for `opencode serve`, because it must outlive this app.
+  for `opencode serve`, because it must outlive this app; and, for the trial only, the reading copy's own server (`src/reading-copy.ts`), which must outlive the command that starts it.
   A command that may start an agent's daemon (Claude Code's `--bg`, with `stop`
   through the same runner, Codex's `daemon start` and `opencode serve`) goes through `inOwnScope`
   (`src/config.ts`): in a

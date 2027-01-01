@@ -22,12 +22,27 @@ export function asks({ asking, question }: { asking: boolean; question?: string 
 /** Untrusted text as one line of at most `max` characters. */
 export const oneLine = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
 
-/** Whether a prompt in a transcript is a message of another session, by the first line the mailbox gives each one
-    (`envelope` in packages/coding-mailbox/src/session-message.ts), and so not the user's own. */
-export const fromSession = (prompt: string) => {
-  const [, name, id] = /^\s*Sent by (Claude|Codex|Antigravity|OpenCode) session (\S+)\s*(?:\n|$)/.exec(prompt) ?? [];
-  return name === "OpenCode" ? isConversationId("opencode", id) : UUID.test(id ?? "");
-};
+// What the mailbox puts around a message of another session: a first line, and a last part that tells the receiver how to
+// reply (`envelope` in packages/coding-mailbox/src/session-message.ts). This is the one place here that knows their form.
+const FIRST_LINE = /^\s*Sent by (Claude|Codex|Antigravity|OpenCode) session (\S+)\s*(?:\n|$)/;
+const LAST_PART = /\n\n(?:Reply to \S+ · )?Message ID [\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?: · Kind [\w-]+)?(?:\n(?:To reply, use send_to_session|If the tool is unavailable|Start ID |Reply in plain text\.)[^\n]*)*(?=\n|$)/gi;
+
+/** Who sent a prompt in a transcript, as `<agent>:<id>`, and what they wrote, when it is a message of another session. */
+export function sessionMessage(prompt: string): { from: string; body: string } | undefined {
+  const [line, name, id] = FIRST_LINE.exec(prompt) ?? [], agent = name?.toLowerCase();
+  if (!line || !(agent === "opencode" ? isConversationId("opencode", id) : UUID.test(id!))) return;
+  // The last one, because a message can quote another.
+  const last = [...prompt.matchAll(LAST_PART)].at(-1);
+  return { from: `${agent}:${id}`, body: (last ? prompt.slice(line.length, Math.max(last.index, line.length)) + prompt.slice(last.index + last[0].length) : prompt.slice(line.length)).trim() };
+}
+/** Whether a prompt in a transcript is a message of another session, and so not the user's own. */
+export const fromSession = (prompt: string) => !!sessionMessage(prompt);
+/** How many messages of other sessions begin in a text, sent through the mailbox or by Claude Code itself: also after other
+    words, as when several prompts came as one. In a title (`oneLine`), which is such a text on one line, they can begin
+    anywhere. */
+export const sessionMessagesIn = (text: string, oneLine = false) =>
+  (text.match(oneLine ? /\bSent by (?:Claude|Codex|Antigravity|OpenCode) session \S|\bAnother \w+(?: \w+)? session sent a message/g
+    : /^[^\S\n]*(?:Sent by (?:Claude|Codex|Antigravity|OpenCode) session \S|Another \w+(?: \w+)? session sent a message)/gm) ?? []).length;
 
 /** A watch's start: it calls its `onChange` on a change and gives its stop, or nothing to stop. */
 type Start = () => Promise<(() => void) | undefined> | (() => void) | undefined;

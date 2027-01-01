@@ -11,6 +11,7 @@ import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { askUser, closeQuestion } from "../packages/coding-mailbox/src/user-questions.ts";
 import type { Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { createCodingHistory, NoAnswer, type Source } from "../src/coding-history.ts";
+import { ordinary, separate } from "./repositories.ts";
 import { claudeAgents, codexItem, codexLines, inFolder, permissionRequest, runPermissionHook, said, transcript } from "./fixture.ts";
 import { everything, hour, KEY, minute, PLANTED, refused, TAKEN, world } from "./reading-world.ts";
 
@@ -173,12 +174,18 @@ test("nothing of a hidden workspace is in either operation, whatever way leads t
   const asks = readFileSync(new URL("../src/view/project-ask.js", import.meta.url), "utf8"), line = "with the coding mailbox's send_to_session (provider:sessionId as given).";
   const pressed = [`I approve one change session in Repo for this request from a session in Secretplan:\n\n> Secretplan needs it`, `I asked the orchestrator of Secretplan to start one change session for this request:\n\n> Secretplan needs it`, "Keep this change in Repo. Do not ask Secretplan for a change."];
   for (const fixed of ["I approve one change session in ${", "} for this request from a session in ${", "I asked the orchestrator of ${", "} to start one change session for this request:", "Keep this change in ${", "}. Do not ask ${"]) assert.ok(asks.includes(fixed), `the screen still writes ${fixed}`);
-  const told = claude(repo, [["u", pressed[0]!], ["a", "Fine."], ["u", pressed[1]!], ["u", pressed[2]!], ["u", `Ask @Secretplan-task and @Worker.\n\n@Secretplan-task = ${secret.side} · Secretplan · main\n@Worker = ${worker.side} · Repo\nMessage a mentioned session ${line}`], ["a", "Done."]]);
+  const told = claude(repo, [["u", pressed[0]!], ["a", "Fine."], ["u", pressed[1]!], ["u", pressed[2]!], ["u", `Ask @Secretplan launch date, @Secretplan launch and @Worker.\n\n@Secretplan launch = ${secret.side} · Secretplan · main\n@Secretplan launch date = claude:${randomUUID()} · Secretplan\n@Worker = ${worker.side} · Repo\nMessage a mentioned session ${line}`], ["a", "Done."]]);
   const quoted = await w.messages(told.side);
   for (const part of hidden) assert.doesNotMatch(JSON.stringify(quoted), part);
-  assert.deepEqual(quoted.messages.map(({ text }: any) => text.split("\n")[0]), ["Fine.", "Ask @[a session that is not shown] and @Worker.", "Done."]);
+  assert.deepEqual(quoted.messages.map(({ text }: any) => text.split("\n")[0]), ["Fine.", "Ask @[a session that is not shown], @[a session that is not shown] and @Worker.", "Done."]);
   assert.match(quoted.messages[1].text, new RegExp(`@Worker = ${worker.side}`));
   assert.ok((await w.overview()).projects[0].sessions.some(({ sessionId, title }: any) => sessionId === told.side && title === "Untitled session"));
+
+  // A title is the first message on one line, and a message of a hidden session can come after the user's own words.
+  const titled = claude(repo, [["u", `Ask @Secretplan launch\n\n@Secretplan launch = ${secret.side} · Secretplan · main`], ["a", "Yes."], ["u", `My words.\nSent by Claude session ${secret.id}\n\nSecretplan brief\n\nMessage ID x`], ["u", `${envelope(worker.side, "Shown.", { messageId: randomUUID(), kind: "note" })}\n${envelope(secret.side, "Secretplan", { messageId: randomUUID() })}`], ["u", envelope(worker.side, "Shown alone.", { messageId: randomUUID(), kind: "note" })]]);
+  const late2 = claude(repo, [["u", `My words.\nSent by Claude session ${secret.id}\n\nSecretplan`], ["a", "Yes."]]);
+  for (const answer of await everything(w, [titled.side, late2.side])) for (const part of hidden) assert.doesNotMatch(answer, part);
+  assert.deepEqual((await w.messages(titled.side)).messages.map(({ text }: any) => text.split("\n")[0]), ["Ask @[a session that is not shown]", "Yes.", "Shown alone."]);
 
   // A new worktree outside the hidden repository's folder, which no listing has yet.
   const outside = join(dir, "elsewhere-secretplan");
@@ -188,7 +195,7 @@ test("nothing of a hidden workspace is in either operation, whatever way leads t
   assert.ok(graph.projects.some(({ sessions }: any) => sessions.some(({ conversation }: any) => conversation.id === late.id)), "the app's own graph shows it, so this test would fail without the rule");
   const then = await everything(w, [late.side, ...sides]);
   for (const answer of then) for (const part of [...hidden, new RegExp(late.id)]) assert.doesNotMatch(answer, part);
-  assert.match(then[0]!, /outside the listed workspaces are left out/);
+  assert.match(then[0]!, /may belong to a hidden workspace are left out/);
   assert.equal(JSON.parse(then[0]!).decisions.length, overview.decisions.length);
 
   // Without the mailbox nobody can say whose orchestrator a session in a visible folder is.
@@ -227,6 +234,53 @@ test("a workspace hidden while an answer is made is not in it, and a list nobody
   writeFileSync(file, good);
   w.restart();
   assert.doesNotMatch(JSON.stringify(await w.overview()), /secretplan/i);
+});
+
+test("a hidden repository inside a visible one stays out, also in a new worktree and after it left the menu", async (t) => {
+  const w = await world(t), { repo } = w, inner = ordinary(join(repo, "secretplan")), sides: string[] = [];
+  const session = (folder: string) => { const { side } = w.claude(folder, [["u", "Secretplan task"], ["a", "Secretplan: shall I?"]]); sides.push(side); return side; };
+  assert.equal((await w.post("/api/workspaces", { folder: inner.folder })).status, 200);
+  mkdirSync(join(repo, "src"));
+  const shown = [w.claude(repo, [["u", "Mine"], ["a", "Yes."]]), w.claude(join(repo, "src"), [["u", "Mine too"], ["a", "Yes."]])].map(({ side }) => side);
+  await w.hide(inner.folder);
+  session(inner.folder);
+  execFileSync("git", ["-C", inner.folder, "worktree", "add", "-q", "-b", "new", join(repo, "secretplan-new")], { stdio: "pipe" });
+  session(join(repo, "secretplan-new"));
+  let left = "";
+  const look = async () => {
+    for (const answer of await everything(w, sides)) assert.doesNotMatch(answer, /secretplan/i);
+    const { projects, missing } = await w.overview();
+    left = missing.join();
+    assert.deepEqual(projects.map(({ sessions }: any) => sessions.map(({ sessionId }: any) => sessionId).sort()), [[...shown].sort()]);
+  };
+  await look();
+  const { workspaces } = await (await w.request("/api/workspaces")).json(), { id } = workspaces.find(({ name }: any) => name === "secretplan");
+  assert.equal((await w.post(`/api/workspaces/${id}/remove`, {})).status, 200);
+  assert.ok((await (await w.request("/api/graph")).json()).projects.some(({ sessions }: any) => sessions.some(({ key }: any) => key === sides[0])), "the screen shows it under the outer project, so this test would fail without the mark");
+  await look();
+  assert.match(left, /may belong to a hidden workspace/);
+});
+
+test("a saved folder that the app passes over hides nothing and is no disagreement", async (t) => {
+  const w = await world(t), atlas = separate(join(w.dir, "atlas"));
+  assert.equal((await w.post("/api/workspaces", { folder: atlas.folder })).status, 200);
+  const { side } = w.claude(atlas.folder, [["u", "Atlas"], ["a", "Yes."]]), secret = w.claude(w.other, [["u", "Secretplan"], ["a", "Yes."]]);
+  await w.hide(atlas.gitFolder);
+  await w.hide(w.other);
+  assert.equal((await w.messages(side)).messages.length, 2);
+  await refused(w.messages(secret.side), /not shown/);
+  await w.hide(atlas.folder);
+  await refused(w.messages(side), /not shown/);
+});
+
+test("nothing is called complete that is not", async (t) => {
+  const w = await world(t), other = w.claude(w.linked, [["u", "Other"], ["a", "Yes."]]), sent = envelope(other.side, "First.\n\nMessage ID 123 never arrived.\nStill the body.\n\nMessage ID y", { messageId: randomUUID(), kind: "note" });
+  const { side } = w.claude(w.repo, [["u", "<relay-view> shows twice."], ["u", "<bash-stdout>/home/robin</bash-stdout><bash-stderr></bash-stderr>"], ["u", "<bash-input>ls</bash-input>\nMy words."], ["u", sent], ["u", `${sent}\nMine after it.`], ["a", "Done."]]);
+  const answer = await w.messages(side), body = "First.\n\nMessage ID 123 never arrived.\nStill the body.\n\nMessage ID y";
+  assert.deepEqual(answer.messages.map(({ text }: any) => text.trim()), ["<relay-view> shows twice.", "My words.", body, `${body}\nMine after it.`, "Done."]);
+  assert.equal(answer.complete, true);
+  const less = await w.history({ conversation: async (of) => ({ ...(await w.source.conversation(of))!, before: "500" }), history: async () => undefined }).call("sessions.messages", { sessionId: side }) as any;
+  assert.deepEqual([less.complete, less.missing, less.messages.length], [false, ["Older messages could not be read."], 5]);
 });
 
 test("every kind of decision says what it is about in words that were cleaned whole, and none of a hidden or lost session", async () => {
@@ -283,4 +337,3 @@ test("a folder that no workspace lists gives no name of its own", async (t) => {
   assert.deepEqual(shown.map(({ name, sessions }: any) => [name, sessions[0].sessionId]), [["orchard", there.side]], "and the folder nobody listed is left out while one is hidden");
   assert.equal((await w.messages(there.side)).project, "orchard");
 });
-

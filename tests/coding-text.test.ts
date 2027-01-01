@@ -8,12 +8,12 @@ import { cleaned } from "../src/coding-text.ts";
 const k = (...parts: string[]) => parts.join("");
 
 /** Each text with what of it must be gone, and what must stay. */
-function check(rows: [text: string, gone: string[], stays?: string[]][]) {
+function check(rows: [text: string, gone: string[], stays?: string[]][], isCut?: () => boolean) {
   for (const [text, gone, stays = []] of rows) {
-    const answer = cleaned(text);
+    const answer = cleaned(text, isCut);
     for (const part of gone) assert.ok(!answer.toLowerCase().includes(part.toLowerCase()), `${JSON.stringify(text)} still has ${part}: ${JSON.stringify(answer)}`);
     for (const part of stays) assert.ok(answer.includes(part), `${JSON.stringify(text)} lost ${part}: ${JSON.stringify(answer)}`);
-    assert.equal(cleaned(answer), answer, `cleaning ${JSON.stringify(text)} twice changes it`);
+    assert.equal(cleaned(answer, isCut), answer, `cleaning ${JSON.stringify(text)} twice changes it`);
   }
 }
 
@@ -79,7 +79,7 @@ test("a recognisable key goes", () => {
   check([
     [`Authorization: Bearer ${body}`, [body]], [`-H 'Authorization: Basic cm9iaW46cHcxMg=='`, ["cm9iaW4"]], ["Bearer abcdefghijklmnopqrst", ["abcdefgh"]],
     ["password=hunter2 and PASSWD: hunter3", ["hunter2", "hunter3"], ["password=", "and"]],
-    ["{\"password\": \"my pass word\", \"x\": 1}", ["my pass", "word\","], ["\"x\": 1"]],
+    ["{\"password\": \"my pass word\", \"x\": 1}", ["my pass", "word\","], ["\"x\":1"]],
     ["{\\\"api_key\\\":\\\"abc12\\\",\\\"x\\\":1}", ["abc12"], ["x"]],
     ["MY_API_KEY=abc DB_PASSWORD='d e f' client-secret: xyz1", ["abc", "d e f", "xyz1"]],
     ["login --password hunter2 --token abc12 -v", ["hunter2", "abc12"], ["-v"]],
@@ -116,7 +116,6 @@ test("a private address inside a public link goes, and a link in a link is looke
 test("a sign-in on a machine goes, and a package's version stays", () => check([
   ["ssh -i key robin@devbox uptime; ssh -p 22 -i ~/.ssh/id robin@devbox; ssh robin@box.example.com", ["robin", "devbox", "box.example"], ["uptime"]],
   ["npm i foo@latest hono@4.13.18 and bob@example.com", [], ["npm i foo@latest hono@4.13.18 and bob@example.com"]],
-  ["open http://nas.loc", ["nas"]],
 ]));
 
 test("a path goes in quotes with other marks in it, after letters of other scripts, and as git or a relative climb writes it", () => check([
@@ -127,10 +126,61 @@ test("a path goes in quotes with other marks in it, after letters of other scrip
   ["../../data/x and ../src/y", [], ["../../data/x and ../src/y"]],
 ]));
 
-test("what an earlier cut left of a key or an address at the end of a text goes too", () => check([
+test("colour codes and typed escapes hide nothing, and what is left keeps its spelling", () => {
+  const key = k("gh", "p_Ab3dEf6hIj9kLmN0pQrStUv"), gone = ["robin", "10.9", "hunter2", "Ab3d"];
+  check([
+    ...["\x1b[35m\x1b[K/home/robin/x.ts\x1b[m\x1b[K:3", "\x1b[K10.9.8.7 up", "\x1b[1mpassword\x1b[0m: hunter2", `${key.slice(0, 9)}\x1b[0m${key.slice(9)}`, "/home/\x1b[1m\x1b[31mrobin\x1b[0m/x", "/ho\x1b[1mme/robin/x", "a\x1b[32m/srv/robin", "\x1b(B/home/robin", "\x1b]8;;file:///home/robin/x\x07link\x1b]8;;\x07",
+      "cat x \\u003e/home/robin/x", `a\\u0026${key}`, "\\u002210.9.8.7\\u0022", "password\\u003dhunter2", "host\\u003d10.9.8.7", ...["\\033", "\\x1b", "\\e", "\\u001b"].flatMap((esc) => [`${esc}[32m/home/robin/x`, `${esc}[32m${key}`, `${esc}[32m10.9.8.7`]),
+      "&#47;home&#x2f;robin", "password%3Dhunter2", key.replace("_", "\\_"), "／home／robin／x", "１０.9.8.7", ...["\u034f", "\u061c", "\u180e", "\ufe0f"].map((mark) => `/ho${mark}me/robin and ${key.slice(0, 9)}${mark}${key.slice(9)}`)].map((text): [string, string[]] => [text, gone]),
+    ["printf '\\033[32mok\\n' > /home/robin/x", gone, ["printf '\\033[32mok\\n' > [path]"]],
+    ["grep '\\bfoo\\.ts\\b' a%20b \\u003c", [], ["grep '\\bfoo\\.ts\\b' a%20b \\u003c"]],
+  ]);
+});
+
+test("JSON is cleaned by its values, and the next command stays", () => {
+  const command = (text: string) => JSON.parse(cleaned(`Bash\n${JSON.stringify({ command: text }, null, 2)}`).slice(5)).command;
+  assert.equal(command("cd /srv/acme\nrm -rf build"), "cd [path]\nrm -rf build");
+  assert.equal(command("cat /srv/acme/x\ngit push --force origin main"), "cat [path]\ngit push --force origin main");
+  assert.equal(command("export TOKEN=abc\nrm -rf build"), "export TOKEN=[key]\nrm -rf build");
+  assert.equal(command("/srv/acme/run --all && rm -rf build"), "[path] --all && rm -rf build");
+  assert.equal(command("bash -c \"/srv/acme/run.sh && rm -rf build\""), "bash -c \"[path] && rm -rf build\"");
+  assert.equal(command("curl -d \"{\\\"password\\\":\\\"hunter2\\\"}\" https://example.com"), "curl -d \"{\\\"password\\\":\\\"[key]\\\"}\" https://example.com");
+  // Cut off, it is no JSON any more.
+  for (const [text, clean] of [["cd /srv/acme\nrm -rf build", "cd [path]\\nrm -rf build"], ["type C:\\Users\\robin\\x\nrm -rf build", "type [path]\\nrm -rf build"]] as const) assert.equal(cleaned(JSON.stringify({ command: text }).slice(0, -1)), `{"command":"${clean}"`);
+  const value = { password: "hunter2", list: { tokens: ["hunter2"] }, env: [{ name: "DB_PASSWORD", value: "hunter2" }], deep: JSON.stringify({ a: JSON.stringify({ secret: "hunter2" }) }), cwd: "/srv/acme/My Files", "/home/robin": 1, n: 5, type: "string" };
+  const answer = cleaned(JSON.stringify(value));
+  assert.doesNotMatch(answer, /hunter2|acme|Files|robin/);
+  assert.match(answer, /"n":5,"type":"string"/);
+  const same = "{ \"a\":  [1, 2.0] }";
+  assert.equal(cleaned(same), same);
+});
+
+test("more secrets with a name, options of commands, and keys by their beginning or their look", () => {
+  const body = "Ab3dEf6hIj9kLmN0pQrStUvWxYz12345";
+  check([
+    ...["API key: hunter2", "| API key | hunter2 |", "| name | password |\n|---|---|\n| bob | hunter2 |", "AWS Secret Access Key: hunter2", "PASS=hunter2", "pass: hunter2", "password1=hunter2", "passwords: hunter2", "AUTH_KEY=hunter2", "ENCRYPTION_KEY=hunter2",
+      "--db-password hunter2", "--client-secret hunter2", "--access-token hunter2", "curl -u robin:hunter2 https://example.com", "sshpass -p hunter2 ssh x", "mysql -u root -phunter2", "<password>hunter2</password>", "password: [\"hunter2\"]", "password = \"\"\"hunter2\"\"\"", "Cookie: a=\"hunter2\"; b=hunter2",
+      "password%3Dhunter2", "- name: DB_PASSWORD\n  value: hunter2", "password: |\n  one\n  hunter2\nafter", "Authorization: hunter2", "Authorization: Token hunter2", "https://example.com/x?sig=hunter2&X-Amz-Signature=hunter2"].map((text): [string, string[]] => [text, ["hunter2"]]),
+    ...[["GOC", "SPX-"], ["gs", "k_"], ["xa", "i-"], ["hv", "s."], ["fig", "d_"], ["lin_", "api_"], ["nt", "n_"], ["gl", "rt-"], ["AT", "ATT3x"], ["sb_", "secret_"], ["nv", "api-"], ["PM", "AK-"], ["https://hooks.slack.com/", "services/T0/B0/"], ["https://discord.com/", "api/webhooks/1/"], ["unknown", "_"]]
+      .map((parts): [string, string[]] => [`x ${k(...parts, body)} y`, [body]]),
+    ...["see 8d269751234567890abcdef1234567890abcdef1 and c1000001-0000-4000-8000-000000000001", `opencode:ses_0123456789ab${"Ab3dEf6hIj9kLm"}`, "createCodingHistoryForTwoProjects2And3Sessions4", "bug report 2026-12-29T08-05-40-918Z-2a654ca4"].map((text): [string, string[], string[]] => [text, [], [text]]),
+  ]);
+});
+
+test("a path in a file's link, with backslashes and as Claude Code names it, and an address in any company", () => check([
+  ["file:///home/robin/app/(group)/x.tsx cd ~\\robin $env:HOME\\robin .claude/projects/-data-robin-x/a.jsonl https://example.com/open/%2Fhome%2Frobin%2Facme https://example.com/x%2Fhome%2Frobin", ["robin", "group"], ["https://example.com/open/"]],
+  ["_10.9.8.7_ _nas.local_ addr:fd7a:115c::5 ip-10-0-0-5 büro.local", ["10.9", "nas", "fd7a", "10-0", "büro"]],
+  ["version 10.0.0 in ./home/x and 192.168.1.x", [], ["version 10.0.0 in ./home/x and 192.168.1.x"]],
+]));
+
+test("an ordinary sentence keeps its words", () => check(["The cookie = session only. Shall I delete the production database?", "set-cookie: is missing. Shall I?", "Authorization: do you want roles or scopes?", "Authorization: see docs/auth.md, then decide.", "We now run npm 10.2.1.",
+  "Which sign-in: password | token | passkey?", "Basic internationalization works", "a – b — c… and 50%de"].map((text): [string, string[], string[]] => [text, [], [text]])));
+
+test("in a text that was cut, what is left of a key or an address at its end goes too", () => check([
   [k("the key sk", "-pro"), ["sk-pro"]], [k("the key gh", "p_Ab3…"), ["Ab3"]], [k("key AK", "IAAB"), ["AB"]],
   ["open 192.168.4", ["192.168"]], ["open http://192.168", ["192.168"]], ["open 10.1.2.", ["10.1"]], ["at box.tail1a2b.ts.n", ["tail1a2b"]], ["at fd7a:115c", ["115c"]], ["password=hun", ["hun"]],
-]));
+  ["open http://nas.loc", ["nas"]],
+], () => true));
 
 test("every text in a value is cleaned, its other parts are as they were, and control characters go", () => {
   const value = { a: ["/home/robin/x", { b: { c: "10.1.2.3" } }], n: 5, yes: true, none: null, id: "claude:c1000001-0000-4000-8000-000000000001", "new field": "~/x/y" };
@@ -140,7 +190,7 @@ test("every text in a value is cleaned, its other parts are as they were, and co
 });
 
 test("a long text is cleaned in a short time", () => {
-  for (const part of ["a", "/", "a/", "-", "a.", "@", "%2F", "sk-", "password", "1.", ":", "\\", "\"/a/", "http://", "~", "(", "ey", "[", " ", "-1 ", "-1 -2 ", "-a ", "password_", "password ", "--token ", "-----BEGIN ", "-----BEGIN PRIVATE KEY-----", "ssh ", "ssh a@", "\"password\": \"", "a@", "a.local", "https://a.b/?", "\\n", "../", "'/a/", "password: str ", "=", "|"]) {
+  for (const part of ["a", "/", "a/", "-", "a.", "@", "%2F", "sk-", "password", "1.", ":", "\\", "\"/a/", "http://", "~", "(", "ey", "[", " ", "-1 ", "-1 -2 ", "-a ", "password_", "password ", "--token ", "-----BEGIN ", "-----BEGIN PRIVATE KEY-----", "ssh ", "ssh a@", "\"password\": \"", "a@", "a.local", "https://a.b/?", "\\n", "../", "'/a/", "password: str ", "=", "|", "http://a.b/", "1a.tail1a", "\\u003e", "\x1b[1m", "{\"a\":", "| a ", "password|"]) {
     const began = performance.now();
     cleaned(part.repeat(Math.ceil(100_000 / part.length)));
     assert.ok(performance.now() - began < 2_000, `${JSON.stringify(part)} took ${Math.round(performance.now() - began)} ms`);

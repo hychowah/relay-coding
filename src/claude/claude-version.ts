@@ -13,7 +13,7 @@ let versionRead: { command: string; checkedAt: number; version: Promise<string |
  * Claude Code's version, such as "2.1.333", or nothing when it cannot be read. One read is shared for up to a minute
  * across transcript updates; `fresh` reads again.
  */
-export function claudeVersion(command: string, fresh = false): Promise<string | undefined> {
+function claudeVersion(command: string, fresh = false): Promise<string | undefined> {
   if (!versionRead || fresh || versionRead.command !== command || Date.now() - versionRead.checkedAt > 60_000) {
     const version = run(command, ["--version"], { timeout: 5_000, maxBuffer: 4096 })
       .then(({ stdout }) => /^(\d{1,4}\.\d{1,4}\.\d{1,6})(?: \(Claude Code\))?$/.exec(stdout.trim())?.[1], () => undefined);

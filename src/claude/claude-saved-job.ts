@@ -1,5 +1,5 @@
 // What this app reads of Claude Code's saved background jobs (`jobs/<short id>/state.json`), each reached only through a
-// checked conversation id: the model and effort a job restarts with, and whether it holds given launch flags.
+// checked conversation id: the model and effort a job restarts with, and whether it was started without tools.
 import { claudeModelId } from "./claude.ts";
 import { claudeConfig } from "./claude-config.ts";
 import { versionGate } from "./claude-version.ts";
@@ -53,11 +53,17 @@ export async function savedSelections(claudePath: string, id: string): Promise<S
   } catch { /* Unavailable job metadata must not prevent reading the conversation. */ }
 }
 
-/** Whether the conversation's saved job holds the flags `holds` looks for, which a resume starts it with again. Throws when
-    the job cannot be read. The caller checks the version (claude-sealed.ts). */
-export async function holdsFlags(id: string, holds: (flags: string[]) => boolean): Promise<boolean> {
-  const flags = (await matchedJob(id))?.respawnFlags;
-  return Array.isArray(flags) && flags.every((flag) => typeof flag === "string") && holds(flags);
+/** Whether the conversation's saved job shows that it was started without tools, as the page assistant's were while this app
+    had one: every tool denied, no hooks and no MCP server. A job that cannot be read shows nothing. */
+export async function startedWithoutTools(id: string): Promise<boolean> {
+  const flags: unknown = (await matchedJob(id).catch(() => undefined))?.respawnFlags;
+  if (!Array.isArray(flags) || !flags.every((flag) => typeof flag === "string")) return false;
+  const settings = flags.flatMap((flag, index) => {
+    if (flag !== "--settings") return [];
+    try { return [JSON.parse(flags[index + 1]!)]; } catch { return [undefined]; }
+  });
+  return flags.includes("--strict-mcp-config") && !flags.some((flag) => flag.startsWith("--mcp-config") || flag.startsWith("--settings="))
+    && settings.length === 1 && settings[0]?.disableAllHooks === true && !!settings[0].permissions?.deny?.includes?.("*");
 }
 
 // As Claude Code's restart reader takes them: `--model` and `--effort` with `=value` or the next token, the last one

@@ -85,12 +85,10 @@ what the next one must know, starts a new session with that, and stops the old o
 ## What happens without your click
 
 The app starts, messages, answers, resumes or stops a session only when you press the button for it on its screen. One
-press on **Hand over** covers all steps of that handover, unless one fails. There are three exceptions, and each is
+press on **Hand over** covers all steps of that handover, unless one fails. There are two exceptions, and each is
 off until you set it up:
 
 - **Automatic handover**, for one project, when its orchestrator's context is 80% full.
-- **The assistant**, a session without tools that reads your sessions, explains what needs you in plain words and
-  finds what you may have missed. You can ask it about your sessions. Its words go to a session only when you press them.
 - **Another app of yours** that you name for one workspace. It may start sessions there and stop the ones it started.
 
 Relay's own agent can list your repositories, save a draft and read its status. Inside Relay it can also get a picture

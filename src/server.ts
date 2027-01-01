@@ -12,7 +12,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountUsage, codexWeeklyUsage } from "./usage.ts";
 import { readScreenFiles } from "./screen-files.ts";
-import { ASSISTANT, assistantFolder } from "./assistant-folder.ts";
+import { assistantFolder } from "./assistant-folder.ts";
 import type { AgentConversations } from "./agent-conversations.ts";
 import { Unreadable } from "./agent-shared.ts";
 import * as claudeCode from "./claude/claude.ts";
@@ -21,7 +21,7 @@ import type { ResumeRule } from "./claude/claude-delivery.ts";
 import { ATTACHMENT_LIMITS, isMedia, attachmentRoot as agentAttachmentRoot, keepAttachmentsPruned } from "./attachments.ts";
 import { createClaudeConversations, PICKER_MODELS } from "./claude/claude-conversations.ts";
 import { createCodex, sharedRuntime, TITLE_PROMPT, DEFAULT_MODE as CODEX_DEFAULT_MODE, isPermissionMode as isCodexMode, MODE_CHOICES as CODEX_MODE_CHOICES, PERMISSION_MODES as CODEX_MODES, type PermissionMode as CodexMode } from "./codex/codex.ts";
-import { createCodexConversations, ranPrivately } from "./codex/codex-conversations.ts";
+import { createCodexConversations } from "./codex/codex-conversations.ts";
 import { createCodexes, type Codexes } from "./codex/codex-remote.ts";
 import { createAntigravityAcp, DEFAULT_MODE as AGY_DEFAULT_MODE, isMode as isAgyMode, MODE_CHOICES as AGY_MODE_CHOICES, MODES as AGY_MODES, type AntigravityAcp, type Mode as AgyMode, type SettingsChange as AgySettingsChange } from "./antigravity/antigravity-acp.ts";
 import { createAntigravityConversations } from "./antigravity/antigravity-conversations.ts";
@@ -37,15 +37,12 @@ import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, AssistantStore, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, GraphPlaces, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, GraphPlaces, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
 import { openTerminal, type Terminal, type TerminalLaunch } from "./terminal.ts";
-import { isSide, mailboxLog, roleSide, type Side } from "./mailbox-log.ts";
-import { ASSISTANT_AGENTS, createAssistant, MINUTES } from "./assistant.ts";
-import { createAssistantFacts } from "./assistant-facts.ts";
-import { QUESTION } from "./assistant-talk.ts";
+import { isSide, mailboxLog, type Side } from "./mailbox-log.ts";
 import { createDecisions, type Refusal } from "./decisions.ts";
 import { createForYou } from "./for-you.ts";
 import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
@@ -57,7 +54,7 @@ import { WHY_NOT, createSessionGraph, type Instead } from "./session-graph.ts";
 import { asksIn } from "./session-asks.ts";
 import { damageNote } from "./saved-record.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
-import { groupOf, hiddenIn, placeIn } from "./workspaces/places.ts";
+import { groupOf, placeIn } from "./workspaces/places.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
 import { projectIn, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
@@ -156,7 +153,7 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
   const hostOf = (target: Target) => target.device ? remote.host(target.device)! : here;
   // A device that cannot be reached answers with its own reason and how it stands now.
   const unreachable = (error: unknown) => error instanceof DeviceUnavailable ? { error: `${error.message}.`, device: remote.view(error.device) } : undefined;
-  const attachmentRoot = agentAttachmentRoot(dataDir, "claude"), assistantDir = assistantFolder(dataDir);
+  const attachmentRoot = agentAttachmentRoot(dataDir, "claude"), oldAssistant = assistantFolder(dataDir);
   // Drafts and Relay operations use only the configured targets; the screen's workspaces add the user's folders.
   const findTarget = (id: string) => targets.find((target) => target.id === id);
   const workspaces = createWorkspaces({ targets, folders, hostOf });
@@ -462,12 +459,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
 
   const dismissed = new DismissedQuestions(dataDir), dismissedFollowUps = new DismissedFollowUps(dataDir), graphChoices = new GraphChoices(dataDir), cleanup = new SessionCleanup(dataDir);
   const replyQuestions = createReplyQuestions({ dismissed, cleanup, closed: graphChoices, pins });
-  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, replyQuestions, new ClaudeAsked(dataDir), claudePermissions, assistantDir, (id) => reopen("claude", id));
+  const claudeConversations = createClaudeConversations(claudePath, attachmentRoot, replyQuestions, new ClaudeAsked(dataDir), claudePermissions, oldAssistant, (id) => reopen("claude", id));
   // The workspace's own Codex mode, which a conversation whose rollout records no settings loads in.
   const codexConversations = createCodexConversations(codex, dismissedFollowUps, dismissed, replyQuestions, async (folder) => {
     const mode = await workspaces.permissionModeFor(folder);
     return isCodexMode(mode) ? mode : undefined;
-  }, codex.place, codexTitles);
+  }, codex.place, codexTitles, oldAssistant);
   // The workspace's own mode, as its target records it; the driver's `next` decides what a conversation with no
   // recorded mode sends in.
   const antigravityConversations = createAntigravityConversations(antigravityRoot, antigravity, antigravityModels, replyQuestions, workspaces.permissionModeFor);
@@ -544,14 +541,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       const { trees, sessionFolders } = await workspaces.listNow(target, rowsOnly);
       const branches = new Map(sessionFolders.map((folder) =>
         [folder, treeOf(trees, folder)?.branch || lastName(treeOf(trees, folder)?.folder ?? folder)]));
-      // The page assistant's sessions show in the workspace that holds this app's data folder.
-      const around = trees.filter(({ folder }) => assistantDir.startsWith(`${folder}/`)).sort((a, b) => b.folder.length - a.folder.length)[0];
-      if (around) branches.set(assistantDir, around.branch || lastName(around.folder));
       const sessionRows = async () => {
         const { rows, finished, days, activity, workspaceOrder, warning } = await sessionList.sidebar((folder) => branches.has(folder));
         // `branch` only for a worktree on a branch: a mention's reference names no folder (mentions.js).
         const branchOf = (folder: string) => treeOf(trees, folder)?.branch;
-        const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: (row.assistant ? around : treeOf(trees, row.folder))?.folder ?? row.folder,
+        const inTree = (row: typeof rows[number]) => ({ ...listed(row), worktree: branches.get(row.folder), worktreeFolder: treeOf(trees, row.folder)?.folder ?? row.folder,
           ...(branchOf(row.folder) ? { branch: branchOf(row.folder) } : {}) });
         return { sessions: rows.map(inTree), ...(finished.length ? { finished: finished.map(inTree) } : {}),
           ...(days ? { cleanupDays: days } : {}), activity, workspaceOrder,
@@ -699,7 +693,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const sessionList = createSessionList(agents, pins, names, cleanup, async (folders) => {
     await workspaces.relistFor(folders);
     return (await workspaces.listed()).map(({ target, sessionFolders }) => ({ id: target.id, folders: sessionFolders }));
-  }, assistantDir);
+  });
   const sideOf = ({ agent, id }: { agent: Agent; id: string }): Side => `${agent}:${id}`;
   const conversationOf = (side: string) => { const [agent, id] = side.split(":"); return { agent: agent as Agent, id }; };
   // The graph of all running projects (session-graph.ts), over the same conversations and the coding mailbox, which
@@ -717,7 +711,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const asks = createProjectAsks({ store: new ProjectAsks(dataDir), mailbox, projects: async () => (await workspaces.places()).projects, queued: (side, requestId) => inQueue(conversationOf(side), requestId),
     // Antigravity and OpenCode decide by the request whether its first try may still arrive.
     sameRequest: (side) => ["antigravity", "opencode"].includes(conversationOf(side).agent) });
-  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden, placed: graphPlaces, found: async () => forYou.unanswered((await assistant.notes()).found),
+  const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden, placed: graphPlaces,
     places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
   const setNotWaiting = ({ agent, id }: { agent: Agent; id: string }, asked: string) => { dismissed.set(agent, id, asked); void orchestrators.check(); };
   /** The same once another session got the answer, which stands whether or not this can be saved. */
@@ -727,15 +721,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     undelivered: () => opencodeConversations.undelivered().map(({ id, title, queued, ...rest }) => ({ ...rest, session: sideOf({ agent: "opencode", id }), title: names.get("opencode", id) ?? title,
       queued: queued.map(({ messageId, from, text }) => ({ requestId: messageId, from: from as Side, text })) })),
     notWaiting: setNotWaiting, answered: setAsideAfter,
-    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"),
-    notes: () => assistant.notes(), settle: (matters) => assistant.settle(matters) });
+    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss") });
   // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
-  // The assistant's own chat, or an earlier one, is not where they left off.
-  let noted = Promise.resolve(); // in the order the user went to them
-  const isAssistants = async ({ agent, id }: { agent: Agent; id: string }) => agent === "claude" ? claudeConversations.isAssistant(id) : agent === "codex" && await ranPrivately(id) === "assistant";
-  const userAt = (conversation: { agent: Agent; id: string }) =>
-    noted = noted.then(async () => { if (!await isAssistants(conversation).catch(() => false)) visits.at(conversation); }).catch(() => {});
-  const assistantWatchers = new Set<() => void>(); // each update stream's
   const visits = createVisits({ store: new VisitStore(dataDir), look: ({ agent, id }) => agents[agent].now(id), happened: graph.happened });
   app.get("/api/graph", async (c) => {
     try { return c.json(await forYou.read()); }
@@ -880,7 +867,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const place = placeIn(await workspaces.listed(), listed.folder), where = pathOf(listed.folder), files = mailbox.files(`${agent}:${id}`);
     // The agent's own fields first, so one named like a field below does not replace it.
     return c.json({ session: { ...page.own, ...page.waits,
-      replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || (listed.folder === assistantDir ? ASSISTANT : listed.title) || lastName(listed.folder),
+      replyRevision: listed.replyRevision, conversation: { agent, id }, title: names.get(agent, id) || listed.title || lastName(listed.folder),
       agent, agentName: agentNames[agent], ...(agent === "opencode" ? {} : { attachmentLimits: ATTACHMENT_LIMITS }),
       folder: where.folder, ...(where.device !== LOCAL_DEVICE ? { device: remote.view(where.device) } : {}), branch: place?.branch || "", ...(place ? { worktree: place.worktree, targetId: place.target.id, ...(place.hasGit === false ? { hasGit: false } : {}) } : {}),
       startedAt: listed.startedAt, status: listed.activity.status, ...(listed.activity.asking ? { asking: true } : {}), ...(listed.activity.held ? { held: true } : {}),
@@ -947,7 +934,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // One update stream per shown screen, so HTTP/1.1's six connections per host stay free for the screens' requests.
   // It opens with {type: "ready", streamId}, then carries `conversation-changed` for the conversation the screen
-  // follows, `graph-changed` after the mailbox or the page assistant changed, for a screen that shows the graph, and `away` with the id of an
+  // follows, `graph-changed` after the mailbox changed, for a screen that shows the graph, and `away` with the id of an
   // absence whose recap no screen has opened yet. A screen reads again what it shows on `ready` (unless its first reads are still being answered).
   type Followed = { agent: Agent; id: string };
   const updateStreams = new Map<string, (conversation: Followed | undefined, graph: boolean) => Promise<unknown>>();
@@ -963,8 +950,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     let pending: NodeJS.Timeout | undefined, showsGraph = false;
     const graphChanged = () => { pending ??= setTimeout(() => { pending = undefined; void send({ type: "graph-changed" }); }, 250); };
     const watching = createFollow<true>((_, onChange) => mailbox.watch(onChange), graphChanged);
-    const assistantChanged = () => { if (showsGraph) graphChanged(); };
-    assistantWatchers.add(assistantChanged);
     // The stream stays open until the screen closes it. A comment line every 25 seconds makes a screen that left
     // without closing it fail a write, which closes it, and keeps a proxy's idle timeout from cutting a quiet stream.
     const closed = new Promise<void>((done) => stream.onAbort(done));
@@ -981,7 +966,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       await closed;
     } finally {
       left();
-      assistantWatchers.delete(assistantChanged);
       clearInterval(alive);
       updateStreams.delete(streamId);
       await Promise.all([following.close(), watching.close()]);
@@ -996,7 +980,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const { agent, id, graph } = await body(c);
     if (graph !== undefined && typeof graph !== "boolean") return c.json({ error: "Expected whether the graph shows." }, 400);
     if ((agent !== undefined || id !== undefined) && !isConversation(agent, id)) return c.json({ error: "Not a conversation." }, 400);
-    if (agent !== undefined) await userAt({ agent: agent as Agent, id: id as string });
+    if (agent !== undefined) visits.at({ agent: agent as Agent, id: id as string });
     await follow(agent === undefined ? undefined : { agent: agent as Agent, id: id as string }, graph === true);
     return c.json({ ok: true });
   });
@@ -1040,8 +1024,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   /** How a send ended. `refused`: the conversation has nothing of it. `unconfirmed`: it may have it, so it is not sent again unasked.
       `why` names the refusals the user can act on: the question was answered already, or a stale record is in the way. */
   type Delivery = { kind: "sent"; answer: object } | { kind: "queued" }
-    | { kind: "refused" | "unconfirmed"; reason: string; why?: "question-closed" | "stale-claim" | "cannot-continue" };
-  type Outgoing = { text: string; files: MessageFile[]; requestId: string; answerTo?: string; resume?: ResumeRule; clearStaleClaim?: boolean; wanted?: () => boolean }; // `wanted`: false right before it is written sends nothing
+    | { kind: "refused" | "unconfirmed"; reason: string; why?: "question-closed" | "stale-claim" };
+  type Outgoing = { text: string; files: MessageFile[]; requestId: string; answerTo?: string; resume?: ResumeRule; clearStaleClaim?: boolean };
   // Sends a checked message to its conversation. `delivered` is called once the agent has it, which for Antigravity can
   // be after the answer to this request: for one that waits in its queue, or that agy confirms late.
   async function deliverTo(agent: Agent, id: string, message: Outgoing, delivered: () => void = () => {}): Promise<Delivery> {
@@ -1069,7 +1053,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     });
     switch (agent) {
       case "codex":
-        return confirmed("codex", () => codexConversations.send(id, { text, files, requestId, wanted: message.wanted }));
+        return confirmed("codex", () => codexConversations.send(id, { text, files, requestId }));
       case "antigravity":
         return confirmed("antigravity", () => antigravityConversations.send(id, { text, files, requestId, onSent: () => reopen(agent, id), onDelivered: delivered }));
       case "opencode":
@@ -1080,7 +1064,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
           if (result.kind === "accepted") { delivered(); return { kind: "sent", answer: result.delivery }; }
           return result.kind === "unconfirmed" ? { kind: "unconfirmed", reason: result.reason } : { kind: "refused", reason: result.reason, why: "question-closed" };
         } catch (error) {
-          return { kind: "refused", reason: failure("The message was not sent", error), ...(error instanceof StaleClaim ? { why: "stale-claim" } : error instanceof claudeCode.CannotContinue ? { why: "cannot-continue" } : {}) };
+          return { kind: "refused", reason: failure("The message was not sent", error), ...(error instanceof StaleClaim ? { why: "stale-claim" } : {}) };
         }
       default: return noCase(agent);
     }
@@ -1147,7 +1131,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     };
     // Who gets the words is decided again at the send. For a decision in For you its list says it (forYou.answer).
     // An answer to a session's own form is only for that session, which refuses it itself when nothing runs it.
-    if (input.answerTo === undefined && (input.decision === undefined || String(input.decision).startsWith("asked:"))) {
+    if (input.answerTo === undefined && input.decision === undefined) {
       const found = await agents[meant.agent].read(meant.id).catch(() => undefined);
       instead = found && await graph.insteadOf(meant, found.listed);
       const gets = instead ? instead.to?.conversation : meant;
@@ -1156,10 +1140,10 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     }
     // `more`: what the answer also says, whatever became of the message.
     const answer = async (sent: Delivery, more: object = {}) => {
-      if (sent.kind === "sent" || sent.kind === "queued") await userAt(meant);
+      if (sent.kind === "sent" || sent.kind === "queued") visits.at(meant);
       if (sent.kind === "sent") return c.json({ ...sent.answer, ...more });
       if (sent.kind === "queued") return c.json({ status: "queued", ...more });
-      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why && sent.why !== "cannot-continue" ? 409 : 502);
+      return c.json({ error: `${sent.reason}.`, ...(sent.why === "stale-claim" ? { staleClaim: true } : {}), ...(sent.kind === "unconfirmed" ? { unconfirmed: true } : {}), ...more }, sent.why ? 409 : 502);
     };
     const decision = input.decision;
     if (input.projectAsk !== undefined) {
@@ -1171,11 +1155,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (decision === undefined) return answer(await send(requestId, asked === undefined ? undefined : () => setAsideAfter(meant, asked)));
     // The user's answer to a decision in For you: a message as any other, which goes only while the decision still stands.
     if (!isDecision(decision) || input.answerTo !== undefined) return c.json({ error: "Not a decision." }, 400);
-    // Or the message the page assistant wrote for this session, as the user left it.
-    if (decision.startsWith("asked:")) {
-      const offered = await assistant.sendMessage(decision.slice("asked:".length), meant, async () => { const sent = await send(requestId); return { sent, ...(sent.kind === "refused" ? {} : { how: sent.kind === "unconfirmed" ? "unknown" as const : "sent" as const }) }; }, instead?.to?.title);
-      return "refused" in offered ? c.json({ error: "This message was sent or discarded already, or its session changed." }, 409) : answer(offered.sent);
-    }
     const answered = await forYou.answer(decision, meant, requestId, (delivered) => send(requestId, delivered), to);
     return "refused" in answered ? notAnswered(c, answered.refused) : answer(answered.sent);
   });
@@ -1611,104 +1590,6 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return c.json({ error: `${started.reason}.`, ...(started.kind === "unknown" ? { uncertain: true } : { trustDirectory: started.trustDirectory }) }, 502);
   });
 
-  // The page assistant (assistant.ts), one session without tools, by its agents' own starts and the sends and stops of the
-  // screen's. Off until the user turns it on; only the screen's routes below change it, and the server's timer runs it.
-  const readFacts = createAssistantFacts({ known: forYou.known, mailbox, read: ({ agent, id }) => agents[agent].read(id) });
-  const assistant = createAssistant({ store: new AssistantStore(dataDir), look: readFacts, hidden: async () => {
-    if (graphHidden.unreadable) throw new Error(graphHidden.unreadable);
-    return new Set([...hiddenIn(graphHidden.projects, await workspaces.places())].map(roleSide));
-  }, hiddenMark: () => graphHidden.projects, changed: () => { for (const tell of assistantWatchers) tell(); }, sessions: {
-    async start({ agent, model, effort }, text, wanted, acceptedDirectory) {
-      const choice = { model, effort, wanted };
-      switch (agent) {
-        case "claude": return claudeConversations.startAssistant(text, { ...choice, acceptedDirectory });
-        case "codex": return codex.startSealed(text, choice);
-        default: return noCase(agent);
-      }
-    },
-    async tell({ agent, id }, text, wanted) {
-      const sent = await deliverTo(agent, id, { text, files: [], requestId: randomUUID(), resume: "if-stopped", wanted });
-      if (sent.kind === "sent") return { kind: "sent" };
-      if (sent.kind === "queued") return { kind: "unconfirmed", reason: "it waits in a queue" };
-      return { kind: sent.kind, reason: sent.reason, ...(sent.why === "stale-claim" || sent.why === "cannot-continue" ? { lost: true } : {}) };
-    },
-    stop: ({ agent, id }) => stopSession(agent, id),
-    async end(what) { await codex.endSealed(); await claudeConversations.stopAssistants(what); },
-    unfit: (agent) => agent === "claude" ? claudeConversations.unfitAssistant() : codex.unfitSealed(),
-    async look({ agent, id }) {
-      const now = await agents[agent].now(id);
-      if (!now) return;
-      // Codex runs it only in this app's own process, so without one an open turn in its rollout is over.
-      const live = agent === "codex" ? codex.live(id) : undefined;
-      return { turn: agent === "codex" ? !!live && live.status !== "idle" : now.runs === "turn", contextUsed: now.contextUsed };
-    },
-    async reply({ agent, id }, check) {
-      const blocks = (await agents[agent].read(id))?.page.blocks ?? [], from = blocks.findLastIndex((block) => block.kind === "user" && block.text.includes(check));
-      if (from < 0) return { arrived: false };
-      const next = blocks.findIndex((block, index) => index > from && block.kind === "user"), after = blocks.slice(from + 1, next < 0 ? undefined : next);
-      // A Claude Code reply that names a command's tag reads as a note; one that names the check is its answer.
-      const text = (after.findLast((block) => block.kind === "agent") ?? after.findLast((block) => block.kind === "note" && !!block.text?.includes(check)) as { text?: string } | undefined)?.text;
-      return { arrived: true, ...(text !== undefined ? { text } : {}) };
-    },
-  } });
-  // The user looks at a question's answer as it comes, so for a few minutes it is looked for more often than the timer does.
-  let following = false;
-  async function followQuestion() {
-    if (following) return;
-    following = true;
-    for (const until = Date.now() + 4 * 60_000; assistant.asking && Date.now() < until;) {
-      await assistant.check();
-      await new Promise<void>((done) => { setTimeout(done, 2_000).unref(); });
-    }
-    following = false;
-  }
-  app.get("/api/assistant", async (c) => {
-    return c.json({ ...await assistant.view(), agents: ASSISTANT_AGENTS, ...(assistant.unavailable ? { unavailable: assistant.unavailable } : {}) });
-  });
-  app.post("/api/assistant/:action{on|pause|settings|check|ask|discard}", async (c) => {
-    const input = await body(c), action = c.req.param("action");
-    if (assistant.unavailable) return c.json({ error: assistant.unavailable }, 409);
-    try {
-      switch (action) {
-        case "on": {
-          const { trustDirectory } = input;
-          if (trustDirectory !== undefined && (typeof trustDirectory !== "string" || !isAbsolute(trustDirectory) || assistant.settings.agent !== "claude")) return c.json({ error: "Invalid trust directory." }, 400);
-          await assistant.on(trustDirectory);
-          return c.json({ ok: true }); // how a start ended is in what the screen reads next
-        }
-        case "pause": await assistant.pause(); return c.json({ ok: true });
-        // The same check the timer sends, now.
-        case "check": {
-          if (!assistant.isOn) return c.json({ error: "The assistant is paused." }, 409);
-          const how = await assistant.checkNow();
-          return how === "running" ? c.json({ error: "A check runs already." }, 409) : c.json({ ok: true, ...(how ? { how } : {}) });
-        }
-        case "ask": {
-          const question = typed(input.question)?.trim(), { about } = input;
-          if (!question || question.length > QUESTION) return c.json({ error: `Ask in 1 to ${QUESTION} characters.` }, 400);
-          const project = about === undefined ? undefined : (await forYou.known()).graph.projects.find(({ orchestrator, sessions }) => [orchestrator, ...sessions].some((one) => one?.key === about && !one.kept)); // it reads none that is only kept
-          if (about !== undefined && !project) return c.json({ error: "That session is not on the graph now." }, 409);
-          const not = assistant.ask(question, project && { key: about as Side, project: project.key });
-          if (not) return c.json({ error: not === "off" ? "The assistant is paused." : "It answers one question at a time." }, 409);
-          followQuestion();
-          return c.json({ ok: true });
-        }
-        case "discard": return typeof input.id === "string" && assistant.dropMessage(input.id) ? c.json({ ok: true }) : c.json({ error: "This message was sent or discarded already." }, 409);
-        default: {
-          const { minutes } = input, agent = ASSISTANT_AGENTS.find((known) => known === input.agent);
-          if (!agent) return c.json({ error: "The assistant runs on Claude Code or Codex." }, 400);
-          if (!Number.isSafeInteger(minutes) || (minutes as number) < 1 || (minutes as number) > MINUTES.most) return c.json({ error: `Enter a whole number of minutes from 1 to ${MINUTES.most}.` }, 400);
-          const choice = chosenFor(agent, { model: input.model, effort: input.effort });
-          if ("refused" in choice) return refusedChoice(c, choice);
-          const known = await asSaved(agent, choice);
-          if ("refused" in known) return refusedChoice(c, known);
-          assistant.set({ agent, ...(choice.model ? { model: choice.model } : {}), ...(choice.effort ? { effort: choice.effort } : {}), minutes: minutes as number });
-          return c.json({ ok: true });
-        }
-      }
-    } catch { return c.json({ error: action === "pause" ? "The assistant is paused, but that could not be saved, so it may go on after a restart of this app." : "This could not be saved." }, 500); }
-  });
-
   // The Terminal dock: the user's login shell in the worktree the code pane shows, for the user on this screen only.
   // No operation or view context reaches these terminals. Opening one answers a stream of JSON lines: the terminal's
   // id, then its output, then why it closed. The shell lives as long as that response; keys and sizes find it by id.
@@ -1759,8 +1640,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   });
   // The reads at server start: agy's model list and usage, each only when due, as a page would start them. They answer
   // nothing and touch no conversation; one that fails or hangs changes only what is kept.
-  // From then on the timer moves the orchestrators' handovers on, runs the page assistant's checks and notes the user's visits, with or without a screen (`check`).
-  const check = async () => { await Promise.all([orchestrators.check(), visits.check(), assistant.check()]); };
+  // From then on the timer moves the orchestrators' handovers on and notes the user's visits, with or without a screen (`check`).
+  const check = async () => { await Promise.all([orchestrators.check(), visits.check()]); };
   return Object.assign(app, { check, opencodeMail: { take: opencodeConversations.queue.take, begin: opencodeConversations.queue.begin },
     warm() { antigravityModels.kept(); usage.start(); void check(); setInterval(() => { void check(); }, TIMER).unref(); } });
 }

@@ -8,10 +8,6 @@
 .note-bar strong { flex: none; font-weight: 600; }
 .note-bar .asks strong { color: var(--waiting); }
 .note-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
-.note-bar .ask { flex: none; min-height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--raised); font-weight: 600; }
-.you-row { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 14px; }
-.you-row .you-bar { flex: 1; min-width: 0; padding-right: 0; }
-.you-row .ask { flex: none; width: 52px; height: 52px; display: grid; place-items: center; border-radius: 14px; background: var(--raised); }
 .decision-brief { max-height: min(460px, 60vh); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 18px 50px rgb(0 0 0 / .35); }
 .decision-brief > div { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 10px 18px 16px; }
 .decision-brief header { display: flex; align-items: center; gap: 6px; margin-right: -10px; font-size: 13px; color: var(--muted); }
@@ -20,8 +16,7 @@
 .decision-brief header .overlay-close { padding: 0; }
 .decision-brief h2 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; text-wrap: pretty; }
 .decision-brief p { margin: 0; overflow-wrap: anywhere; }
-.decision-brief .why { margin-top: -6px; font-size: 14px; line-height: 1.5; }
-.decision-brief.cut :is(h2, .why) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.decision-brief.cut h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .decision-brief .answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .decision-brief .answers button { min-height: 46px; text-align: center; }
 .decision-brief .answers button:only-child { grid-column: 1 / -1; }

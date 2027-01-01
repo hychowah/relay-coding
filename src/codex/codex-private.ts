@@ -1,4 +1,4 @@
-// What this app's own private app-servers (a device's in codex-remote.ts, the page assistant's in codex-sealed.ts) share: starting one with what the user's Codex
+// How a device's private app-server (codex-remote.ts) starts and is asked: starting it with what the user's Codex
 // settings would run on this computer switched off, and asking Codex what is still on.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ const UNEXPECTED = "Codex's settings did not come in the form this app knows";
 /**
  * What Codex, as configured now and seen from `folder`, would run or reach on this computer for a conversation there:
  * the MCP servers it would start and anything else, each of the features `off` that is on included, by name; the markers
- * by which it finds a project here; its settings; and those of each project's `.codex` folder it reads here. An answer
+ * by which it finds a project here; and those of each project's `.codex` folder it reads here. An answer
  * not in the form Codex 0.177.3 gives throws. `config/read` and `experimentalFeature/list` start nothing.
  */
 export async function reachOf(rpc: CodexChannel, off: string[], folder?: string) {
@@ -38,7 +38,7 @@ export async function reachOf(rpc: CodexChannel, off: string[], folder?: string)
   for (const feature of off) if (features.get(feature) !== false) others.push(`its ${feature} feature`);
   if (Array.isArray(config.notify) ? config.notify.length : config.notify != null) others.push("its notify program");
   const projects = answer.layers.filter((layer: any) => layer?.name?.type === "project" && !(layer.disabledReason ?? layer.disabled_reason)).map((layer: any) => layer.config);
-  return { servers, others, markers: [".git", ...markers as string[]], config, projects };
+  return { servers, others, markers: [".git", ...markers as string[]], projects };
 }
 
 /**

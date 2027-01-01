@@ -2,8 +2,8 @@
 // names, checked as the app checks its own (`openCodexSocket`), and the send sequence the app shares (`sendOnce`). The
 // app's screen sends through codex.ts's client instead, which also follows the conversation and holds its approvals.
 // This never starts the daemon, and leaves every request of Codex's unanswered. A conversation that runs on another
-// device (codex-remote.ts) is refused, because the shared app-server would run it here, and so is the page assistant's
-// (codex-sealed.ts), which would get tools there.
+// device (codex-remote.ts) is refused, because the shared app-server would run it here, and so is an old one
+// of the page assistant, which would get tools there.
 import { RpcUnavailable } from "../json-rpc.ts";
 import { sendOnce } from "./codex.ts";
 import { ranPrivately, recordedPolicy } from "./codex-conversations.ts";
@@ -21,9 +21,9 @@ export { RpcUnconfirmed } from "../json-rpc.ts";
  * the message; it is never sent again.
  */
 export async function deliverToCodex(socket: string, id: string, { text, messageId, resume }: { text: string; messageId: string; resume: boolean }) {
-  // The shared app-server would run it on this computer, with the user's tools; the screen's own Codex client sends to it.
+  // The shared app-server would run it on this computer, with the user's tools; the screen's own Codex client sends to a device's.
   const own = await ranPrivately(id);
-  if (own === "assistant") throw new RpcUnavailable("This is the page assistant's conversation. Only the coding sessions screen sends to it");
+  if (own === "assistant") throw new RpcUnavailable("This is an old conversation of the page assistant, which Relay Coding no longer has. It takes no messages");
   if (own === "device") throw new RpcUnavailable("This conversation runs on another device. Send to it from the coding sessions screen");
   const rpc = await withinConnectWait(openCodexSocket(socket, { onNotification() {}, onRequest() {} }));
   try {

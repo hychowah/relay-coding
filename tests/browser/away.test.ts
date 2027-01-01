@@ -11,7 +11,7 @@ for (const [device, options] of [['a computer', { viewport }], ['a phone', PHONE
     const s = await graphScene(t, options, true, { awayFor: 60, at: 'Speed up the import' }), { page } = s, panel = overlay(page);
     await s.open();
     await panel.getByRole('heading', { name: 'While you were away' }).waitFor();
-    assert.deepEqual(await panel.getByRole('heading', { level: 3 }).allTextContents().then((all) => all.slice(0, 4)), ['Where you left off', 'Still for you', 'Assistant', 'What changed']);
+    assert.deepEqual(await panel.getByRole('heading', { level: 3 }).allTextContents().then((all) => all.slice(0, 3)), ['Where you left off', 'Still for you', 'What changed']);
     await panel.getByText('You were at Speed up the import in Repo. It was working.').waitFor();
     await decide(page, 'Should a file without a version');
     const changed = await panel.locator('.away-changes li > span').allTextContents();
@@ -91,5 +91,15 @@ test('what Relay presents wins over the recap, except the workspace the screen a
   assert.equal(await recap.count(), 1);
   await present({ targetId: 'repo' });
   assert.equal(await recap.count(), 0);
+  assert.deepEqual(s.failures, []);
+});
+
+test('the Summary that the recap leads to says in the session’s own words where it stands', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, { viewport }, true, { awayFor: 60 }), { page } = s, panel = overlay(page);
+  await s.open();
+  await panel.getByRole('heading', { name: 'While you were away' }).waitFor();
+  await panel.getByRole('button', { name: 'Speed up the import' }).click();
+  assert.deepEqual(await panel.locator('.facts > div').allInnerTexts().then((all) => all.map((text) => text.split(/\s*\n\s*/))), [['Now', 'Measuring the import'], ['Next', 'Fix the slow step'], ['Needs you', 'No']]);
+  assert.equal(await panel.locator('.purpose').innerText(), 'The import takes minutes.');
   assert.deepEqual(s.failures, []);
 });

@@ -20,9 +20,8 @@ export const AgentSwitch = ({ agents, chosen, choose, disabled }) => html`<div c
 export const ChoiceMenu = ({ id, label, field, disabled }) => field?.list ? html`<${ModelMenu} ...${field} disabled=${disabled} />`
   : html`<${OptionMenu} ...${field ?? { options: [{ id: '', label: 'Default' }], value: '' }} id=${id} label=${label} disabled=${disabled || !field} />`;
 
-// The +, report, orchestrator and assistant forms submit exactly the choices they show. The orchestrator's and the
-// assistant's are kept by the server (orchestrator.js, assistant.js), and never here. The
-// assistant's is `bare`: no permission mode, and another agent begins at Default instead of the server's last. For the others only a confirmed start remembers them: the server keeps
+// The +, report and orchestrator forms submit exactly the choices they show. The orchestrator's are kept by the server
+// (orchestrator.js), and never here. For the others only a confirmed start remembers them: the server keeps
 // each agent's model and effort for every workspace and browser (`last` in its choices), and this browser keeps the
 // workspace's worktree, agent and permission mode. `settings` holds a model or effort only once the user changes it
 // here, '' for Default; until then the form shows the server's. `own` holds them for a form whose choices are kept
@@ -36,7 +35,7 @@ export function rememberedSettings(targetId) {
     return { worktree, agent, permissionMode };
   } catch { return {}; } // Storage may be unavailable in an embedded browser.
 }
-export function useSessionChoices(targetId, workspace, { own, settings: keptSettings, report = false, bare = false } = {}) {
+export function useSessionChoices(targetId, workspace, { own, settings: keptSettings, report = false } = {}) {
   const [settings, setSettings] = own ? [own.settings, own.set] : useReloadState(`new:${targetId}:settings`, () => keptSettings ?? rememberedSettings(targetId));
   // Report evidence may contain untrusted page content. A permission override belongs to this attempt only.
   const [reportMode, setReportMode] = useState('');
@@ -59,7 +58,7 @@ export function useSessionChoices(targetId, workspace, { own, settings: keptSett
   // always sends the effort it shows.
   const list = choices[chosenAgent] ?? { models: [], efforts: [], last: {} };
   const agentSettings = settings.agent === chosenAgent ? settings : {};
-  const { model = bare ? '' : list.last.model, effort = bare ? '' : list.last.effort } = agentSettings;
+  const { model = list.last.model, effort = list.last.effort } = agentSettings;
   const chosenModel = list.models.find((entry) => entry.id === model);
   const efforts = chosenModel?.efforts ?? list.efforts;
   const chosenEffort = efforts.includes(effort) ? effort : chosenModel?.effort ?? '';
@@ -108,7 +107,7 @@ export function useSessionChoices(targetId, workspace, { own, settings: keptSett
     ...chosenAgent !== 'opencode' ? [field('model', 'Model', chosenModel?.id ?? '', list.models, change('model'))]
       : !report && choices.opencode ? [{ ...field('model', 'Model', chosenModel?.id ?? '', [], change('model')), list, loaded: loadedModels }] : [],
     ...efforts.length ? [field('effort', 'Effort', chosenEffort, efforts.map((id) => ({ id, label: id })), change('effort'), chosenModel?.effort ? '' : 'Default')] : [],
-    ...!bare && list.permissionModes ? [field('permission', 'Permission', chosenPermission, list.permissionModes, report ? setReportMode : change('permissionMode'),
+    ...list.permissionModes ? [field('permission', 'Permission', chosenPermission, list.permissionModes, report ? setReportMode : change('permissionMode'),
       !report && chosenAgent === 'codex' ? `Workspace (${workspaceMode})` : '')] : [],
   ];
   // What the chosen mode does, where its name does not say it.

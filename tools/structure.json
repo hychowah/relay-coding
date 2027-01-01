@@ -233,7 +233,7 @@
         "src/workspaces/**/*.ts"
       ],
       "forbid": "(?:^\\s*(?:(?:import|export)\\b[^\"']*\\bfrom\\s*|(?:\\}\\s*)?from\\s+|import\\s+)|\\b(?:import|require)\\s*\\(\\s*)[\"'](?:\\.\\.?/)(?:[^\"']*/)?(?:(?:claude|codex|antigravity)/|(?:session-graph|server|store)\\.ts[\"'])",
-      "why": "The graph, the asks, the orchestrator starts, the page assistant and the routes all ask these rules, so the rules stay below them.",
+      "why": "The graph, the asks, the orchestrator starts and the routes all ask these rules, so the rules stay below them.",
       "fix": "Pass what the module needs into createWorkspaces, or keep a feature's own decision with that feature.",
       "allow": []
     },

@@ -104,7 +104,7 @@ stays for your number of hours after its last message, like any other. A goodbye
 session is no new work. A session that works, asks you something or shows as stopped always stays, so
 the number on **Graph** does not change. A question you dismissed keeps no session here. A project on the graph also shows
 at least its two newest sessions, however old; a session that you marked as finished, or that automatic cleanup finished, is
-not among them, and neither is an orchestrator. **Catch up** and the page assistant leave out the ones that are there only for that. An orchestrator
+not among them, and neither is an orchestrator. An orchestrator
 keeps its ring for as long as its project shows. A project leaves when its last session would leave by the hours, and the two newest do not keep it, unless its orchestrator
 still has something to do or you put it on the graph yourself (below); one with an orchestrator then goes to the row of projects at rest. When nothing is left and nothing rests, the graph says so, and **See the quiet projects** opens **You**,
 where the projects that can get an orchestrator are listed.
@@ -122,8 +122,8 @@ Going up, a dashed ring shows where it will stand, on the side of **You** where 
 for it. **Escape**, or a drop where it came from, changes nothing. Without dragging, and on a phone, open the project:
 **Move up to the graph** or **Move down to the row** stands under the title. Your choice holds for every screen, also over a restart, until you
 make the other one: a project you moved up stays however old its sessions are, and one you moved down rests although it has
-recent sessions. What needs you still comes up. While something there asks you, stopped, works or has work left, while its
-orchestrator has something to do or is changing, or while the assistant found something there for you, the project stays on the graph, and its panel and the
+recent sessions. What needs you still comes up. While something there asks you, stopped, works or has work left, or while its
+orchestrator has something to do or is changing, the project stays on the graph, and its panel and the
 drag say why; one that you moved down comes up by itself for that long and goes back after it. When a
 project turns out to be busy as you move it down, your choice is kept and a note at the bottom says that it goes later. When your
 choice could not be saved, the note says so and offers **Try again**. It stays until you close it or move a project again. In a project you moved down, a
@@ -158,7 +158,7 @@ the session opens with its chat, and stands in its project once it has written s
 start goes on, but the session does not open by itself. **Escape** closes an open menu first and the form second.
 
 The browser remembers the view you chose. Switching keeps the open session, its unsent message, the open files and the
-terminal. What Relay opens shows in Workspace; only **Catch up** or **While you were away** (below), when it has just opened by itself, stays over the workspace you already had.
+terminal. What Relay opens shows in Workspace; only **While you were away** (below), when it has just opened by itself, stays over the workspace you already had.
 
 In the graph each project has a ring for its orchestrator, with its sessions beside it and you in the middle (below the
 graph on a phone). The lines come from the coding mailbox:
@@ -192,7 +192,7 @@ move it; on a session or ring they go to the next one in that direction. **+** a
 its lanes, which scroll, and there a session that asks stays in its project.
 
 Choose a session to open its panel, on a computer at the right. The graph moves aside for it and stays in use, so you can
-choose the next session straight away; it moves back when the panel closes, unless you moved it. **Chat** is wider and lies over the graph. **Summary** starts with what the session is for, where it is now, what comes next and whether it needs you, in the assistant's words while it runs and else in the session's own. Then come how far its change is, its
+choose the next session straight away; it moves back when the panel closes, unless you moved it. **Chat** is wider and lies over the graph. **Summary** starts with what the session is for, where it is now, what comes next and whether it needs you, in the session's own words. Then come how far its change is, its
 own list of steps, what you decided and its latest messages. **Chat** is the conversation itself, with the same unsent
 message as in Workspace. **Open in Workspace** shows the session there. Choose a line to read the messages between two
 sessions. **Escape**, **✕** or a click on the empty graph closes it.
@@ -212,7 +212,6 @@ On a phone the panel has a message box at its bottom, which stays in sight while
   of the session, or a reply that asks, is answered in the box. A question asked through the mailbox, several questions asked at once
   and a follow-up question are answered in their cards, and the box is then folded behind **Message** or **Reply**.
 - A shared feature has the box for all its sessions.
-- **You** has one to ask the assistant while it is on, on a computer too.
 
 There **Chat** covers the whole screen, the line under the title says when the summary was written, and a card that asks
 another project keeps its messages under **What the app sends**.
@@ -231,12 +230,11 @@ time and the others stand under it, a line each. What other work waits for comes
 Each matter is there once: a session that asks a question and repeats it in its reply has one card, and when its reply
 asks something else too, the card says so. The numbers on **You** and on **Graph** count this list.
 
-**A new decision comes up on the graph** by itself while you look at it: a small card above the projects at rest, with the question,
-what it is about when the **Assistant** said so, and the answers. An answer there works as it does in **For you**, with the same 5
+**A new decision comes up on the graph** by itself while you look at it: a small card above the projects at rest, with the question
+and the answers. An answer there works as it does in **For you**, with the same 5
 seconds. One that needs more than a press, or does not fit the card whole (an approval with a long request, say), has only **Open**. Close the card and it stays away; the decision is still in the list. Several come one
-after the other. Otherwise a bar in that place says how many are for you and which is first; on a phone the line beside **You** does. **Ask**
-beside it opens **Ask the assistant** while the assistant is on. Turn the card off with **Show new decisions on the graph** in
-**You**, under **Assistant**.
+after the other. Otherwise a bar in that place says how many are for you and which is first; on a phone the line beside **You** does.
+Turn the card off with **Show new decisions on the graph** in **You**, under the cards.
 
 While a decision is open in **For you**, the sessions it is about stay bright on the graph and the rest is dimmed.
 
@@ -268,7 +266,6 @@ off your list for good and sends nothing; a new question of that session comes a
   request. Two requests of one session are two decisions.
 - **A handover** or **a new orchestrator needs you**: a handover or start (below) that goes no further without you.
   **See what it needs** opens the panel with its buttons.
-- **What the assistant found** (**Assistant**, below), with two answers it wrote. The session gets exactly the words on the button.
 - **Go on with a session that stopped?** A session with work left that has been quiet for 15 minutes, asks nothing and waits for
   nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
   the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
@@ -279,7 +276,7 @@ off your list for good and sends nothing; a new question of that session comes a
 **When a session can no longer get messages**, because its folder on this computer was removed and nothing runs it, your
 words go to its project's orchestrator instead. The form names the orchestrator before you press and shows the line that
 goes above your words, which says which session they were for. It does so for an answer to a question or to a reply that
-asks, for **Tell** and **Keep it in**, for the message the assistant wrote for you, for **Message both sessions**, and in the
+asks, for **Tell** and **Keep it in**, for **Message both sessions**, and in the
 session's own message box, in **Chat**, Workspace and a phone's **Summary**. There the button reads **Send to \<orchestrator>**, files go along, and
 the box then says who got the message, with **Open its chat**, because it does not show in this one. A message to a session whose latest reply
 asks something counts as the answer to it. If who can
@@ -305,23 +302,7 @@ an orchestrator opens it, with its **Summary**, **Chat** and handover, however l
 that session is not found here, the panel says since when it has had the role. While the mailbox
 cannot be read, nobody can say who has an orchestrator, so the list is left out.
 
-**Catch up** tells you where all your work stands while the **Assistant** (below) runs. It opens by itself when you come back, as
-**While you were away** (next) does, and the button **Catch up** at the top of **You** opens it at any time. It starts with one or two sentences on all of it. Then each project
-has one line for each session on the graph, but for those there only as one of a project's two newest: what you get from it, how that is, and one state. Lines in which something changed since you were
-last here are bright, the others muted; **Done** always is. Choose a line to open the session. A session the assistant has not described yet has
-its title and what it last said of itself.
-
-- **Needs you**: it asks you something, or a decision of its own waits for you. What only the assistant found does not
-  count here; it stands in **For you** and in the session's **Summary**.
-- **Stuck**: it waits for a session that waits for it, or for one that stopped.
-- **Stopped**: work is left, and nothing wakes it.
-- **Nearly done**: its change was handed back.
-- **Moving**: it works. **Waiting**: it is at rest, or waits for one that goes on. **Done**: its change is in, or you closed it.
-
-This app works out the state; the assistant only writes the words. On a computer your decisions stand beside the lines, and **Show the graph** makes the panel
-narrow again. On a phone **Go through 3 decisions** leads to them.
-
-**While you were away** takes its place while the assistant is off, cannot run or has written nothing yet. One check that brought no answer changes nothing. It opens by itself when you come back after a quarter of an hour or more without the app on any of
+**While you were away** opens by itself when you come back after a quarter of an hour or more without the app on any of
 your screens, if something happened. It names the session you were at and what it was doing when you left, shows the
 list **For you** as it stands now, and then says what each session did meanwhile: asked you something, was merged, stopped
 with work left, could not deliver a message, got review findings, was handed back, started or had other new activity. Each session is
@@ -330,54 +311,6 @@ go on; only the cards do. It lists 12 sessions and counts the rest. A hidden wor
 
 It opens on one screen only, once, and never over an open session, an unsent request or the **+** form. Later, and on your other
 screens, the button with its times at the top of **You** opens it, until you are away again. No agent or model is used for it.
-
-**Assistant**, in **You** under the cards, reads what your sessions write and explains it in plain words. It is off until you
-press **Turn on**, and you choose its agent (Claude Code or Codex), model, effort and how often it looks. For Claude Code it
-suggests sonnet. The text of all shown sessions goes to the chosen agent; nothing of a hidden workspace does.
-
-- On a decision it writes the question in a few words, what it is about and what each answer leads to, and it may mark one as
-  **Suggested**. The answers stay the session's own. **Explain more** shows a longer explanation and the session's own
-  words with their time. A decision it has not explained yet shows as before, with a line on what the session is for.
-- On an approval its words stand under the whole request and the buttons, marked as the assistant's and folded on a phone. It
-  suggests nothing there.
-- For a reply that asks, it may write two answers. It may also add a decision of its own to the list: a question that newer
-  messages buried, or work that waits for nobody. It quotes the words this is about; one whose words are not there is left
-  out. **The session receives exactly the words on the button you press**, after the 5 seconds in which you can undo it.
-  When that session is merged or closed, or can no longer get messages (above), the project's orchestrator gets them instead, under one line that says what they
-  are about. The card shows that line and names the orchestrator before you press. With no orchestrator the card says so and has no answers.
-- It is one session without tools. Session text can hold instructions, but the assistant can run and send nothing: without
-  your press nothing it writes goes anywhere. All of it is shown as plain text.
-- **Dismiss** takes a decision of its own away, also from later checks. One you answered does not come back either. Once you
-  write to that session, it waits for the next check to say whether it still holds.
-- It looks every 5 minutes unless you change that, and only at sessions with something new: a message, a changed status or
-  another decision. The others keep their words and cost nothing. The first look comes as soon as you turn it on, and
-  **Check now** looks at once. One look sends at most 60 KB of text, about 23,000 tokens; what
-  does not fit goes with the next. A look at one changed session takes about 2,600 tokens. Its chat keeps the looks before it, and those count again.
-- **Ask the assistant**: write a question in the box under **You**, press **Ask** on the graph, or, for one session alone, **Ask the assistant** in
-  that session's panel. The answer is one sentence and at most three numbered points, each with its session and the time of
-  what it rests on. The same numbers stand on those sessions on the graph, and the rest is dimmed. On a phone, **Show on the graph** steps through them.
-- A question goes at once. When a check is under way it waits for that check, and the panel says so. It answers one question at a
-  time. One about all sessions takes about 14,000 tokens with 20 sessions, one about a single session about 6,000.
-- Asked to, it writes a message for one session. You can change it, and it goes only when you press **Send**, after 5 seconds in
-  which you can undo it. **Discard** leaves it unsent.
-- The app keeps the last 50 questions and answers itself, so they stay when another session of the assistant takes over; **Earlier answers** under
-  **Assistant** opens them. The checks never show there. One about a workspace you hide goes out of sight with it. A question that may not have arrived is not sent again: ask it anew.
-- **Pause** stops it at once, and what it last said stays with its time. When a session could not be stopped, the panel says so and
-  **Stop again** tries once more. After four looks or questions, at half of its context, or for another agent, model or effort, a
-  new session takes over at the next look and gets what the last one wrote. After you hide a workspace it was told of, a
-  new one takes over too. What it wrote while it knew of that workspace no longer shows, and it reads the other sessions anew. A session that has to end before it answered a look is stopped, and the next
-  one waits for **Try again**.
-- When it cannot be shown to have no tools, nothing is sent and the panel says why. This happens after an update of Claude
-  Code or Codex to a version this app was not checked with. If the other agent can run, **Use Codex instead** (or Claude Code)
-  switches to it. What needs you stays in the list, in the words of your sessions. Nothing is sent or shown either while the list of hidden
-  workspaces cannot be read.
-- When a start or a check may or may not have arrived, it is not sent again. **Start again** tries a new start. After a start
-  that was refused, the panel says why and **Try again** does so.
-- No session can message it through the coding mailbox.
-
-Its sessions are not on the graph and count nowhere. The recent sessions of all projects show the newest as **Assistant**, and so does the
-workspace that holds this app's data folder, if one does. With Claude Code the assistant works only on Linux, and it may ask you once to trust
-its empty folder.
 
 A ring without an orchestrator, or a quiet project without one, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the
@@ -1264,8 +1197,7 @@ A message whose answer did not come back is not sent again: check the conversati
     subagent of it, wrote in the last 15 minutes, and for a minute after a prompt or a tool step that an answer should
     follow. So an approval that waits over 15 minutes in the terminal shows as Idle, and a session whose OpenCode
     crashed can show Working for up to 15 minutes.
-  - They also appear in the graph, and while the page assistant is on, it reads their text too, as it does the other
-    agents' sessions.
+  - They also appear in the graph.
   - When the database cannot be read just now, or is of a version this app does not know, the sidebar says so and still
     lists the other agents' sessions.
 

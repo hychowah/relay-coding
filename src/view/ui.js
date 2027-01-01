@@ -104,7 +104,6 @@ export function Markdown({ text, files }) {
 }
 
 const icons = {
-  ask: 'M4.5 3.5h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9.5L6 16.5v-3H4.5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM6.5 7h7M6.5 10h4.5',
   folder: 'M2 5h5l2 2h8v8H2z',
   branch: 'M5 4v12M5 12c5 0 8-2 8-7M11 6l2-2 2 2',
   settings: 'M3 6h3m4 0h7M3 14h7m4 0h3M6 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m4 8a2 2 0 1 0 4 0 2 2 0 1 0-4 0',

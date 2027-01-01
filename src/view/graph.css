@@ -215,7 +215,7 @@
 
 .overlay-veil { position: absolute; inset: 0; }
 .overlay-veil.dim, .graph.phone .overlay-veil { background: rgb(0 0 0 / .45); }
-/* On a computer the map moves aside for a panel and stays in use; only Chat and the catch-up (catch-up.css) lie over it. */
+/* On a computer the map moves aside for a panel and stays in use; only Chat lies over it. */
 .graph:not(.phone) .overlay-veil:not(.dim) { display: none; }
 .overlay-place { position: absolute; top: 4px; bottom: 16px; right: 16px; max-width: calc(100% - 32px); display: flex; pointer-events: none; }
 .overlay-place.whole { left: max(16px, calc(100% - 936px)); }
@@ -250,6 +250,10 @@
 .overlay-body section { display: flex; flex-direction: column; gap: 8px; }
 .overlay-body h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .purpose { font-size: 16px; }
+.facts { margin: 0; display: grid; gap: 8px; font-size: 14px; line-height: 1.5; }
+.facts > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 .stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
 .stages li { border-top: 3px solid var(--line); padding-top: 6px; white-space: nowrap; }
 .stages .past { border-color: color-mix(in srgb, var(--going) 50%, var(--line)); }

@@ -96,7 +96,7 @@ const RECORDS: Kept[] = [
   { file: "session-cleanup.json", open: (dir) => new stores.SessionCleanup(dir), read: (store) => [store.days, store.choice("claude", ID)?.finishedAtByte], save: (store) => store.set("codex", ID, 4),
     files: [[{ days: null, choices: {} }, [null, undefined]], [{ days: 3, choices: { [`claude:${ID}`]: { at: 5, finishedAtByte: 9 }, [`codex:${ID}`]: { at: 5 } } }, [3, 9]]] },
   { file: "conversation-pins.json", open: (dir) => new stores.ConversationPins(dir), read: (store) => store.has("claude", ID), save: (store) => store.set("codex", ID, true), files: [[[`claude:${ID}`], true]] },
-  ...([["conversation-names.json", stores.ConversationNames], ["dismissed-questions.json", stores.DismissedQuestions], ["assistant-codex.json", stores.SealedCodexConversations], ["app-starts.json", stores.AppStarts],
+  ...([["conversation-names.json", stores.ConversationNames], ["dismissed-questions.json", stores.DismissedQuestions], ["app-starts.json", stores.AppStarts],
     ["codex-titles.json", stores.CodexTitles, true], ["claude-asked.json", stores.ClaudeAsked, true]] as const).map(([file, Store, empty]): Kept => (
     { file, open: (dir) => new Store(dir), read: (store) => store.get("claude", ID), save: (store) => store.set("codex", ID, "new"), files: [[{ [`claude:${ID}`]: "kept" }, "kept"]], ...(empty ? { empty } : {}) })),
   { file: "graph-changes.json", empty: true, open: (dir) => new stores.ChangeRecords(dir), read: (store) => store.get("claude:x"), save: (store) => store.keep(new Map([["claude:y", { led: true }]])), files: [[{ "claude:x": { stage: "merged", at: 4 } }, { stage: "merged", at: 4 }]] },
@@ -106,8 +106,6 @@ const RECORDS: Kept[] = [
   { file: "graph-hide-after.json", empty: true, open: (dir) => new stores.GraphHideAfter(dir), read: (store) => store.hours, save: (store) => store.set(6), files: [[{ hours: 48 }, 48]] },
   { file: "visits.json", empty: true, open: (dir) => new stores.VisitStore(dir), read: (store) => store.read(), save: (store) => store.save({ seenAt: 9 }),
     files: [[{ seenAt: 1 }, { seenAt: 1 }], [{ seenAt: 1, last: { conversation: { agent: "claude", id: ID }, was: "resting" }, absence: { id: "a", from: 1, to: 2, happened: { changed: [] } } }, { seenAt: 1, last: { conversation: { agent: "claude", id: ID }, was: "resting" }, absence: { id: "a", from: 1, to: 2, happened: { changed: [] } } }]] },
-  { file: "assistant.json", open: (dir) => new stores.AssistantStore(dir), read: (store) => [store.read().on, store.read().settings?.model], save: (store) => store.save({ ...store.read(), on: false }),
-    files: [[{ on: true, settings: { agent: "codex", model: "m", minutes: 5 }, notes, last: 4 }, [true, "m"]], [{ on: true, settings: { agent: "codex", minutes: 5 }, last: { any: "findings of 2026-12" }, check: { id: "c" } }, [true, undefined]]] },
   { file: "graph-hidden.json", open: (dir) => new stores.GraphHidden(dir), read: (store) => [...store.projects], save: (store) => store.set("/other", true), files: [[["/srv/p"], ["/srv/p"]]] },
   { file: "graph-places.json", open: (dir) => new stores.GraphPlaces(dir), read: (store) => store.projects.get("/srv/p"), save: (store) => store.set("/other", "down"), files: [[{ "/srv/p": "up" }, "up"]] },
   { file: "settled-questions.json", open: (dir) => new stores.SettledQuestions(dir), read: (store) => store.has(ID), save: (store) => store.add("other"), files: [[[ID], true]] },
@@ -144,11 +142,10 @@ for (const { file: name, open, files, read, save, empty } of RECORDS) test(`${na
     put(saved);
     assert.deepEqual(read(open(dir)), expected);
     save(open(dir));
-    assert.deepEqual(read(open(dir)), name === "assistant.json" ? [false, (expected as unknown[])[1]] : name === "message-tries.json" ? 3 : name === "folders.json" ? ["One", "new"] : name === "graph-hide-after.json" ? 6
+    assert.deepEqual(read(open(dir)), name === "message-tries.json" ? 3 : name === "folders.json" ? ["One", "new"] : name === "graph-hide-after.json" ? 6
       : name === "visits.json" ? { seenAt: 9 } : name === "graph-hidden.json" ? ["/srv/p", "/other"] : name === "antigravity-kept.json" ? ["new"] : name === "for-you.json" ? [(expected as any[])[0], [...(expected as any[])[1], "other"], (expected as any[])[2]] : expected, "and a change keeps the rest");
   }
   for (const damaged of ["", "{", "null", "5", '"x"', "[5]", '{"x":5}']) {
-    if (name === "assistant.json" && damaged === '{"x":5}') continue; // a record with nothing chosen yet, and a key of another version
     writeFileSync(file, damaged);
     const store = open(dir);
     if (empty) {
@@ -214,7 +211,7 @@ test("the app starts and answers with every one of its files damaged, and leaves
   t.after(async () => { server.kill(); await ended; });
   await Promise.race([ended, new Promise<void>((up) => server.stdout.on("data", () => { if (said.includes("listening on")) up(); }))]);
   assert.match(said, /listening on 127\.0\.0\.1/);
-  for (const path of ["/api/workspaces", "/api/sessions", "/api/graph", "/api/assistant", "/api/choices/opencode", "/api/choices/antigravity"]) assert.equal((await fetch(`http://127.0.0.1:${port}${path}`)).status, 200, path);
+  for (const path of ["/api/workspaces", "/api/sessions", "/api/graph", "/api/choices/opencode", "/api/choices/antigravity"]) assert.equal((await fetch(`http://127.0.0.1:${port}${path}`)).status, 200, path);
   const { unreadable } = await (await fetch(`http://127.0.0.1:${port}/api/sessions`)).json();
   const empty = new Set(RECORDS.filter((record) => record.empty).map(({ file }) => file));
   for (const name of EVERY) if (!empty.has(name)) assert.equal(readFileSync(join(data, name), "utf8"), "{", name);

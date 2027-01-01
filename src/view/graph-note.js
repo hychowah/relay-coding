@@ -1,7 +1,7 @@
 // What stands above the row at rest while no panel is open: a small card for a decision that came up while the user
 // looks at the graph, else a bar with how many are for them and the first one. On a phone You says that (graph.js), so
 // only the card shows. The card's answers go the way they go in For you (for-you.js).
-import { BarIcon, api, html, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, html, useLayoutEffect, useRef, useState } from './ui.js';
 import { Brief, headOf } from './for-you.js';
 import { matterOf, useHeld } from './held-press.js';
 import { hiddenWords } from './shown-workspaces.js';
@@ -30,9 +30,6 @@ export function useNews(read, panel) {
   return { item: item && !held.some(({ id }) => id === matterOf(item)) ? item : undefined, clear: () => setNews([]), close: () => setNews((news) => news.filter((id) => id !== item.id)) };
 }
 
-/** Leads to what the user can ask the assistant (talk.js). */
-export const Ask = ({ app }) => html`<button type="button" class="ask" aria-label=${app.phone ? 'Ask the assistant' : undefined} onClick=${() => app.pick({ kind: 'you', ask: true })}>${app.phone ? html`<${BarIcon} name="ask" />` : 'Ask'}</button>`;
-
 /** How many are for the user, or that nobody can say, and the first of them. */
 export function waitingWords({ forYou: { count, decisions }, workspaces }) {
   const first = decisions.find(({ answering }) => !answering);
@@ -46,13 +43,12 @@ export function GraphNote({ graph, news: { item, clear, close }, sessions, app, 
   const see = (open) => { clear(); app.pick({ kind: 'you', ...(open ? { open } : {}) }); };
   if (found || project) return html`<${Brief} key=${item.id} item=${item} session=${found?.session} name=${found?.name ?? project.name} from=${found?.project ?? project.name} orchestrates=${found?.orchestrates} app=${app} stamp=${stamp}
     all=${decisions.length > 1 && `See all ${decisions.length}`} see=${() => see()} open=${() => see(matterOf(item))} close=${close} />`;
-  if (app.phone || (!decisions.length && !graph.asks)) return '';
+  if (app.phone || !decisions.length) return '';
   const { title, first } = waitingWords(graph);
-  return html`<div class="note-bar"><button type="button" class="ghost ${count ? 'asks' : ''}" onClick=${() => see()}><strong>${title}</strong><span>${first}</span></button>
-    ${graph.asks && html`<${Ask} app=${app} />`}</div>`;
+  return html`<div class="note-bar"><button type="button" class="ghost ${count ? 'asks' : ''}" onClick=${() => see()}><strong>${title}</strong><span>${first}</span></button></div>`;
 }
 
-/** The setting, under the assistant's: it covers also what this app knows while the assistant is off. */
+/** The setting, under the decisions it is about. */
 export function TellsOnGraph({ tells, app }) {
   const [pressed, setPressed] = useState(null), [error, setError] = useState('');
   const set = async (on) => {

@@ -273,7 +273,7 @@ test("a Codex conversation this app's connection holds asks past cleanup's days,
   cleanup.setDays(1);
   for (const held of [true, false]) {
     const codex = { live: () => held ? { status: "idle", requests: new Map() } : undefined } as unknown as Codex;
-    const { candidates } = await createCodexConversations(codex, new DismissedFollowUps(dir), new DismissedQuestions(dir), questions, async () => undefined, (_id, folder) => folder, new CodexTitles(dir)).candidates();
+    const { candidates } = await createCodexConversations(codex, new DismissedFollowUps(dir), new DismissedQuestions(dir), questions, async () => undefined, (_id, folder) => folder, new CodexTitles(dir), join(dir, "assistant")).candidates();
     for (const listed of [true, false])
       assert.equal(!!(await candidates.find((candidate) => candidate.id === id)!.look(() => listed))?.row.activity.asking, held);
   }

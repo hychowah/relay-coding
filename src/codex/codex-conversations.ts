@@ -88,10 +88,14 @@ export async function recordedPolicy(id: string): Promise<{ load: Policy } | { r
   return { unrecorded: true, ...(latest ? { folder: latest.folder } : {}) };
 }
 
-/** Whether the conversation belongs to a private app-server, as its rollout records: a `device`'s or the page `assistant`'s. The shared one must not load it (codex-remote.ts, codex-delivery.ts). */
-export async function ranPrivately(id: string) {
+/** Whether the conversation ran in a private app-server, as its rollout records: a `device`'s, or the page `assistant`'s,
+    which this app no longer has. The shared one must not load it (codex-remote.ts, codex-delivery.ts). The assistant's first
+    ones show only by their folder, `assistantFolder`, for a caller that knows it. */
+export async function ranPrivately(id: string, assistantFolder?: string) {
   const file = await find(id);
-  return file && await codexTranscript.privateOrigin(file.path, file.size);
+  if (!file) return;
+  const origin = await codexTranscript.privateOrigin(file.path, file.size);
+  return origin ?? (assistantFolder && (await describe(file, undefined))?.folder === assistantFolder ? "assistant" : undefined);
 }
 
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
@@ -101,11 +105,13 @@ interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
 /**
  * `workspaceMode` names the permission mode of the workspace a folder belongs to, if any. A conversation no Codex
  * program has loaded loads in the policy its rollout last recorded, as recorded; in its workspace's mode, else
- * Default, only when the rollout records none. One recorded in a way this app cannot pass on as it is is refused.
+ * Default, only when the rollout records none. One recorded in a way this app cannot pass on as it is is refused. A conversation
+ * in `assistantFolder` is none of this app's (assistant-folder.ts).
  */
 export function createCodexConversations(codex: Codex, dismissedFollowUps: DismissedFollowUps, dismissed: DismissedQuestions, questions: ReplyQuestions,
   workspaceMode: (folder: string) => Promise<PermissionMode | undefined>,
-  place: (id: string, folder: string, onDevice: boolean) => string, suggestions: CodexTitles): CodexConversations {
+  place: (id: string, folder: string, onDevice: boolean) => string, suggestions: CodexTitles, assistantFolder: string): CodexConversations {
+  const ours = async (file: TranscriptFile, name: string | undefined) => { const about = await describe(file, name); return about && about.folder !== assistantFolder ? about : undefined; };
   // A screen rename overrides this whole choice. A name supplied by Codex wins over our generated title.
   async function titles() {
     const indexed = await codexTranscript.titles();
@@ -154,7 +160,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
   // follows it.
   async function look(file: TranscriptFile, indexedTitle: string | undefined, followed: boolean, mayRun: boolean,
     described: Listing<About, Kept>, accept: (folder: string) => boolean) {
-    const entry = await described(file, () => describe(file, indexedTitle), indexedTitle);
+    const entry = await described(file, () => ours(file, indexedTitle), indexedTitle);
     if (!entry) return;
     const about = { ...entry.about, folder: placed(file.id, entry.about) };
     const listed = accept(about.folder);
@@ -200,7 +206,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
     async read(id) {
       const file = await find(id);
-      const about = file && await describe(file, (await titles())(id));
+      const about = file && await ours(file, (await titles())(id));
       if (!file || !about) return;
       const newest = await page(file, codexTranscript.decoder);
       const latest = await codexTranscript.latest(file.path, file.size);
@@ -216,7 +222,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     // counts however long it has been quiet. A stop ends a turn, and Codex keeps no process for a conversation at rest.
     async now(id) {
       try {
-        const file = await find(id), about = file && await describe(file, undefined);
+        const file = await find(id), about = file && await ours(file, undefined);
         if (!file || !about) return;
         const [newest, turn, latest] = await Promise.all([page(file, codexTranscript.decoder), codexTranscript.turn(file.path, file.size), codexTranscript.latest(file.path, file.size)]);
         const folder = placed(id, about), live = codex.live(id);
@@ -228,7 +234,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
     async history(id, before) {
       const file = await find(id);
-      const about = file && await describe(file, undefined);
+      const about = file && await ours(file, undefined);
       if (!file || !about || before >= file.size) return;
       const { entries, before: earlier } = await page(file, codexTranscript.decoder, { before });
       return { blocks: pageBlocks(entries, about.folder).blocks, before: earlier };

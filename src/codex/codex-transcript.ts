@@ -43,7 +43,7 @@ export async function titles() {
  * another device, even where this app's record of which device is missing (the coding mailbox, a lost data folder).
  */
 export const DEVICE_CLIENT = "relay_coding_sessions_device";
-/** The same for the page assistant's app-server (codex-sealed.ts): its conversations run nowhere else, or they would have tools. */
+/** The same of the page assistant that this app once had. Its old conversations run nowhere, because the shared app-server would give them tools. */
 export const ASSISTANT_CLIENT = "relay_coding_sessions_assistant";
 
 // A title read can end inside a large image. Keep the complete text parts before it without

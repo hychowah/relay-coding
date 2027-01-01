@@ -1,5 +1,4 @@
 import type { AgentConversations, FirstPrompt, Listed, SessionActivity } from "./agent-conversations.ts";
-import { ASSISTANT } from "./assistant-folder.ts";
 import { agentNames, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import type { ConversationNames, ConversationPins, SessionCleanup } from "./store.ts";
@@ -8,13 +7,12 @@ const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
 /** A conversation with its activity and this app's name and pin; `running` is its agent's answer: its row shows as active. */
 type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
-  & { agent: Agent; running: boolean; title: string; pinned: boolean; assistant?: true };
-// `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach, and `assistant` the
-// page assistant's, which no other session is to write to (mentions.js).
-export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, held, pinned, replyRevision, assistant }: Row) => ({
+  & { agent: Agent; running: boolean; title: string; pinned: boolean };
+// `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach.
+export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, held, pinned, replyRevision }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
     ...(replyRevision ? { replyRevision } : {}), ...(asking ? { asking } : {}), ...(asked ? { asked } : {}), ...(held ? { held } : {}), ...(pinned ? { pinned } : {}),
-    ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}), ...(assistant ? { assistant } : {}) });
+    ...(placeOf(folder).device !== LOCAL_DEVICE ? { onDevice: true } : {}) });
 
 // A row's own identity, the same in every listing: its conversation's agent and id.
 const activityKey = (row: Row) => `${row.agent}:${row.id}`;
@@ -32,7 +30,7 @@ async function activityByWorkspace(rows: Row[], latest: Map<string, number>, pla
   })).sort((a, b) => b.at - a.at).map(({ id }) => id);
   const workspaces = new Map<string, { id: string; working: string[]; waiting: string[] }>();
   for (const row of rows) {
-    if (!live(row) || row.assistant) continue;
+    if (!live(row)) continue;
     const id = spaces.find((space) => space.folders.includes(row.folder))?.id;
     if (!id) continue;
     const entry = workspaces.get(id) ?? { id, working: [], waiting: [] };
@@ -69,13 +67,11 @@ export interface OlderConversation extends Conversation { lastWriteAt: number; r
  * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
  * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order. `older` has the
  * rest, the newest write first, without what cleanup finished, which a read would only confirm.
- *
- * The page assistant's sessions, those in `assistantFolder`, count nowhere; the sidebar shows the newest one, under one name.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
-  cleanup: SessionCleanup, place: Placement, assistantFolder?: string) {
+  cleanup: SessionCleanup, place: Placement) {
   const rowOf = (agent: Agent, { id, title, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked, held } }: Listed): Row =>
-    ({ agent, id, title: names.get(agent, id) ?? (folder === assistantFolder ? ASSISTANT : title), ...(folder === assistantFolder ? { assistant: true as const } : {}), folder, running, lastWriteAt, replyRevision, status, asking, asked, ...(held ? { held } : {}), pinned: pins.has(agent, id) });
+    ({ agent, id, title: names.get(agent, id) ?? title, folder, running, lastWriteAt, replyRevision, status, asking, asked, ...(held ? { held } : {}), pinned: pins.has(agent, id) });
   const candidates = () => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
     .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
   // Listings that overlap share one gathering, the costly part of each.
@@ -116,8 +112,8 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       latest.delete(`${agent}:${id}`);
       const ends = of({ agent, candidate, warning });
       let at: string | undefined;
-      let looked = await look((folder) => { at = folder; return folder !== assistantFolder && wanted({ agent, id, folder, lastWriteAt }); });
-      if (at === undefined || at === assistantFolder) continue;
+      let looked = await look((folder) => { at = folder; return wanted({ agent, id, folder, lastWriteAt }); });
+      if (at === undefined) continue;
       const taken = async ({ row: found, messages }: NonNullable<typeof looked>): Promise<FullRow> => {
         const row = rowOf(agent, found), finished = !!await ends.how(row, messages);
         return { ...row, startedAt: found.startedAt, lastReply: found.lastReply, lastEntryAt: found.lastEntryAt, uncertain: !!warning, finished, ...(found.activity.needsFolder ? { needsFolder: true as const } : {}), firstPrompt: messages?.firstPrompt };
@@ -139,15 +135,14 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       candidates.map((candidate) => ({ agent, candidate, warning, ...of({ agent, candidate, warning }) }))).sort((a, b) => b.at - a.at);
     const rows: Row[] = [], finished: Row[] = [], unlisted: Row[] = [];
     // Track the two cuts before cleanup. Neither a lookup nor its activity depends on the age setting.
-    let recentCount = 0, manualCount = 0, assistantListed = false;
+    let recentCount = 0, manualCount = 0;
     const latest = new Map<string, number>();
     for (const { agent, candidate, warning, byHand, how } of candidates) {
       const pinned = pins.has(agent, candidate.id);
       const inRecent = pinned || recentCount < LISTED_SESSIONS;
       const listable = inRecent || (byHand && manualCount < LISTED_SESSIONS);
       const look = (mayList: boolean) => candidate.look((folder) => {
-        if (folder === assistantFolder) { if (assistantListed) return false; }
-        else latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
+        latest.set(folder, Math.max(latest.get(folder) ?? 0, candidate.lastWriteAt));
         return mayList && listable && accept(folder);
       });
       // First looked at like one beyond the cut, so an ended one costs no more than those.
@@ -156,7 +151,6 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       if (onlyLive && looked && live(rowOf(agent, looked.row))) looked = await look(true);
       if (!looked) continue;
       const row = rowOf(agent, looked.row);
-      if (looked.listed && row.assistant) assistantListed = true;
       if (!looked.listed) {
         unlisted.push(row);
         continue;

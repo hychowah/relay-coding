@@ -8,8 +8,7 @@
 // - `spawnCodex`: a short-lived private `codex app-server` on stdio, one message a line, for questions that need no
 //   conversation (the model list, account usage). It starts no daemon and loads no conversation.
 // - `openPrivateCodex`: a long-lived private `codex app-server` on stdio, whose only environment is one device's executor
-//   (codex-remote.ts), for the conversations this app runs on that device, or which has none, for the page assistant's
-//   (codex-sealed.ts). It starts no daemon and changes no setting.
+//   (codex-remote.ts), for the conversations this app runs on that device. It starts no daemon and changes no setting.
 import { execFile, spawn } from "node:child_process";
 import { lstat, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -17,7 +16,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import WebSocket from "ws";
 import { agentEnvironment, inOwnScope } from "../config.ts";
-import { ASSISTANT_CLIENT, DEVICE_CLIENT } from "./codex-transcript.ts";
+import { DEVICE_CLIENT } from "./codex-transcript.ts";
 import { childLink, openPeer, RpcRefused, RpcUnavailable, type Handlers, type Link, type RequestId } from "../json-rpc.ts";
 
 const run = promisify(execFile);
@@ -28,7 +27,7 @@ const run = promisify(execFile);
  */
 export type Method = "initialize" | "thread/loaded/list" | "thread/turns/list" | "thread/start" | "thread/sample"
   | "thread/resume" | "thread/settings/update" | "turn/start" | "turn/interrupt" | "model/list" | "account/rateLimits/read"
-  | "config/read" | "experimentalFeature/list" | "mcpServerStatus/list";
+  | "config/read" | "experimentalFeature/list";
 
 /** Codex's connection: the shared peer, with only `Method` ever sent. */
 export interface CodexChannel {
@@ -125,14 +124,14 @@ export async function spawnCodex(codexPath: string): Promise<CodexChannel> {
 }
 
 /**
- * Starts a private `codex app-server` on stdio for conversations of its own, in folder `cwd`, and initializes it: the
- * page assistant's, or with `device` those of one device. `env` is its whole environment and `args` follow `app-server`.
+ * Starts a private `codex app-server` on stdio for conversations of its own, in folder `cwd`, and initializes it:
+ * those of one device. `env` is its whole environment and `args` follow `app-server`.
  * It lives as long as the channel: closing the channel ends Codex's input, and Codex exits.
  */
-export async function openPrivateCodex(codexPath: string, args: string[], env: Record<string, string>, cwd: string, handlers: Handlers, device = false): Promise<CodexChannel> {
+export async function openPrivateCodex(codexPath: string, args: string[], env: Record<string, string>, cwd: string, handlers: Handlers): Promise<CodexChannel> {
   // spawn, with an argument list: a long-lived stream cannot go through execFile, which buffers its output.
   const child = spawn(codexPath, ["app-server", ...args], { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
-  return initialize(childLink(child), handlers, REPLY_WAIT, `Codex's app-server for the ${device ? "device" : "assistant"} did not start`, device ? DEVICE_CLIENT : ASSISTANT_CLIENT);
+  return initialize(childLink(child), handlers, REPLY_WAIT, "Codex's app-server for the device did not start", DEVICE_CLIENT);
 }
 
 // The peer over any of the connections, initialized: Codex's handshake is `initialize`, then the `initialized` notification.

@@ -14,11 +14,8 @@ for every file that touches this behaviour, not only the files in this folder.
   never asked anything else. A send loads a conversation no Codex program has
   loaded in an explicit policy (the root guide's permission mode rule) and joins a loaded one with its own
   settings. Codex keeps every copy of a message, so a send is never repeated.
-  The page assistant's Codex conversation is the one exception: it runs only in a
-  private `codex app-server` of this app's own, started with the user's MCP servers,
-  the shell, web search, apps, plugins, hooks, other agents and `notify` off and with
-  no environment to run or edit in; while Codex's own answers do not show the settings
-  and features off, nothing is sent.
+  An old conversation of the page assistant this app once had is never loaded and gets
+  nothing, because the shared app-server would give it tools.
   Only a local Codex **+** start whose form showed the app's fixed title
   prompt may send one `thread/sample` with that prompt for the confirmed
   first turn. Never repeat it or request it for a read, listing, draft,

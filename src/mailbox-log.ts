@@ -81,7 +81,7 @@ export type Role = { kind: "held"; by: Side; since: number } | { kind: "released
 
 const BUSY_MS = 200; // a write under way makes a read wait this long, then the read says the mailbox is unavailable
 const UNCONFIRMED = 60_000; // ms after which a message still `sending` counts as unconfirmed
-const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, NEWEST_SHOWN = 300, QUESTIONS_SHOWN = 500, FILES_SHOWN = 100, QUESTION_FILES_SHOWN = 5;
+const BODY = 32_000, REASON = 500, PAIR_SHOWN = 100, QUESTIONS_SHOWN = 500, FILES_SHOWN = 100, QUESTION_FILES_SHOWN = 5;
 
 // How long the user can open a file, as the mailbox's contract says. Its processes delete the copies, and none may be running.
 const FILE_OPEN = 24 * 60 * 60 * 1000;
@@ -217,10 +217,6 @@ export function mailboxLog(directory: string) {
         .filter(({ from, to }) => to && from !== to && sides.includes(from) && sides.includes(to)).slice(-PAIR_SHOWN);
       return withTexts(db, among);
     }),
-
-    /** The newest messages sent after `at` (ms), at most NEWEST_SHOWN, oldest first, each with its text (up to 32,000 characters). */
-    newest: (at: number): { messages: (LoggedMessage & { text: string })[] } | Unavailable => reading((db) =>
-      withTexts(db, messagesIn(db, holdersOf(orchestratorsIn(db))).filter((message) => message.at > at).slice(-NEWEST_SHOWN))),
 
     /** The newest files `session` showed the user, oldest first. A mailbox from before files has none. */
     files: (session: Side): ShownFile[] | Unavailable => reading((db) => !keepsFiles(db) ? []

@@ -104,7 +104,7 @@ export interface Codex {
    * program has loaded loads in `policy()`; a loaded one keeps its own settings. Throws RpcUnconfirmed only when
    * Codex gave no answer to the message itself, which it may have taken; any other failure means nothing was sent.
    */
-  send(id: string, message: { text: string; files: MessageFile[]; requestId: string; wanted?: () => boolean }, policy: LoadPolicy): Promise<void>;
+  send(id: string, message: { text: string; files: MessageFile[]; requestId: string }, policy: LoadPolicy): Promise<void>;
   /**
    * Interrupts the conversation's turn in progress, if it has one. Throws RpcUnavailable when Codex's shared server
    * does not have it loaded: then any turn it runs is in a Codex program of its own, which only that program stops.

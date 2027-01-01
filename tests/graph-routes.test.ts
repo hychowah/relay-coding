@@ -102,12 +102,14 @@ test("the user's hours decide what the graph shows, from the last message, and a
   const { claude, repo, linked, dir, graph, post, request, restart } = await graphed(t), path = "/api/graph/hide-after";
   const fresh = claude(repo, 2 * hour), day = claude(repo, 23 * hour), old = claude(repo, 100 * hour), touched = claude(repo, 30 * hour, undefined, hour), stopped = claude(linked, 200 * hour);
   const other = claude("/srv/example/notes", 20 * hour);
+  // Each project's two newest show at any age, so these stand in for them: what is counted below shows by its own.
+  const newest = [claude(repo, hour), claude("/srv/example/notes", 18 * hour)];
   // Codex and Antigravity files written now, whose last messages are 30 hours old.
   const store = antigravityStore(join(dir, "antigravity")), agyId = randomUUID(), codexId = randomUUID(), timestamp = new Date(Date.now() - 30 * hour).toISOString();
   store.conversation(agyId, { title: "Old", workspace: repo });
   store.steps(agyId, agyLines().map((step) => ({ ...step, created_at: timestamp })), Date.now());
   transcript(dir, "codex", codexId, [...codexLines(codexId), { type: "event_msg", payload: { type: "task_complete" } }].map((line) => ({ ...line, timestamp })), Date.now() - hour);
-  const shown = async () => { const { projects, hideAfterHours } = await graph(); return [hideAfterHours, projects.flatMap(({ sessions }: any) => sessions.flatMap(({ conversation, kept }: any) => kept ? [] : [conversation.id])).sort()]; };
+  const shown = async () => { const { projects, hideAfterHours } = await graph(); return [hideAfterHours, projects.flatMap(({ sessions }: any) => sessions.flatMap(({ conversation }: any) => newest.some(({ id }) => id === conversation.id) ? [] : [conversation.id])).sort()]; };
   const ids = (...sessions: { id: string }[]) => sessions.map(({ id }) => id).sort();
   assert.deepEqual(await shown(), [24, ids(fresh, day, stopped, other)]);
   assert.equal((await post(path, { hours: 5 })).status, 200);
@@ -187,7 +189,7 @@ test("a project that only a finished session with an open question keeps on the 
   assert.equal((await post("/api/session-cleanup", { days: 3 })).status, 200);
   askUser(db, finished.side, { question: "Which?", choices: [] });
   const { projects } = await graph();
-  assert.deepEqual(projects.flatMap(({ sessions }: any) => sessions.map(({ conversation, kept }: any) => [conversation.id, !!kept])).sort(), [[finished.id, false], [newer.id, true]].sort());
+  assert.deepEqual(projects.flatMap(({ sessions }: any) => sessions.map(({ conversation }: any) => conversation.id)).sort(), [finished.id, newer.id].sort());
 });
 
 test("where the user puts a project holds for every screen and over a restart, until they put it elsewhere", async (t) => {
@@ -200,7 +202,7 @@ test("where the user puts a project holds for every screen and over a restart, u
   const moved = [[["Repo", 2]], [["Notes site", 1]]];
   assert.deepEqual(await stands(), moved);
   const { sessions } = (await graph()).projects[0];
-  assert.deepEqual(sessions.map(({ conversation, kept }: any) => [conversation.id, kept]).sort(), old.slice(0, 2).map(({ id }) => [id, true]).sort(), "its two newest, of any age");
+  assert.deepEqual(sessions.map(({ conversation }: any) => conversation.id).sort(), old.slice(0, 2).map(({ id }) => id).sort(), "its two newest, of any age");
   restart();
   assert.deepEqual(await stands(), moved);
   // What needs the user comes up by itself, and goes back after that.

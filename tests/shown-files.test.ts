@@ -8,8 +8,6 @@ import { build } from "esbuild";
 import { openLog, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { KEPT_DAYS } from "../packages/coding-mailbox/src/session-files.ts";
-import { createAssistantFacts } from "../src/assistant-facts.ts";
-import { NO_NOTES } from "../src/assistant-notes.ts";
 import { mailboxLog } from "../src/mailbox-log.ts";
 import { claudeLines, gitTarget, setup, transcript } from "./fixture.ts";
 
@@ -145,7 +143,7 @@ test("what pdf.js loads is served from this app, with a policy that keeps its wo
   for (const name of [entry, ...preload]) assert.doesNotMatch(readFileSync(new URL(`../build/view/${name}`, import.meta.url), "utf8"), /PasswordException/, "pdf.js is not in what the page loads at first");
 });
 
-test("a question in the graph lists the files it came with, in order, and the page assistant's check carries none", async (t) => {
+test("a question in the graph lists the files it came with, in order", async (t) => {
   const { show, session, db, request, dir } = await showing(t), at = Date.now();
   const id = askUser(db, session, { question: "Which layout?", choices: [] }), plain = askUser(db, session, { question: "Which name?", choices: [] });
   const first = show(session, "a", { title: "Layout A", question: id, at }), second = show(session, "", { title: "Layout B", question: id, at: at + 1, gone: "removed" });
@@ -154,12 +152,6 @@ test("a question in the graph lists the files it came with, in order, and the pa
   const items = await asked();
   assert.deepEqual(items.find((item: any) => item.id === id).files.map(({ id, title, type, gone }: any) => [id, title, type, gone]), [[first, "Layout A", "html", undefined], [second, "Layout B", "html", "removed"]]);
   assert.equal(items.find((item: any) => item.id === plain).files, undefined);
-
-  const known = async (): Promise<any> => { const { forYou, ...shown } = await graph(); return { graph: shown, decisions: forYou.decisions.map((one: any) => ({ ...one, answers: one.choices })) }; };
-  const look = await createAssistantFacts({ known, mailbox: mailboxLog(join(dir, "mailbox")), read: async () => undefined })();
-  const facts = JSON.stringify(await look!.facts([...look!.now.keys()], NO_NOTES));
-  assert.match(facts, /Which layout/);
-  assert.doesNotMatch(facts, /Layout A|Layout B|page\.html/);
 
   // Revised often and long ago: the newest revision stands there and opens, while the question is open.
   for (let count = 0; count < 12; count++) show(session, "", { title: "An older layout", question: plain, at: at - 9 * 86_400_000 + count, gone: "replaced" });

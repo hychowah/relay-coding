@@ -5,7 +5,7 @@ import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { permissionRequest, runPermissionHook } from '../fixture.ts';
 import { PHONE, closed, graphScene, overlay, wentOut } from './graph-scene.ts';
 
-// The card and the bar on the graph. What a decision says and sends is in for-you.test.ts and assistant.test.ts.
+// The card and the bar on the graph. What a decision says and sends is in for-you.test.ts and graph-answers.test.ts.
 const card = (page: Page) => page.getByRole('region', { name: 'New for you' }), bar = (page: Page) => page.locator('.note-bar');
 const bright = (page: Page) => page.locator('.graph .node:not(.dim) strong, .graph .hub:not(.dim) strong').allInnerTexts();
 
@@ -18,7 +18,6 @@ for (const [device, options] of [['a computer', undefined], ['a phone', PHONE]] 
     await waits.getByText('Go on with “Clean up the date helpers”?').waitFor(); // the one that waits longest
     await waits.getByText('2 for you').waitFor();
     assert.equal(await card(page).count(), 0);
-    assert.equal(await page.getByRole('button', { name: /^Ask/ }).count(), 0, 'no assistant to ask');
 
     askUser(s.db, s.sides.works, { question: 'Read the parts in one go?', choices: ['In one go', 'Part by part'] });
     await card(page).getByRole('heading', { name: 'Read the parts in one go?' }).waitFor({ timeout: 25_000 });
@@ -64,6 +63,22 @@ test('a decision that takes more than a press has only Open, which opens that on
   await page.keyboard.press('Escape');
   await closed(page);
   assert.ok((await bright(page)).length > 5);
+  assert.deepEqual(s.failures, []);
+});
+
+test('a session that stopped has its steps in the list, and on the small card only what a press does', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, undefined, true), { page } = s, answer = await (await s.request('/api/graph')).json();
+  let stopped = false; // the graph is read again when the mailbox changes
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { ...answer.forYou, decisions: answer.forYou.decisions.filter(({ kind }: any) => stopped || kind !== 'stopped') } } }));
+  await s.openGraph();
+  await bar(page).waitFor();
+  stopped = true;
+  askUser(s.db, s.sides.atlas, { question: 'Which coast first?', choices: ['North', 'South'] });
+  await card(page).getByRole('button', { name: 'Continue' }).waitFor({ timeout: 25_000 });
+  assert.equal(await card(page).getByText('Still to do:').count(), 0);
+  await card(page).getByRole('button', { name: /^See all/ }).click();
+  await overlay(page).locator('.waiting-card').getByText('Still to do:').waitFor();
+  await overlay(page).locator('.waiting-card').getByText('Move the callers').waitFor();
   assert.deepEqual(s.failures, []);
 });
 

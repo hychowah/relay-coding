@@ -45,7 +45,7 @@ several parts needs each of their guides.
 | What you touch | Read first |
 |---|---|
 | Claude Code: starting, sending, resuming or stopping, the model and effort picker, permission requests, process records, the daemon control key | [src/claude/AGENTS.md](src/claude/AGENTS.md) |
-| Codex: the shared app-server, its model list and account usage, sends, approvals, questions, title requests, the page assistant's private app-server, conversations on a device | [src/codex/AGENTS.md](src/codex/AGENTS.md) |
+| Codex: the shared app-server, its model list and account usage, sends, approvals, questions, title requests, conversations on a device | [src/codex/AGENTS.md](src/codex/AGENTS.md) |
 | Antigravity: agy's files, `agy acp`, models, usage, modes, queued messages, permission requests | [src/antigravity/AGENTS.md](src/antigravity/AGENTS.md) |
 | OpenCode: its database, this app's own `opencode serve`, modes, sends, approvals and questions, a session busy in another program | [src/opencode/AGENTS.md](src/opencode/AGENTS.md) |
 | Another device: `devices.json`, SSH, the executor, files and code browsing there | [src/remote/AGENTS.md](src/remote/AGENTS.md) |
@@ -65,7 +65,7 @@ hosts). The coding mailbox follows its own guide.
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, resumes or stops a run, saves a design version
   or changes a setting. No Relay operation and no presentation intent may do any
-  of these. Three exceptions: the page assistant and the orchestrator handover below; and another app of
+  of these. Two exceptions: the orchestrator handover below; and another app of
   the user's, listed by name for one workspace in the targets file, may start a
   session in that workspace for something the user marked in that app, even
   hours later, and may stop a session it started. It never starts one in a mode
@@ -92,20 +92,6 @@ hosts). The coding mailbox follows its own guide.
   second session. The start message is the user's saved text; the app adds only
   its fixed texts, which the screen shows. The rules are in
   `src/orchestrator.ts`. No Relay operation or view context reaches them.
-- Turning the page assistant on is the user's permission for the app to start,
-  message, stop and replace this one read-only session on a timer. Every other
-  start, send and answer still needs the user's own action on the screen. These
-  count as the user's start, send, resume and stop wherever a rule here names
-  one. It is off until the user turns it on, and Pause stops it at once. One session
-  and one message at a time: a check, or a question the user asks it, is saved
-  before it is sent, and one whose outcome is not known is never sent again.
-  The session has no tools: no
-  MCP server, shell, file or messaging tool, and no hooks. Its answer is
-  untrusted text. It may offer the words of an answer or a message to one
-  session. Those go out only on the user's own press on this app's screen,
-  exactly as shown, after a time in which they can undo it. It never approves,
-  starts, stops or changes anything, and never alters what an approval shows. No
-  Relay operation or view context reaches it.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
   a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts
@@ -128,9 +114,9 @@ hosts). The coding mailbox follows its own guide.
   Code background job it also reads the model and effort saved in that job's
   state, only when that state names this conversation and only on a Claude Code version whose format
   was read (or, for a build whose code cannot be read, observed by hand); nothing
-  else of that file leaves `src/claude/claude-saved-job.ts`. For the page assistant's
-  session it also answers whether that job still holds the no-tools settings it was
-  started with, yes or no. For any Claude Code
+  else of that file leaves `src/claude/claude-saved-job.ts`. It also
+  answers whether that job was started without tools, yes or no, so that an old session
+  of the page assistant this app once had gets no message. For any Claude Code
   conversation it also reads the plan Claude Code keeps for it, one file by fixed
   name under the checked id, only in `src/claude/claude-plan.ts`, which never lists
   that folder or reads the agent's other drafts there. Only the
@@ -244,10 +230,9 @@ hosts). The coding mailbox follows its own guide.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;
   terminal output goes only to xterm. Send exactly the text the user saw.
-  Only the report form above may include unseen Relay text and files.
-  The page assistant's check, and the question the user asks it, are the other
-  exception: they carry text of the user's sessions, statuses and messages that they
-  may not have seen, only to the assistant's own session.
+  Of what the app sends an agent's session, only the report form above may include unseen Relay text and files.
+  The reading operations above give Relay's agent text of the user's sessions that they may not have seen, only
+  as the answer to its call, and send it to no session.
   Preview a worktree's HTML file only in an isolated iframe, never in the
   screen's own document. Keep the sandbox empty except in the desktop and
   phone canvas for picking an element of a working file here or on a
@@ -275,8 +260,8 @@ hosts). The coding mailbox follows its own guide.
   list: `src/terminal.ts` spawns `src/terminal-host.ts`, which starts the user's
   own interactive login shell, and `src/claude/claude-picker.ts` spawns
   `src/claude/claude-picker-host.ts`, which starts `claude attach`, each with an
-  argument list; and `agy acp` (`src/antigravity/AGENTS.md`), this app's `opencode serve` (`src/opencode/AGENTS.md`), a device's `ssh` connections to its executor and a device's or the
-  page assistant's private `codex app-server` (`src/codex/AGENTS.md`), each spawned with an argument list because a
+  argument list; and `agy acp` (`src/antigravity/AGENTS.md`), this app's `opencode serve` (`src/opencode/AGENTS.md`), a device's `ssh` connections to its executor and a device's
+  private `codex app-server` (`src/codex/AGENTS.md`), each spawned with an argument list because a
   long-lived stream cannot go through `execFile`, which buffers its output, or,
   for `opencode serve`, because it must outlive this app.
   A command that may start an agent's daemon (Claude Code's `--bg`, with `stop`
@@ -285,15 +270,13 @@ hosts). The coding mailbox follows its own guide.
   systemd scope of its own where the user's systemd runs, so a restart of this
   service leaves that daemon and its sessions running.
 - A new session's folder comes only from the targets file, or a folder the user
-  added on the screen, and the worktrees git reports for them. Relay operations
-  and drafts use only the targets file; an added folder is the screen's alone.
-  No operation or view context shows the agent a folder. The page assistant's
-  session is the one exception: it runs in an empty folder of this app's own in
-  the data folder.
+  added on the screen, and the worktrees git reports for them. Drafts
+  and every Relay operation that saves or starts something use only the targets file; for that, an added folder
+  is the screen's alone. The reading operations above also answer about sessions in added folders, never about a hidden workspace.
+  No operation or view context shows the agent a folder.
 - The app reads the mailbox log and never writes it. Reading starts and sends
   nothing, and only an orchestrator's start or handover the user allowed (above)
-  acts on what it says. The page assistant's check (above) may also be sent because
-  of what it says. Only `src/mailbox-log.ts` reads it, by the tables' contract
+  acts on what it says. Only `src/mailbox-log.ts` reads it, by the tables' contract
   (`packages/coding-mailbox/AGENTS.md`), and bounds its text. What the user answered, dismissed or put
   off in the graph is kept in this app's own data.
 - A file a session showed is served only by its id, through
@@ -305,7 +288,7 @@ hosts). The coding mailbox follows its own guide.
   attachment to the same viewer. The server finds the root, the conversation's
   own worktree or added folder on this computer, and reads by the code
   browser's rules. No link or image in a reply leads to this app's own address.
-  No Relay operation, view context, recording or assistant check carries a
+  No Relay operation, view context or recording carries a
   file, its path, name or title.
 - Every good account usage reading is logged for good in `usage-log.jsonl` in
   the data folder: only the figures the screen shows (fields in

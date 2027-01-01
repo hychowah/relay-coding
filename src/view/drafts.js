@@ -62,7 +62,7 @@ export function openDraft(path, status, settled, dropped) {
 }
 
 /** The text kept for `path`, also while nothing shows it. */
-export const draftText = (path) => read(path)?.text ?? '';
+const draftText = (path) => read(path)?.text ?? '';
 
 /**
  * The page's status while a composer shows the conversation. A change to stopped is the record's too, so a listing that

@@ -340,7 +340,7 @@ test("a followed Codex conversation's watches start in order, report its changes
   } };
   await client.send(a, { text: "Go on.", files: [], requestId: randomUUID() }, policy("default"));
   const conversations = createCodexConversations(connection, new DismissedFollowUps(join(dir, "data")), new DismissedQuestions(join(dir, "data")), noQuestions,
-    async () => undefined, (_id, folder) => folder, new CodexTitles(join(dir, "data")));
+    async () => undefined, (_id, folder) => folder, new CodexTitles(join(dir, "data")), join(dir, "data", "assistant"));
   let changed = 0;
   const following = createFollow(({ id }: { agent: string; id: string }, onChange) => conversations.watch(id, onChange), () => { changed++; });
   await following.follow({ agent: "codex", id: a });

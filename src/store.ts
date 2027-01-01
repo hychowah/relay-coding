@@ -5,8 +5,6 @@ import { isDeepStrictEqual } from "node:util";
 import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orchestrator.ts";
 import { HOWS, SENDS, type AskRecord } from "./project-asks.ts";
 import { placeOf } from "./devices.ts";
-import { USUAL, type AssistantRecord } from "./assistant.ts";
-import { NO_NOTES } from "./assistant-notes.ts";
 import type { Side } from "./mailbox-log.ts";
 import type { VisitRecord } from "./visits.ts";
 import { SavedRecord } from "./saved-record.ts";
@@ -188,12 +186,6 @@ export class ClaudeAsked extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "claude-asked.json"); }
 }
 
-/** The Codex conversations of the page assistant, each with its folder: they run without tools, in an app-server of their
-    own only (codex-sealed.ts). */
-export class SealedCodexConversations extends ConversationValues {
-  constructor(dataDir: string) { super(dataDir, "assistant-codex.json", "The record of the assistant’s Codex sessions"); }
-}
-
 /** For a conversation another app of the user's started (`Target.startApps`), that app's name: what it may stop. */
 export class AppStarts extends ConversationValues {
   constructor(dataDir: string) { super(dataDir, "app-starts.json", "The record of sessions that other apps started"); }
@@ -296,40 +288,9 @@ export class VisitStore {
   save(record: VisitRecord) { this.record.save(record); }
 }
 
-/** A record from before the assistant kept notes (2026-12): its choices, its session and what the user dismissed stay.
-    What it found goes, and the first check tells it everything. Nobody had chosen a model where none is saved. */
-function fromFindings({ check: _, last: _last, covered: _covered, answer: _answer, settings, ...rest }: any): AssistantRecord {
-  return { ...rest, ...(settings ? { settings: { ...settings, ...(settings.agent === USUAL.agent && !settings.model ? { model: USUAL.model } : {}) } } : {}), notes: NO_NOTES };
-}
-
-/** The page assistant's one record (assistant.ts). While its file exists and cannot be read, nobody knows whether a check
-    or a start is under way, so nothing is written and nothing runs. */
-export class AssistantStore {
-  private readonly record: SavedRecord<AssistantRecord>;
-
-  constructor(dataDir: string) {
-    const named = orNone((value) => isText(value?.agent) && isText(value.id)), lists = orNone(Array.isArray);
-    const known: Test = (saved) => { const { on, settings, session, check, dismissed, turns } = saved ?? {}; return isTable(saved) && orNone((value) => typeof value === "boolean")(on)
-      && orNone((value) => isText(value?.agent) && Number.isSafeInteger(value.minutes))(settings) && named(session) && orNone((value) => isText(value?.id))(check)
-      && lists(dismissed) && lists(session?.told) && orNone(listOf((turn) => isText(turn?.id) && Array.isArray(turn.told)))(turns); };
-    const noted: Test = ({ check, notes, last }) => [notes?.projects, notes?.sessions, notes?.explained].every(isTable) && Array.isArray(notes.found) && orNone(isTime)(last)
-      && orNone((value) => ["sessions", "projects", "decisions", "sources"].every((part) => Array.isArray(value.carried?.[part])))(check);
-    this.record = new SavedRecord(dataDir, "assistant.json", { empty: { notes: NO_NOTES }, what: "The assistant’s record", check: (saved: any) => {
-      checked(known)(saved);
-      return saved.notes === undefined ? fromFindings(saved) : checked<AssistantRecord>(noted)(saved);
-    } });
-  }
-
-  get unreadable(): boolean { return !!this.record.unreadable; }
-  read(): AssistantRecord { return this.record.shown; }
-
-  /** Saved before it returns, and with nothing changed when it throws. */
-  save(record: AssistantRecord) { this.record.save(record); }
-}
-
 /** The projects the user hides from the graph (session-graph.ts), by main worktree's folder or place key: only what is
-    drawn, and what the page assistant is told of, apart from the menu's hidden targets. While the file exists and cannot
-    be read, or says anything else, the graph draws all, nothing is saved over it, and the assistant sends nothing. */
+    drawn, apart from the menu's hidden targets. While the file exists and cannot be read, or says anything else, the graph
+    draws all and nothing is saved over it. */
 export class GraphHidden {
   /** Whether it has the form of a project; one no workspace lists any more can still be hidden or shown again. */
   static valid(project: unknown): project is string {
@@ -341,9 +302,6 @@ export class GraphHidden {
   constructor(dataDir: string) {
     this.record = new SavedRecord(dataDir, "graph-hidden.json", { empty: [], what: "The list of hidden workspaces", check: checked(listOf(GraphHidden.valid)) });
   }
-
-  /** Why nobody knows what is hidden, a phrase, or nothing. */
-  get unreadable(): string | undefined { return this.record.unreadable; }
 
   /** The same set until the list changes. */
   get projects(): ReadonlySet<string> {

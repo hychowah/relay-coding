@@ -44,9 +44,11 @@ function world() {
       return id;
     },
     graph: (fields: Partial<GraphFacts> = {}) => graphOf({ rows, takeovers: new Map(), mailbox: log, recordOf: (side) => recordsOf(log, (own) => kept.get(own)).get(side) ?? kept.get(side), places, now, choiceOf: (agent, id) => choices.get(`${agent}:${id}`), stands: (id) => settled.has(id) ? "settled" : "open", hideAfterHours: 24, hidden: new Set(), ...fields }),
-    /** One that shows by itself, not only as one of its project's newest. */
+    /** One that shows by itself, not only as one of its project's newest: two newer sessions stand beside it. */
     find(side: string, fields: Partial<GraphFacts> = {}): GraphSession | undefined {
-      return this.graph(fields).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key, kept }) => key === side && !kept);
+      const row = rows.find((row) => side === `${row.agent}:${row.id}`), leads = [...log.orchestrators.values()].includes(side);
+      const newer = row && !leads ? [0, 1].map((): FullRow => ({ ...row, id: randomUUID(), status: "idle", pinned: false, uncertain: false, finished: false, lastWriteAt: now, lastEntryAt: now })) : [];
+      return this.graph({ rows: [...rows, ...newer], ...fields }).projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions]).find(({ key }) => key === side);
     } };
 }
 
@@ -214,8 +216,9 @@ test("new work that was found stays found when readings overlap or its save fail
   row(slow).firstPrompt = async () => { await held; return { end: 10 }; };
   const graph = createSessionGraph({ listing: async () => ({ rows: w.rows, older: [] }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" },
     records: { get: (side) => w.kept.get(side), keep: (records) => { if (keepFails) throw new Error("disk full"); for (const [side, record] of records) w.kept.set(side, record); } },
-    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map() }, found: async () => [], places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
-  const shown = async () => (await graph.read()).projects.flatMap(({ sessions }) => sessions.flatMap(({ key, kept }) => kept ? [] : [key]));
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map() }, places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
+  const newer = [w.session({ lastWriteAt: at }), w.session({ lastWriteAt: at })]; // the project's two newest, which show whatever they are
+  const shown = async () => (await graph.read()).projects.flatMap(({ sessions }) => sessions.flatMap(({ key }) => newer.includes(key) ? [] : [key]));
   const first = [shown(), shown()];
   await new Promise(setImmediate);
   release();
@@ -303,19 +306,19 @@ test("a project on the graph shows at least its two newest sessions, however old
   w.say(role, merged, "merged", { at: now - 3 * day });
   w.log.formerOrchestrators.add(led);
   w.choices.set(closed, { choice: "closed", at: now - day, replyRevision: 10 });
-  const shown = (fields: Partial<GraphFacts> = {}) => w.graph(fields).projects.flatMap(({ sessions }) => sessions.map(({ key, kept }) => [key, !!kept])).sort();
+  const shown = (fields: Partial<GraphFacts> = {}) => w.graph(fields).projects.flatMap(({ sessions }) => sessions.map(({ key }) => key)).sort();
   assert.deepEqual(shown(), [], "by themselves they keep no project");
   assert.equal(w.graph().quiet[0]!.brings, 2);
   const chosen = new Map([[project, "up" as const]]);
-  assert.deepEqual(shown({ chosen }), [[merged, true], [second, true]].sort(), "not the orchestrator, a former one, a finished or a closed one");
+  assert.deepEqual(shown({ chosen }), [merged, second].sort(), "not the orchestrator, a former one, a finished or a closed one");
   // Those that show by themselves count among the two, and any other of those shows too.
   const fresh = [1, 2, 3].map((ago) => w.session({ folder: project, lastWriteAt: now - ago * hour }));
-  assert.deepEqual(shown(), fresh.map((key) => [key, false]).sort());
+  assert.deepEqual(shown(), [...fresh].sort());
   w.rows.pop(); w.rows.pop();
-  assert.deepEqual(shown(), [[fresh[0]!, false], [merged, true]].sort());
+  assert.deepEqual(shown(), [fresh[0]!, merged].sort());
   // An agent also writes to an idle transcript: the last message counts.
   w.rows.find(({ id }) => third.endsWith(id))!.lastWriteAt = now;
-  assert.ok(!shown().flat().includes(third) && !shown().flat().includes(finished));
+  assert.ok(!shown().includes(third) && !shown().includes(finished));
 });
 
 test("no more old transcripts are read than it takes to know a project's two newest", async () => {
@@ -328,7 +331,7 @@ test("no more old transcripts are read than it takes to know a project's two new
   w.choices.set("claude:closed", { choice: "closed", at: at - hour, replyRevision: 10 });
   const graph = createSessionGraph({ listing: async () => ({ rows: [...w.rows], older: old.map((one) => ({ agent: one.agent, id: one.id, folder: one.folder, lastWriteAt: one.lastWriteAt, read: async () => { read.push(one.id); return one; } })) }), mailbox: { read: () => w.log },
     choices: { get: (agent, id) => w.choices.get(`${agent}:${id}`) }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => {} },
-    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map([[c, "up"]]) }, found: async () => [], places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map([[c, "up"]]) }, places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
   const shown = async () => { read.length = 0; return (await graph.read()).projects.map(({ name, sessions }) => [name, sessions.map(({ conversation }) => conversation.id).sort()]); };
   // a1 was written to after its last message, so a2 may be newer, and is; nothing shows b; c1 led, and c2 is finished.
   assert.deepEqual(await shown(), [["a", ["a2", "closed", "fresh"]], ["c", ["c3", "c4"]]]);
@@ -360,20 +363,11 @@ test("the user's choice puts a project on the graph or in the row, and what need
     [(w, one) => { w.ask(one); w.rows[0]!.status = "running"; }, "a session there asks you"],
   ];
   for (const [change, why, fields] of stays) assert.deepEqual(stand(change, { ...put("down"), ...fields }), ["up", why]);
-  // Two of those have no end of their own, so they hold a project only for as long as its session shows by its age.
-  const at = (side: string, session = side) => ({ session: session as any, conversation: { agent: "claude" as const, id: side.split(":")[1]! } });
-  const w = world(), one = w.session({ folder: project }), facts = { ...put("down"), found: [at(one)] };
-  assert.equal(w.graph(facts).projects[0]?.stays, "the assistant found something there for you");
-  w.rows[0]!.lastWriteAt = w.rows[0]!.lastEntryAt = now - 30 * hour;
-  assert.deepEqual(w.graph(facts).projects, []);
+  // That one has no end of its own, so it holds a project only for as long as its session shows by its age.
   assert.deepEqual(stand((w) => { w.rows[1]!.uncertain = true; }, put("down"), 30 * hour), ["down"]);
-  // For you lists what it found in the orchestrator while the ring shows, also in one at rest.
-  const led = world(), lead = led.orchestrator({ lastWriteAt: now - 9 * day }), other = led.session({ folder: project });
-  assert.equal(led.graph({ ...put("down"), found: [at(lead, role)] }).projects[0]?.stays, "the assistant found something there for you");
-  assert.deepEqual(led.graph({ ...put("down"), found: [at(other, role)] }).projects, [], "what was found in one that led before holds nothing");
-  led.rows.find(({ id }) => other.endsWith(id))!.lastWriteAt = now - 30 * hour;
-  assert.deepEqual(led.graph({ ...put("down"), found: [at(lead, role)] }).projects, []);
   // While the mailbox cannot be read there is no row, so nobody puts anything there.
+  const w = world();
+  w.session({ folder: project, lastWriteAt: now - 30 * hour });
   assert.equal(w.graph({ ...put("down"), incomplete: true, now: now - 29 * hour }).projects.length, 1);
 });
 
@@ -841,7 +835,7 @@ test("a session at rest whose folder is gone gets no message, and its project's 
   const w = world(), at = Date.now(), rest = { needsFolder: true as const, lastWriteAt: at }, cut = w.session({ ...rest, folder: gone }), there = w.session({ ...rest, folder: dir }), works = w.session({ folder: gone, lastWriteAt: at }), away = w.session({ ...rest, folder: `laptop:${gone}` });
   const here = placesOf([{ target: { id: "relay", name: "Relay", directory: dir, agents: [] } as any, trees: [{ folder: dir }, { folder: gone }] as any }], () => true);
   const graph = createSessionGraph({ listing: async () => ({ rows: w.rows, older: [] }), mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => {} },
-    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map() }, found: async () => [], places: async () => here, takeovers: async () => new Map(), absence: () => undefined });
+    asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map() }, places: async () => here, takeovers: async () => new Map(), absence: () => undefined });
   const row = (side: string) => w.rows.find(({ id }) => side.endsWith(id))!;
   /** By the graph, and by itself, which must be the same. */
   const instead = async (side: string) => {

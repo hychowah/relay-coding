@@ -36,38 +36,50 @@ test('a long question and bold text show whole in the panel', { timeout: 60_000 
   assert.deepEqual(s.failures, []);
 });
 
-test('an explained question keeps its own words in reach, answers that change take no press meant for the ones before, and typed words stay', { timeout: 60_000 }, async (t) => {
-  const s = await graphScene(t), { page } = s, id = s.session('Pick a colour', '/srv/example/atlas', 5, 'busy', 'I ask below.').slice('claude:'.length), key = `claude:${id}`;
-  await page.route(`**/api/conversations/claude/${id}`, async (route) => {
-    const snapshot = await (await s.request(`/api/conversations/claude/${id}`)).json();
-    Object.assign(snapshot.session, { status: 'blocked', prompt: { question: { id: 'q1', text: 'Which colour has the button?', options: [{ label: 'Green' }] } } });
-    await route.fulfill({ json: snapshot });
-  });
-  const explained = (ask: string, answers?: string[]) => ({ ask, why: 'It matters.', leads: (answers ?? ['one']).map(() => null), ...(answers ? { answers } : {}) });
-  const answer = await (await s.request('/api/graph')).json(), found = (answers: string[]) => ({ kind: 'found', id: 'found:1', session: key, at: Date.now(), says: 'Keep the files?', source: 'm', quote: 'the files', text: 'About the files.', explained: explained('Keep the files?', answers) });
-  let answers = ['Yes, keep them', 'No, drop them'];
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { count: 2, decisions: [{ ...form(key, 'q1'), explained: explained('Which paint?') }, found(answers)] } } }));
+test('answers that get another receiver take no press meant for the one before, and typed words stay', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s, key = s.session('Pick a colour', '/srv/example/atlas', 5, 'busy', 'I ask below.');
+  const asks = (id: string, text: string, choices: string[], more: object = {}) => ({ kind: 'question', id, session: key, at: Date.now(), says: text, text, choices, laterMessages: 0, ...more });
+  const answer = await (await s.request('/api/graph')).json(), lead = { conversation: { agent: 'claude', id: s.sides.lead.split(':')[1] }, title: 'Repo orchestrator', status: 'idle' };
+  let more: object = {};
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { count: 2, decisions: [asks('q1', 'Which colour has the button?', ['Green']), asks('q2', 'Keep the files?', ['Yes, keep them', 'No, drop them'], more)] } } }));
   await s.openGraph();
   await s.node('Pick a colour').click();
-  const card = await decide(page, 'Which paint?');
-  assert.equal(await card.getByText('Which colour has the button?').count(), 0);
-  await card.getByRole('button', { name: 'Explain more' }).click();
-  await card.locator('.more').getByText('Which colour has the button?').waitFor();
-  assert.equal(await card.locator('.answers button').innerText(), 'Green');
+  assert.equal(await (await decide(page, 'Which colour has the button?')).locator('.answers button').innerText(), 'Green');
 
   const own = await decide(page, 'Keep the files?'), list = own.locator('.answers');
   await own.getByRole('button', { name: 'Other answer' }).click();
   await own.getByRole('textbox').fill('Ask me on Friday.');
-  await decide(page, 'Which paint?');
+  await decide(page, 'Which colour has the button?');
   assert.equal(await (await decide(page, 'Keep the files?')).getByRole('textbox').inputValue(), 'Ask me on Friday.');
   await page.waitForTimeout(1_500); // the cards settle
   const blocked = () => list.evaluate((element) => { for (let at: Element | null = element; at; at = at.parentElement) if ((at as HTMLElement).style.pointerEvents === 'none') return true; return false; });
   assert.equal(await blocked(), false);
   // Seen in the page itself, at the drawing that swaps them.
-  await list.evaluate((element) => { const box = element.closest('.overlay')!; new MutationObserver(() => { const first = box.querySelector('.answers button'); if (first?.textContent!.includes('No, drop them')) (window as any).swapped ??= [...box.querySelectorAll<HTMLElement>('*')].some(({ style }) => style.pointerEvents === 'none'); }).observe(box, { childList: true, subtree: true, characterData: true }); });
-  answers = ['No, drop them', 'Yes, keep them'];
+  await list.evaluate((element) => { const box = element.closest('.overlay')!; new MutationObserver(() => { if (box.textContent!.includes('so Repo orchestrator gets the words')) (window as any).swapped ??= [...box.querySelectorAll<HTMLElement>('*')].some(({ style }) => style.pointerEvents === 'none'); }).observe(box, { childList: true, subtree: true, characterData: true }); });
+  more = { instead: { why: 'folder-gone', to: lead } };
   await page.waitForFunction(() => (window as any).swapped !== undefined, undefined, { timeout: 30_000 });
   assert.equal(await page.evaluate(() => (window as any).swapped), true);
+  assert.equal(await own.getByRole('textbox').inputValue(), 'Ask me on Friday.');
+  assert.deepEqual(s.failures, []);
+});
+
+test('an answer that failed comes back with its reason and is not sent again by itself', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s;
+  await s.openGraph();
+  await page.getByRole('button', { name: /^You/ }).click();
+  s.daemon.answer({ ok: false, code: 'EBUSY', error: 'It is busy' });
+  const card = await decide(page, 'Should a file without a version');
+  await card.getByRole('button', { name: 'Yes, as the old format' }).click();
+  await card.waitFor({ state: 'detached' });
+  await wentOut(page);
+  await card.getByRole('alert').getByText('“Yes, as the old format”').waitFor();
+  await page.waitForTimeout(1_000);
+  assert.equal(s.daemon.requests.length, 1);
+  s.daemon.answer({ ok: true, op: 'reply' });
+  await card.getByRole('button', { name: 'No, refuse it' }).click();
+  await wentOut(page);
+  const short = s.sides.asks.split(':')[1]!.slice(0, 8);
+  assert.deepEqual(s.daemon.requests.map(({ text, short }) => [text.split('\n').at(-1), short]), [['Yes, as the old format', short], ['No, refuse it', short]]);
   assert.deepEqual(s.failures, []);
 });
 

@@ -2,15 +2,13 @@ import type { AgentConversations, ConversationPage, Listed, PendingPrompt, Sessi
 import { oneLine, Unreadable, watchAll } from "../agent-shared.ts";
 import { pageBlocks } from "../blocks.ts";
 import * as claudeCode from "./claude.ts";
-import { conversationContext, deliver, type ResumeRule } from "./claude-delivery.ts";
+import { conversationContext, deliver, NoTranscript, type ResumeRule } from "./claude-delivery.ts";
 import type { ClaudePermissions } from "./claude-permissions.ts";
 import { changeSessionSetting, type ClaudeSetting } from "./claude-picker.ts";
 import { sessionPlan, type SessionPlan } from "./claude-plan.ts";
 import { savedSelections, watchSavedSelections, type SavedSelections } from "./claude-saved-job.ts";
 import * as claudeTranscript from "./claude-transcript.ts";
-import { confirmSealed, startSealed, unfitClaude } from "./claude-sealed.ts";
-import { ASSISTANT, readyAssistantFolder } from "../assistant-folder.ts";
-import { phraseOf, type MessageFile, type StartOutcome } from "../config.ts";
+import type { MessageFile } from "../config.ts";
 import { withSendLog } from "../send-log.ts";
 import { replyQuestion, type ReplyQuestions } from "../reply-questions.ts";
 import type { ClaudeAsked } from "../store.ts";
@@ -85,7 +83,7 @@ function claudeSettings(saved: SavedSelections | undefined, model: string | unde
 /**
  * Claude Code conversations for one app instance, for the agents table (agent-conversations.ts): the listing, snapshot,
  * history and watch from Claude Code's own transcripts and list of running sessions, and the checked screen actions on
- * them. `assistantFolder` holds the page assistant's, which have no tools. `questions` says whether a reply asks; `asked` keeps what Claude Code said of one; `permissions` holds the tool
+ * them. A conversation in `assistantFolder` is none of this app's (assistant-folder.ts). `questions` says whether a reply asks; `asked` keeps what Claude Code said of one; `permissions` holds the tool
  * permission requests for the screen.
  */
 export function createClaudeConversations(claudePath: string, attachmentRoot: string, questions: ReplyQuestions, asked: Pick<ClaudeAsked, "get" | "set">,
@@ -106,22 +104,25 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     return done;
   }
 
+  // Every look at a conversation goes through one of these two, so that none of the old assistant's is found.
+  const ours = async (file: TranscriptFile) => { const about = await describe(file); return about && about.folder !== assistantFolder ? about : undefined; };
+  const contextOf = async (id: string) => { const context = await conversationContext(id, false); return context?.folder === assistantFolder ? undefined : context; };
+
   // Reuse pending, accepted and unconfirmed sends so a retry cannot deliver the same request twice.
   // `resume` says when a stopped conversation runs again first, without the message. `deliver` (claude-delivery.ts)
   // decides the rest, also the restart of an idle worker left on an earlier Claude Code build.
   // `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
-  function send(id: string, requestId: string, { text, answerTo, files, resume = "never", clearStaleClaim, wanted }:
-    { wanted?: () => boolean; text: string; answerTo?: string; files: MessageFile[]; resume?: ResumeRule; clearStaleClaim?: boolean }): Promise<SendOutcome> {
+  function send(id: string, requestId: string, { text, answerTo, files, resume = "never", clearStaleClaim }:
+    { text: string; answerTo?: string; files: MessageFile[]; resume?: ResumeRule; clearStaleClaim?: boolean }): Promise<SendOutcome> {
     const key = JSON.stringify([id, requestId]);
     const existing = sends.get(key);
     if (existing) return existing;
     const sending: Promise<SendOutcome> = inTurn(id, async () => {
-      if (await isAssistant(id)) {
-        if (files.length) throw new Error("The assistant takes no files");
-        await confirmSealed(claudePath, id);
-      }
-      return withSendLog(id, (receipt) => deliver(claudePath, id, { text, answerTo,
-        resume, clearStaleClaim, wanted, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt }));
+      return withSendLog(id, async (receipt) => {
+        if (!await contextOf(id)) throw new NoTranscript("this conversation has no transcript here");
+        return deliver(claudePath, id, { text, answerTo,
+          resume, clearStaleClaim, attachments: files.length ? { root: attachmentRoot, files } : undefined, receipt });
+      });
     }).then<SendOutcome, SendOutcome>(
       (delivery) => { if (answerTo) claudeCode.forgetList(); onWork?.(id); return { kind: "accepted", delivery }; },
       (error) => {
@@ -145,44 +146,18 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     return sending;
   }
 
-  /** Whether it is a session of the page assistant, which has no tools: nothing reaches one that may have some. */
-  const isAssistant = async (id: string) => (await conversationContext(id, false))?.folder === assistantFolder;
-
-  /** Starts the page assistant's session, which has no tools. */
-  async function startAssistant(text: string, choice: { model?: string; effort?: string; acceptedDirectory?: string; wanted: () => boolean }): Promise<StartOutcome> {
-    try { readyAssistantFolder(assistantFolder); } catch (error) { return { kind: "refused", reason: (error as Error).message }; }
-    return startSealed(claudePath, assistantFolder, text, { ...choice, name: ASSISTANT });
-  }
-
   /**
    * The user's Resume, in turn with sends, stops and settings: runs a stopped conversation again without a prompt.
    * `clearStaleClaim`: the user confirmed clearing a stale record that would turn the resume into a copy.
    */
   function resume(id: string, clearStaleClaim = false): Promise<{ kind: "running" } | { kind: "missing" }> {
     return inTurn(id, async () => {
-      const context = await conversationContext(id, false);
+      const context = await contextOf(id);
       if (!context) return { kind: "missing" as const };
-      if (context.folder === assistantFolder) await confirmSealed(claudePath, id);
       await claudeCode.resume(claudePath, id, context.folder, { clearStaleClaim });
       onWork?.(id);
       return { kind: "running" as const };
     });
-  }
-
-  /** Stops every session of the page assistant that runs in the background, whichever it is, and the one with the short id of
-      an unconfirmed start, which the list may not show. It tries each, then throws a phrase when one may still run; a list
-      that could not be read counts only when `known` says that one may. Without a `claude` command there is nothing to stop. */
-  async function stopAssistants({ short, known }: { short?: string; known: boolean }) {
-    const stops = new Set(short ? [short] : []), failures: string[] = [];
-    try {
-      for (const [id, running] of await claudeCode.roster(claudePath, true))
-        if (!running.terminal && await isAssistant(id).catch(() => false)) stops.add(running.id);
-    } catch (error) {
-      if (((error as Error).cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return;
-      if (known) failures.push(phraseOf(error));
-    }
-    for (const id of stops) await claudeCode.halt(claudePath, id).catch((error) => { failures.push(phraseOf(error)); });
-    if (failures.length) throw new Error(failures.join("; "));
   }
 
   /** `idleOnly`: a stop this app makes by itself, which ends no turn (`working`). */
@@ -196,9 +171,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
    */
   function setSetting(id: string, setting: ClaudeSetting): Promise<SettingOutcome> {
     return inTurn(id, async () => {
-      const context = await conversationContext(id, false);
+      const context = await contextOf(id);
       if (!context) return { kind: "missing" };
-      if (context.folder === assistantFolder) return { kind: "unavailable", reason: "The assistant's settings are in You." };
       const worker = await claudeCode.resume(claudePath, id, context.folder, { onResumed: () => onWork?.(id) });
       // `claude attach` takes the short id, so it must reach this conversation's own worker, as a send does.
       const how = claudeCode.standing(worker, id);
@@ -264,7 +238,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   // A listed transcript's row for the sidebar, described through this listing's cache.
   async function look(file: TranscriptFile, running: claudeCode.Roster | undefined, described: Listing<About>,
     accept: (folder: string) => boolean) {
-    const entry = await described(file, () => describe(file));
+    const entry = await described(file, () => ours(file));
     if (!entry) return;
     const { about } = entry;
     const listed = accept(about.folder), live = running?.get(file.id);
@@ -313,7 +287,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     async read(id) {
       const list = claudeCode.roster(claudePath).catch(() => undefined);
       const file = await claudeTranscript.newest(id);
-      const about = file && await describe(file);
+      const about = file && await ours(file);
       if (!file || !about) return;
       // The page keeps its entries' own type, which answering a question prompt needs.
       const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
@@ -329,7 +303,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     // Its own fresh list says what runs, and without it nobody can say; a session it does not name has no process.
     async now(id) {
       const running = await claudeCode.rosterFor(claudePath, id).catch((error) => { throw new Unreadable(`${(error as Error).message}.`); }), live = running.get(id);
-      const file = await claudeTranscript.newest(id), about = file && await describe(file);
+      const file = await claudeTranscript.newest(id), about = file && await ours(file);
       if (!file || !about) return;
       const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
       keepAsking(file, live, newest);
@@ -340,7 +314,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
     async history(id, before) {
       const file = await claudeTranscript.newest(id);
-      const about = file && await describe(file);
+      const about = file && await ours(file);
       if (!file || !about || before >= file.size) return;
       const { entries, before: earlier } = await page(file, () => claudeTranscript.decoder(attachmentRoot), { before });
       return { blocks: pageBlocks(entries, about.folder).blocks, before: earlier };
@@ -353,5 +327,5 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       () => watchTranscript(async () => (await claudeTranscript.newest(id))?.path, onChange)]),
   };
 
-  return { ...conversations, isAssistant, startAssistant, unfitAssistant: () => unfitClaude(claudePath), send, resume, stop, stopAssistants, setSetting };
+  return { ...conversations, send, resume, stop, setSetting };
 }

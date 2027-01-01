@@ -68,9 +68,8 @@ a shared feature (`shared-feature.test.ts`): both halves, one message to each wi
 **Mark as finished** (`graph-finish.test.ts`): the second press for a session that asks, leaving before the server answered, Undo with its question, a refusal with its reason, a session that needs another project, and where it is not offered;
 **New session** (`graph-new.test.ts`): a start with every choice, one start for two presses, the project menu by keyboard and with typos, a request that goes along, Escape and Tab, trust and a failed start in the sandboxed frame, a start that goes on after closing, and a phone's sheet with a mode that skips approvals and Codex's title request (that a real agent starts from it is not verified; the start is the **+** form's);
 the weekly usage in its header (`graph-usage.test.ts`): each account's figure and color, one read for the sidebar and the header, the panel by pointer and keyboard, an account that is unknown or still checked, a failed first read, and a phone's one row;
-the recap of an absence (`away.test.ts`): opened by itself on one of two screens on a computer and on a phone, its sections, the way back from **You**, a page that stayed open over the absence with a session or a form, and what Relay presents as it opens (what counts as an absence is tested in `tests/visits.test.ts`, and what counts as a change in `tests/session-graph.test.ts`; that Relay hides its frame on each device when the app is out of sight, which decides when the user counts as away, is not verified),
-the card and the bar on the graph (`graph-note.test.ts`): a new decision once, with Undo, on a computer and on a phone, an approval with buttons only when its whole request shows, the bright sessions and the setting; the catch-up (`catch-up.test.ts`): opened by itself on a computer and on a phone, a line for each session, a title that is a whole prompt, the way to the decisions and to a session's plain facts, and the recap in its place when the assistant cannot run (the states are tested in `tests/catch-up.test.ts`),
-what the user asks it (`talk.test.ts`): an answer with its numbers on the graph, the steps on a phone, one session's question, a message changed, undone, sent once or discarded, and a question that waits for a check; the page assistant (`assistant.test.ts`): turned on, its words on a decision, an answer to what it found or to a reply, one that failed, an approval whose request comes before its words, paused, on a computer and on a phone, an agent of an unchecked version with the other one in its place, and a start that is refused with its reason (when it runs is tested in `tests/assistant.test.ts`, what a check holds and what counts of an answer in `tests/assistant-report.test.ts`, the same for a question in `tests/assistant-talk.test.ts`, and each agent's side over stand-ins in `tests/assistant-agents.test.ts`),
+the recap of an absence (`away.test.ts`): opened by itself on one of two screens on a computer and on a phone, its sections, the way back from **You** and to a session's plain facts, a page that stayed open over the absence with a session or a form, and what Relay presents as it opens (what counts as an absence is tested in `tests/visits.test.ts`, and what counts as a change in `tests/session-graph.test.ts`; that Relay hides its frame on each device when the app is out of sight, which decides when the user counts as away, is not verified),
+the card and the bar on the graph (`graph-note.test.ts`): a new decision once, with Undo, on a computer and on a phone, an approval with buttons only when its whole request shows, the bright sessions and the setting,
 an orchestrator (`orchestrator.test.ts`): **Hand over** from the press to the old session's stop, a button that comes under the pointer, the choices above the button, each saved at once (with a save under way, one picked meanwhile, a refused one, another agent, and a saved model that is no longer listed), a phone's width, a start from a ring with the folder's trust, a quiet project in **You**, unsaved changes that hold every press that leads to a start and outlast a handover that begins by itself and a new deployment, the first start's form while the mailbox cannot be read, a mode changed elsewhere and the error that goes later, and on a phone a late handover with **Start fresh** in a mode that skips approvals (what is offered after the other failures is tested in `tests/orchestrator.test.ts`, and the words for it in `tests/takeover-words.test.ts`),
 and the update stream: one per shown screen, none for a hidden one, a fifth screen that still loads at once
 while four show conversations, and a screen that reads what it shows again when its stream comes after its first
@@ -248,7 +247,7 @@ orchestrator's conversation costs.
 Sending the user's words to a project's orchestrator when a session cannot get them is verified only against stand-ins: the
 decision in `tests/session-graph.test.ts`, the checked send in `tests/graph-routes.test.ts`, one receiver in
 `tests/one-receiver.test.ts` (over restarts, with a process killed while it saves and in the middle of a send, and a record that cannot be
-read or saved), the forms in `tests/browser/project-lead.test.ts` and `tests/browser/talk.test.ts`. That a Codex
+read or saved), the forms in `tests/browser/project-lead.test.ts`. That a Codex
 conversation whose folder is gone cannot use a message is this app's rule, not a refusal of Codex's: in its public
 source (read on 2026-12-30) a turn's start does not check that the folder exists, so Codex probably takes the message,
 and its commands then fail or run elsewhere. An idle Claude Code worker on an earlier build counts as running, so its
@@ -676,21 +675,6 @@ in neither the repository nor the tests: every page, context use, last model, re
 differ only where expected: a failed request's reply names no model, Codex pages count records, Codex block ids
 changed, and a Codex message that mentions Claude Code's command tags is shown as text.
 
-**The page assistant without tools**, on 2026-12-29, one run with each agent, in a throwaway folder and new conversations only. Claude
-Code 2.1.358: with `--permission-mode dontAsk --settings '{"disableAllHooks":true,"permissions":{"deny":["*"]}}' --strict-mcp-config`
-a session told to call the coding mailbox's tool and others tried no tool and none ran, also after a stop and a resume without flags, and its saved job (`respawnFlags`) kept the
-flags. codex-cli 0.180.0: a private app-server with the features, settings and servers off that `src/codex/codex-sealed.ts` names, and
-`environments: []`, a conversation told to call that tool and to run a shell command tried none and none ran, also when loaded again by a new app-server; an empty turn used about 7,000 input tokens.
-Add a version to `SEALED_VERSIONS` in either `-sealed.ts` file only after the same check. Verified only against stand-ins:
-the timer, a message of 60 KB over Claude Code's daemon socket and the quality of the answers over many checks. A check's size is measured in bytes in
-`tests/assistant-report.test.ts`: about 6.6 KB when one session of 20 changed and 60 KB when all did. At about 2.5 bytes a token, seen in one real
-check of 58 KB on 2026-12-30 with Claude Code, that is about 2,600 and 23,000 input tokens, without what the session already holds.
-A question's size is in `tests/assistant-talk.test.ts`: about 35 KB about 20 sessions and 14 KB about one, so about 14,000 and 6,000 tokens. How well a real agent answers one was not tried.
-Not verified: Claude Code after its daemon restarts. A known limit: only one session runs at a time, so a saved session that can never be
-stopped blocks a new one, also after a change of agent, until `assistant.json` is moved out of the data folder. What the app cannot prevent: someone who resumes the
-assistant's conversation from their own terminal or Codex runs it with what that program gives it. The coding mailbox refuses it, by the
-originator in its Codex rollout (`relay_coding_sessions_assistant`; the live check named its client `live_check`, so the app's own name was not part of it) or the flags in its Claude Code saved job.
-
 ## Odd behavior that tests hold
 
 The tests hold these as they are. None is a decision, so each is a candidate for a fix of its own, which then changes
@@ -738,4 +722,4 @@ The user's, 2026-12-30 and 2026-12-31, unless it says otherwise.
   processes that run while the user is not logged in to them.
 - Left out until the user asks: other devices, files, OpenCode 2.x (it keeps sessions in other tables and runs a shared
   background service, so it needs a plan of its own) and OpenCode workers started by an orchestrator. Not
-  planned: account usage, which the user's providers bill, and OpenCode as the page assistant.
+  planned: account usage, which the user's providers bill.

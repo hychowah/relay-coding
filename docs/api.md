@@ -163,7 +163,8 @@ inside a visible one, in a worktree of it, in another unlisted repository there,
 repository that the visible project is a folder of, or in a folder that is gone outside `.claude/worktrees`. `missing`
 says so. In a message, the names that the screen writes there are replaced when their session is not shown or keeps back its title, or the name is such a title:
 by `[name]` in a session's copied details and by `@[a session that is not shown]` or `@[a session without its name]` in a
-mention. The line above words meant for a session that cannot go on has no session ID, so its name is always `[name]`. They refuse while the mailbox cannot be read, and, hidden or not, when the saved list and the graph do not
+mention. The line above the ID of a session that shows can be the writer's own words, so it goes only when it holds the
+beginning of what is kept back of that session's title. The line above words meant for a session that cannot go on has no session ID, so its name is always `[name]`. They refuse while the mailbox cannot be read, and, hidden or not, when the saved list and the graph do not
 agree on what is hidden. The words of a session that shows, and the user's own, can still name a hidden project. That includes the name of a hidden
 workspace's session that someone typed or pasted into their words, in a message and in a title made from one. A message
 from a script (the codex-agent helper) is not known as another session's, so its words show, as `another agent`'s and

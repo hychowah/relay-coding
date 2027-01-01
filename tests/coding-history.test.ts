@@ -307,6 +307,21 @@ test("a list of IDs and a code fence stay, and a title kept back is not in a mes
   assert.deepEqual(await w.texts(got), [`Ask @[a session without its name] now.\n\n${LINE}`, w.details("[name]", ask)]);
 });
 
+test("words above the ID of a session that shows stay, however the ID ends, unless they hold a title kept back", async (t) => {
+  const w = await briefed(t), shown = w.rollout("Sort the parts"), id = shown.slice(6), from = w.one(w.mail(WORDS)), pressed = "Keep this change in Repo. Do not ask Secretplan for a change.", kept = w.one(pressed), row = (side: string) => `Claude Code session ID: ${side.slice(7)}`;
+  const stay = [...[".", ",", ")", ""].map((end) => `Merged, tests pass.\nCodex session ID: ${id}${end}`), `Merged.\nCodex session ID: ${id.toUpperCase()}`,
+    `Close these:\n\n${[id, gone().slice(6), id.toUpperCase(), gone().slice(6, 14), id].map((one) => `- Codex session ID: ${one}`).join(",\n")}.`,
+    `Why did @types/node break there?\nCodex session ID: ${id}`, ...[from, kept].map((side) => `Why did @types/node break there?\n${row(side)}`)];
+  // Also one that begins with another form, and one of a session that got a name of its own.
+  const form = `This is for the session “Fix”. That session cannot go on, so it goes to you: ${WORDS}`, formed = w.one(w.mail(form)), renamed = w.one(w.mail(WORDS));
+  await w.rename(renamed, "Bolts");
+  const mine = w.one("Mine.", ...stay), got = w.one(...[`Look: ${pressed}\n${row(kept)}`, `Look: ${WORDS}\n${row(from)}.`, `${form}\n${row(formed)}`, `${WORDS}\n${row(renamed)}`].map((text) => w.mail(text, mine)));
+  await w.hideIt();
+  assert.equal((await w.titles()).get(kept), UNNAMED);
+  assert.deepEqual(await w.texts(mine), ["Mine.", ...stay]);
+  assert.deepEqual(await w.texts(got), [`[name]\n${row(kept)}`, `[name]\n${row(from)}.`, `[name]\n${row(formed)}`, `[name]\n${row(renamed)}`]);
+});
+
 test("the user's own words stay, also where another session's message began alike", async (t) => {
   const w = await briefed(t), shown = w.one("Sort the parts"), ask = `What does this session still need, and who should do it?\nClaude Code session ID: ${shown.slice(7)}`;
   w.one(w.mail("Please review the branch and tell me", shown)), w.one(w.mail("Continue", shown));

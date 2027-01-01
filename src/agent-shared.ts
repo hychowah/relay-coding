@@ -66,36 +66,37 @@ const MENTION = new RegExp(`^${LEAD}(@.+) = ((?:${Object.keys(agentNames).join("
 const CANNOT_GO_ON = /((?:This is for|”, which) the session “).{0,80}(?=”(?: wrote)?\. That session cannot go on, so )/g;
 /** That last form in a title, which can end within it. */
 export const CANNOT_GO_ON_TITLE = /This is for the session “|”, which the session “/;
-const START = new RegExp(`^${LEAD}`), ID_ROW = new RegExp(`^${LEAD}(${Object.values(agentNames).join("|")}) session ID: (\\S+)\\s*([^]*)$`), NAME_ROW = new RegExp(`^${LEAD}Claude Code name: `);
+const START = new RegExp(`^${LEAD}`), ID_ROW = new RegExp(`^${LEAD}(${Object.values(agentNames).join("|")}) session ID: ([\\w-]+)([^]*)$`), NAME_ROW = new RegExp(`^${LEAD}Claude Code name: `);
 const agentOf = new Map(AGENTS.map((agent) => [agentNames[agent], agent]));
 /** Where copied details have a name: in the line above an ID row, and in the row under it for Claude Code's own. `start` is what of the line goes
     before the name, and `whole` the line, because a name can itself begin as a list or a quote does. */
-function detailNames(lines: string[]): { at: number; side: string; start: string; whole: string }[] {
-  // A name can begin as an ID row does. A row that is only that is never a name, as in a list of IDs.
+function detailNames(lines: string[]): { at: number; side: string; above: boolean; start: string; whole: string }[] {
+  // A name can begin as an ID row does. A row that is only that, also with a cut ID or a comma, is never a name, as in a list of IDs.
   const rows = lines.map((line) => {
     const [, name, id, more] = ID_ROW.exec(line) ?? [], agent = agentOf.get(name!);
-    return agent && { side: `${agent}:${id}`, only: !more && isConversationId(agent, id) };
+    return agent && { side: `${agent}:${agent === "opencode" ? id : id!.toLowerCase()}`, only: /^(?:[\da-f-]{8,}|ses_\w+)$/i.test(id!) && !/[\p{L}\p{N}]/u.test(more!) };
   });
   return rows.flatMap((row, at) => {
     if (!row) return [];
     const above = rows[at - 1]?.only ? "" : lines[at - 1] ?? "", lead = START.exec(above)![0], name = above.slice(lead.length).trim(), under = lines[at + 1] ?? "", called = NAME_ROW.exec(under)?.[0];
-    return [...(name && !/^(?:`{3,}|~{3,})$/.test(name) ? [{ at: at - 1, side: row.side, start: lead, whole: above }] : []),
-      ...(called && under.slice(called.length).trim() ? [{ at: at + 1, side: row.side, start: called, whole: under }] : [])];
+    return [...(name && !/^(?:`{3,}|~{3,})$/.test(name) ? [{ at: at - 1, side: row.side, above: true, start: lead, whole: above }] : []),
+      ...(called && under.slice(called.length).trim() ? [{ at: at + 1, side: row.side, above: false, start: called, whole: under }] : [])];
   });
 }
 /** `text` without the names of sessions that those forms have in it. `instead` gives what a mention says in place of `name` for
-    `<agent>:<id>`, or nothing to keep it; the other forms say `[name]`, and the one without an ID always does. */
-export function withoutNames(text: string, instead: (side: string, name: string) => string | undefined): string {
+    `<agent>:<id>`, or nothing to keep it; the other forms say `[name]`, and the one without an ID always does. `above`: it is the whole line above an
+    ID, which can be the writer's own words and no name. */
+export function withoutNames(text: string, instead: (side: string, name: string, above: boolean) => string | undefined): string {
   const away: [name: string, instead: string][] = [], unnamed = (words: string) => words.replace(CANNOT_GO_ON, "$1[name]");
-  text = unnamed(text.replace(MENTION, (line, name: string, side: string) => {
-    const other = instead(side, name.slice(1));
+  text = text.replace(MENTION, (line, name: string, side: string) => {
+    const other = instead(side, name.slice(1), false);
     if (other === undefined) return line;
     away.push([unnamed(name.trimEnd()), `@[${other}]`]); // the screen can take a space off the name in the text
     return "";
-  }));
-  const lines = text.split("\n");
-  for (const { at, side, start, whole } of detailNames(lines)) if (instead(side, whole) !== undefined) lines[at] = `${start}[name]${whole.endsWith("\r") ? "\r" : ""}`;
-  text = lines.join("\n");
+  });
+  const lines = text.split("\n"); // before the last form, which would change what a line is compared by
+  for (const { at, side, above, start, whole } of detailNames(lines)) if (instead(side, whole, above) !== undefined) lines[at] = `${start}[name]${whole.endsWith("\r") ? "\r" : ""}`;
+  text = unnamed(lines.join("\n"));
   // After the other forms, whose names can hold one of these. The longest name first, because one can begin with another.
   for (const [name, other] of away.sort(([a], [b]) => b.length - a.length)) text = text.replaceAll(name, () => other);
   return text;

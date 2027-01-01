@@ -87,7 +87,7 @@ function take(graph: ScreenGraph): ScreenGraph {
   return cleaned(numbered(graph) as ScreenGraph, (name, text) => ["title", "now", "purpose", "name"].includes(name) || text.length >= QUESTION_SHOWN - 20);
 }
 
-interface ShownSession { sessionId: string; title: string; project: string; orchestrator?: true; session: GraphSession; sent?: string } // `sent`: as it came, before the cleaning
+interface ShownSession { sessionId: string; title: string; project: string; orchestrator?: true; session: GraphSession; sent?: string; back: string[] } // as they came, before the cleaning: `sent`, and `back`, what of `sent` and the title is kept back
 const UNTITLED = "Untitled session"; // also where the title is kept back
 /** What may be spoken of: nothing else of the graph is used for an answer. */
 interface Visible { projects: { name: string; sessions: ShownSession[] }[]; sessions: Map<string, ShownSession>; decisions: Decision[]; needsYou?: number; names: Map<string, string>; shortened: Set<string>; hides: boolean;
@@ -125,8 +125,8 @@ function visible(raw: ScreenGraph, saved: readonly string[], graph: ScreenGraph)
     names.set(key, project);
     return { name: project, sessions: [...(orchestrator ? [orchestrator] : []), ...own].filter(({ mayBeHidden }) => !mayBeHidden).map((session) => {
       const came = titles.get(idOf(session.conversation));
-      const title = namesAnother(came?.title ?? "@", came?.sent, hides) || (!listed(key) && session.title === name) ? "" : oneLine(session.title, 200);
-      const shown = { sessionId: idOf(session.conversation), title: title || UNTITLED, project, ...(session === orchestrator ? { orchestrator: true as const } : {}), session, ...(came?.sent ? { sent: came.sent } : {}) };
+      const kept = namesAnother(came?.title ?? "@", came?.sent, hides), title = kept || (!listed(key) && session.title === name) ? "" : oneLine(session.title, 200);
+      const shown = { sessionId: idOf(session.conversation), title: title || UNTITLED, project, ...(session === orchestrator ? { orchestrator: true as const } : {}), session, ...(came?.sent ? { sent: came.sent } : {}), back: [came?.sent, kept && came?.title].filter((words) => !!words) as string[] };
       sessions.set(shown.sessionId, shown).set(session.key, shown);
       return shown;
     }) };
@@ -205,9 +205,12 @@ function messageOf(block: Block, agent: Agent, { sessions, hides }: Visible): Me
   words = (sent ?? script)?.body ?? words;
   if (!hides) return message(from, words, sender);
   if ((!sent && PRESSED.test(words)) || (words.includes(MENTIONED) && NOT_READ.test(words))) return "unshown";
-  return message(from, withoutNames(words, (side, name) => {
+  return message(from, withoutNames(words, (side, name, above) => {
     const shown = sessions.get(side);
-    return !shown ? "a session that is not shown" : (!shown.sent && shown.title === UNTITLED) || namesAnother(name, shown.sent, hides) ? "a session without its name" : undefined;
+    if (!shown) return "a session that is not shown";
+    // The line above an ID is often the writer's own, so it goes only with what is kept back in it.
+    const goes = above ? shown.back.some((words) => name.includes(words.slice(0, 32))) : (!shown.sent && shown.title === UNTITLED) || namesAnother(name, shown.sent, hides);
+    return goes ? "a session without its name" : undefined;
   }), sender);
 }
 

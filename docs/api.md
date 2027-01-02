@@ -132,7 +132,8 @@ Reading starts, sends and saves nothing, and does not count as a visit.
 Times are local, to the minute and with the distance from UTC (`2027-01-02T09:38+08:00`).
 
 **Overview.** `needsYou` is For you's number, absent while nobody can say, and `decisions` are For you's, in its order, without
-those whose answer is on its way. `blocksOtherWork` counts only sessions that show. `sessions` is `{onGraph, atRest}`: how many the graph draws, and how many it leaves out.
+those whose answer is on its way. `blocksOtherWork` counts only sessions that show. The order is For
+you's own, so a decision can stand higher because a session that is not shown waits for it; nothing says so. `sessions` is `{onGraph, atRest}`: how many the graph draws, and how many it leaves out.
 A decision is `{decisionId, sessionId?, title?, project?, kind, asks, choices?, since?, blocksOtherWork?, putOff?, cut?}`.
 `decisionId` is the `ref` of the graph's decision. A project is `{name, sessions}`, each session `{sessionId, title, agent,
 orchestrator?, state, since?, stage?, inMain?, says?, latestReply?, mayNeedYou?, waitsFor?}`; `state` is the graph's, with `stopped` for

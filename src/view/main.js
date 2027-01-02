@@ -255,7 +255,7 @@ function show({ view = state.view, route, panel, ...patch }) {
     // A stalled read must release the queue immediately, even if the user switches back before it settles.
     snapshotRequest?.abort();
     snapshotRequest = null;
-    snapshotFailed = false;
+    snapshotFailed = sessionGone = false;
   }
   // On a phone the sidebar would cover what opens.
   if (narrow.matches && (route || (enters && seen))) state.barOpen = false;

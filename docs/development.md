@@ -268,7 +268,7 @@ kind of message only, a subagent's report.
 Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts` (that no
 word goes without a mark, over many made-up texts), the
 operations in `tests/coding-history.test.ts` (over the app's own `/_relay/call`, synthetic Claude Code and Codex transcripts and a
-synthetic mailbox, and, for the kinds of decision, over made-up snapshots), and the stream and who may call in
+synthetic mailbox, and, for the kinds of decision and a search's pages, over made-up facts), the questions that find something in `tests/search-words.test.ts`, git's word in `tests/work-in.test.ts` (real temporary repositories), and the stream and who may call in
 `tests/relay-reading.test.ts`. There, a round of the operations leaves the data folder, the mailbox and the agents' files
 as they were. Which repository a folder is in is tested in `tests/own-repository.test.ts` over real Git
 repositories made for it, and a device's only by its paths. Not verified: Relay itself calling this app, and how

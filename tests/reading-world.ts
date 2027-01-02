@@ -24,7 +24,7 @@ export class Refused extends Error {}
 type Call = (operation: string, args?: Record<string, unknown>) => Promise<any>;
 /** The operations over made-up facts, for what the app itself cannot be brought to. A conversation is given as `{session, blocks, before?}`,
     with what it waits for among the session's fields. */
-export function over({ graph, beside, hidden = () => [], conversation = async () => undefined, history = async () => undefined, ...more }: Partial<Pick<Source, "history">> & { graph: () => Promise<any>; beside?: object; hidden?: () => string[]; conversation?: (of: { agent: string; id: string }) => Promise<any> } & Partial<Omit<Source, "conversation" | "hidden" | "sessions">>): Call {
+export function over({ graph, beside, hidden = () => [], conversation = async () => undefined, history = async () => undefined, signal = new AbortController().signal, ...more }: Partial<Pick<Source, "history">> & { signal?: AbortSignal; graph: () => Promise<any>; beside?: object; hidden?: () => string[]; conversation?: (of: { agent: string; id: string }) => Promise<any> } & Partial<Omit<Source, "conversation" | "hidden" | "sessions">>): Call {
   const reading = createCodingHistory({ sessions: async () => ({ graph: await graph(), beside: { rest: [], of: new Map(), ...beside } }), hidden: () => new Set(hidden()), history, startGone: async () => false, git: async () => ({ inMain: "unknown", why: "Not asked." }), ...more,
     async conversation(of) {
       const found = await conversation(of);
@@ -33,7 +33,7 @@ export function over({ graph, beside, hidden = () => [], conversation = async ()
       return { listed: { id: of.id, title, sent, folder, startedAt: 0, lastWriteAt: 0, lastEntryAt: 0, lastReply: "", replyRevision, activity: { status, asking, asked, held, running: false } }, before: found.before ?? null, page: { blocks: found.blocks, waits } };
     } });
   return async (operation, args = {}) => {
-    const answer = await reading.call(operation, args, new AbortController().signal);
+    const answer = await reading.call(operation, args, signal);
     if ("refused" in answer) throw new Refused(answer.refused);
     return answer.data;
   };
@@ -71,13 +71,15 @@ export async function world(t: TestContext) {
 }
 export const refused = (answer: Promise<unknown>, says: RegExp) => assert.rejects(answer, (error) => error instanceof Refused && says.test(error.message));
 
-/** Everything the operations say now, for the sessions named: each page of the overview and each of its decisions, then the sessions. */
+/** Everything the operations say now, for the sessions named: each page of the overview and each of its decisions, then the sessions and some searches. */
 export async function everything(w: Awaited<ReturnType<typeof world>>, sides: string[]) {
   const said: string[] = [], saying = (answer: Promise<unknown>) => answer.then((answer) => JSON.stringify(answer), (error) => { assert.ok(error instanceof Refused); return error.message; }).then((text) => { said.push(text); });
   const pages: any[] = [];
   do pages.push(await w.overview(pages.at(-1)?.next)); while (pages.at(-1).next);
   for (const page of pages) said.push(JSON.stringify(page));
   for (const { decisionId } of pages.flatMap(({ decisions }) => decisions)) await saying(w.call("sessions.decision", { decisionId }));
+  // What a search finds for the words that the tests put into what must stay out.
+  for (const query of ["Secretplan", "done", "words", "Go"]) await saying(w.call("sessions.search", { query }));
   for (const side of sides) await saying(w.messages(side));
   return said;
 }

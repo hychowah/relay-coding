@@ -127,6 +127,7 @@ Reading starts, sends and saves nothing, and does not count as a visit.
 | `sessions.overview` | `{page?}` | `{madeAt, complete, missing, needsYou?, sessions, decisions, projects, next?}` |
 | `sessions.decision` | `{decisionId}` | `{madeAt, complete, missing, stands, …}` |
 | `sessions.messages` | `{sessionId, before?}` | `{madeAt, complete, missing, sessionId, title, project, state, stage?, git?, messages, earlier?}` |
+| `sessions.search` | `{query, page?}` | `{madeAt, complete, missing, searched, matches, next?}` |
 
 Times are local, to the minute and with the distance from UTC (`2027-01-02T09:38+08:00`).
 
@@ -153,6 +154,18 @@ main branch still has a file as it was before; else `unknown`, with the reason i
 device is not asked. `missing` says when the agent's record itself shows that its beginning is gone; an OpenCode record never
 shows that. A message is `{from, sender?, at?, text, cut?}`, where `from` is `user`, `agent` or `another agent`.
 Messages come oldest first, the newest page by default. Steps, tool output, thinking and notes are not messages.
+
+**Search.** `query` is a question or words, at most 500 characters. A match is `{sessionId, title, project, from, sender?, at?,
+excerpt, before, newest?}`: one passage of up to 300 characters for each session, best first. `before` is for
+`sessions.messages`, whose page then ends a few messages after the match. `newest` (`{from, sender?, at?, excerpt, before}`) is a later
+passage of the session that matches too. `searched.sessions` counts the sessions this page looked through.
+
+A search compares words, not meaning (`src/search-words.ts`). Small words such as "what" and "session" do not count; case, accents
+and simple English endings make no difference. It looks at a user's message and what came until the next one together. One or two words
+must all be there; of more, two thirds. The whole question as written comes first, then more of its words, then the newer. It compares the
+cleaned text only, so a path, an address or a key finds nothing. Newest sessions come first, those on the graph and at rest alike.
+After about 20 seconds a page ends, and `next` goes on, also inside a long conversation; that one can then match on both pages.
+Searches run one at a time. No match is an empty list.
 
 An answer has at most 12,000 characters. `next` or `earlier` asks for the following page as `page` or `before`; after a
 change in between, the call is refused and says to ask again without it. `complete` is false when a page follows, when a

@@ -32,7 +32,7 @@ test("publishes the v2 manifest, operations and view described by the integratio
   assert.deepEqual([manifest.version, manifest.id, manifest.view], [2, "coding", { path: "/_relay/view" }]);
   assert.match(manifest.instructions, /Only the user can start a session/);
   const { operations } = await (await request("/_relay/operations")).json();
-  assert.deepEqual(operations.map((op: { name: string }) => op.name), ["sessions.targets", "sessions.draft", "sessions.status", "sessions.overview", "sessions.decision", "sessions.messages"]);
+  assert.deepEqual(operations.map((op: { name: string }) => op.name), ["sessions.targets", "sessions.draft", "sessions.status", "sessions.overview", "sessions.decision", "sessions.messages", "sessions.search"]);
   for (const op of operations) assert.equal(op.inputSchema.type, "object");
   assert.equal((await call("sessions.start", { draftId: "x" })).type, "error");
   assert.match((await call("sessions.targets", { extra: 1 })).message, /Unknown arguments/);
@@ -68,6 +68,7 @@ test("Relay's operations take exactly these inputs", async (t) => {
     { name: "sessions.overview", inputSchema: { type: "object", properties: { page: text }, additionalProperties: false } },
     { name: "sessions.decision", inputSchema: { type: "object", properties: { decisionId: text }, required: ["decisionId"], additionalProperties: false } },
     { name: "sessions.messages", inputSchema: { type: "object", properties: { sessionId: text, before: text }, required: ["sessionId"], additionalProperties: false } },
+    { name: "sessions.search", inputSchema: { type: "object", properties: { query: text, page: text }, required: ["query"], additionalProperties: false } },
   ]);
 });
 

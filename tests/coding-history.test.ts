@@ -657,3 +657,102 @@ test("a record that shows its beginning is gone is said to, for each agent that 
     conversation: async () => ({ session: { status: "idle" }, blocks: [{ id: "a", kind: "agent", at: 1, text: "Done." }] }), startGone: async () => true })("sessions.messages", { sessionId: side });
   assert.deepEqual([answer.complete, answer.missing], [false, ["The beginning of this conversation is gone from the agent's record."]]);
 });
+
+test("a search finds one passage for each session, best first, also at rest, and its place shows the exchange and what came after", async (t) => {
+  const w = await world(t), { repo, other } = w, search = (query: string, page?: string) => w.call("sessions.search", { query, ...(page ? { page } : {}) });
+  const filler = (n: number): ["u" | "a", string][] => Array.from({ length: n }, (_, i) => [i % 2 ? "a" : "u", `Other matter ${i}. ${"word ".repeat(300)}`]);
+  const one = w.claude(repo, [["u", "Keep the old login address working."], ["a", `Kept it, ${PLANTED}. It redirects.`], ...filler(700), ["u", "The login address may go after all."], ["a", "Gone."], ...filler(6)], 90 * 24 * hour);
+  const two = w.claude(repo, [["u", "Fix the recipe search."], ["a", "It finds plurals now; the login address is as it was."]], 80 * 24 * hour);
+  const secret = w.claude(other, [["u", "The login address of Secretplan."], ["a", "Done."]], hour);
+  await w.hide(other);
+  const answer = await search("Which old login address do we keep?"), [first] = answer.matches;
+  assert.deepEqual([answer.searched, answer.next, answer.matches.length], [{ sessions: 2 }, undefined, 1]);
+  assert.deepEqual([first.sessionId, first.project, first.from, first.excerpt], [one.side, "Repo", "user", "Keep the old login address working."]);
+  assert.match(first.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d$/);
+  const around = await w.messages(one.side, first.before), at = around.messages.findIndex(({ text }: any) => text === first.excerpt);
+  assert.ok(at >= 0 && around.messages.length - at >= 3 && around.earlier === undefined, JSON.stringify(around).slice(0, 500));
+  // A later passage that matches too is named, and its place works as well.
+  const both = (await search("login address")).matches;
+  assert.deepEqual(both.map(({ sessionId, excerpt }: any) => [sessionId, excerpt]), [[two.side, "It finds plurals now; the login address is as it was."], [one.side, "The login address may go after all."]]);
+  const keep = (await search("old login address")).matches.find(({ sessionId }: any) => sessionId === one.side);
+  assert.deepEqual([keep.excerpt, keep.newest.excerpt], ["Keep the old login address working.", "The login address may go after all."]);
+  assert.ok((await w.messages(one.side, keep.newest.before)).messages.some(({ text }: any) => text === keep.newest.excerpt));
+  const late = (await search("old login address working after")).matches[0];
+  assert.deepEqual([late.excerpt, late.newest], ["Keep the old login address working.", undefined]);
+  // Nothing that was taken out can be asked for, one by one or all together, and no match is an answer too.
+  for (const query of [KEY, "robin", "Secretplan", secret.id, "payment deploy", "???", "what did we say"]) assert.deepEqual((await search(query)).matches, [], query);
+  for (const [args, says] of [[{ query: " " }, /500 characters/], [{}, /500 characters/], [{ query: "x".repeat(501) }, /500 characters/], [{ query: "x", page: "1" }, /again without page/], [{ query: 5 }, /^Unknown argument/]] as const) await refused(w.call("sessions.search", args), says);
+});
+
+const searched = (sessions: { n: number; at: number; project?: string; blocks: [string, string][] }[], more: Record<string, any> = {}) => {
+  const side = (n: number) => `claude:${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`, all = new Map(sessions.map((session) => [side(session.n).slice(7), session])), { hidden = () => [], opened = () => {}, ...rest } = more;
+  const call = over({ hidden, graph: async () => ({ quiet: [], forYou: { decisions: [], count: 0 }, workspaces: ["one", "far"].map((name) => ({ key: `orchestrator:/srv/${name}`, name, project: `/srv/${name}`, targets: [name], ...(hidden().includes(`/srv/${name}`) ? { hidden: true } : {}) })),
+    projects: ["one", "far"].filter((name) => !hidden().includes(`/srv/${name}`)).map((name) => ({ key: `orchestrator:/srv/${name}`, name, sessions: sessions.filter(({ project = "one" }) => project === name).map(({ n, at }) => ({ key: side(n), conversation: { agent: "claude", id: side(n).slice(7) }, title: `S${n}`, state: "idle", since: 1, lastUsedAt: at, replyRevision: 1 })) })) }),
+    conversation: async ({ id }) => { opened(id); return { session: { status: "idle" }, blocks: all.get(id)!.blocks.map(([kind, text], index) => ({ id: `${index}`, kind, at: index + 1, text })) }; }, ...rest });
+  return { side, search: (query: string, page?: string) => call("sessions.search", { query, ...(page ? { page } : {}) }) };
+};
+
+test("the best passage of a session comes with a newer one that matches too", async () => {
+  const { search } = searched([{ n: 1, at: 5, blocks: [["user", "Keep the old address working."], ["agent", "Kept."], ["user", "The old address may go."], ["agent", "Gone."]] }]);
+  const { matches: [match] } = await search("keep old address working");
+  assert.deepEqual([match.excerpt, match.newest], ["Keep the old address working.", undefined]);
+  const { matches: [both] } = await search("keep old address");
+  assert.deepEqual([both.excerpt, both.newest.excerpt, both.newest.from, both.newest.before], ["Keep the old address working.", "The old address may go.", "user", "0"]);
+});
+
+test("a search that runs out of time goes on where it stopped, each session once, and one written since comes last", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const sessions = [1, 2, 3, 4].map((n) => ({ n, at: 100 - n, blocks: [["user", `Needle ${n}`]] as [string, string][] })), opened: string[] = [];
+  const { side, search } = searched(sessions, { opened: (id: string) => { opened.push(id); now += 15_000; } });
+  const first = await search("needle");
+  assert.deepEqual([first.matches.map(({ sessionId }: any) => sessionId), first.complete, first.searched.sessions], [[side(1), side(2)], false, 2]);
+  sessions[2]!.at = Date.now() + 60_000;
+  const second = await search("needle", first.next);
+  assert.deepEqual([second.matches.map(({ excerpt }: any) => excerpt), second.next, second.complete], [["Needle 4", "Needle 3"], undefined, true]);
+  assert.deepEqual(opened.map((id) => id[7]), ["1", "2", "4", "3"]);
+});
+
+test("a long conversation goes on inside itself on the next page", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const page = (before: number) => ({ blocks: [{ id: `p${before}`, kind: "user", at: before || 999, text: before === 200 ? "The needle is here" : "Hay" }], before: before === 0 ? 300 : before > 100 ? before - 100 : null });
+  const { search } = searched([{ n: 1, at: 9, blocks: [] }], { conversation: async () => ({ session: { status: "idle" }, ...page(0) }), history: async (_: unknown, before: number) => { now += 12_000; return page(before); } });
+  const first = await search("needle");
+  assert.deepEqual([first.complete, first.matches.length], [false, 1]);
+  const second = await search("needle", first.next);
+  assert.deepEqual([second.matches, second.next, second.searched.sessions], [[], undefined, 1]);
+});
+
+test("a workspace hidden while a search runs is in none of it: no match, no count, no place to go on", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const hidden: string[] = [], sessions = [{ n: 1, at: 50, project: "far", blocks: [["user", "A needle far away"]] as [string, string][] }, { n: 2, at: 40, blocks: [["user", "A needle at home"]] as [string, string][] }, { n: 3, at: 30, project: "far", blocks: [] }, { n: 4, at: 20, blocks: [["user", "needle"]] as [string, string][] }];
+  const { side, search } = searched(sessions, { hidden: () => hidden, opened: (id: string) => { if (id[7] === "2") { hidden.push("/srv/far"); now = 60_000; } } });
+  const answer = await search("needle");
+  assert.deepEqual([answer.searched, answer.matches.map(({ sessionId }: any) => sessionId)], [{ sessions: 1 }, [side(2)]]);
+  assert.ok(answer.next.includes(side(4)) && !/far|S1|S3|00000001|00000003/.test(JSON.stringify(answer)), JSON.stringify(answer));
+});
+
+test("searches run one after the other, and one whose reader left ends", async () => {
+  const going: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((done) => { release = done; }), source = { graph: async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [{ key: "claude:00000001-0000-4000-8000-000000000000", conversation: { agent: "claude", id: "00000001-0000-4000-8000-000000000000" }, title: "S", state: "idle", since: 1, lastUsedAt: 1, replyRevision: 1 }] }], quiet: [], workspaces: [], forYou: { decisions: [], count: 0 } }) };
+  const call = over({ ...source, conversation: async () => { going.push("read"); await held; return { session: { status: "idle" }, blocks: [] }; } });
+  const first = call("sessions.search", { query: "needle" }), second = call("sessions.search", { query: "needle" });
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(going.length, 1);
+  release();
+  await Promise.all([first, second]);
+  assert.equal(going.length, 2);
+  const stop = new AbortController(), ended = over({ ...source, signal: stop.signal, conversation: async () => { stop.abort(); return { session: { status: "idle" }, blocks: [] }; } })("sessions.search", { query: "needle" });
+  await assert.rejects(ended, { name: "AbortError" });
+});
+
+test("more matches than an answer holds are said, and the answer stays within its size", async () => {
+  const many = Array.from({ length: 40 }, (_, n) => ({ n: n + 1, at: n, blocks: [["user", `Needle ${'"'.repeat(3_000)}`]] as [string, string][] }));
+  const { search } = searched(many), answer = await search("needle");
+  assert.ok(JSON.stringify(answer).length <= 12_000);
+  assert.ok(answer.matches.length >= 8);
+  assert.deepEqual([answer.searched.sessions, answer.complete, answer.missing], [40, false, [`${40 - answer.matches.length} more sessions match. Ask with more words to find the right one.`]]);
+});

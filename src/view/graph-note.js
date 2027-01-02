@@ -1,4 +1,4 @@
-// What stands above the row at rest while no panel is open: a small card for a decision that came up while the user
+// What stands above the bar while no panel is open: a small card for a decision that came up while the user
 // looks at the graph, else a bar with how many are for them and the first one. On a phone You says that (graph.js), so
 // only the card shows. The card's answers go the way they go in For you (for-you.js).
 import { api, html, useLayoutEffect, useRef, useState } from './ui.js';

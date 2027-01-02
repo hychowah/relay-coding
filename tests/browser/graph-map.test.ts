@@ -102,7 +102,7 @@ test('what asks outside the view has a label at the edge that leads there, an or
   // An orchestrator keeps its ring, with a line to You.
   await s.change(() => { s.answer.projects.find(({ name }: any) => name === 'ledger').orchestrator.state = 'asking'; });
   await page.locator('.hub.asking').waitFor();
-  await s.settled(() => drag(page, [500, 750], [-1100, 0]));
+  await s.settled(() => drag(page, [460, 750], [-1100, 0]));
   await labels.filter({ hasText: /waiting for you|ledger orchestrator/ }).first().waitFor();
   assert.equal(await page.locator('.link.asking').count(), 3);
   assert.deepEqual(s.failures, []);

@@ -150,7 +150,7 @@ test('Initialize Git confirms the workspace in the project panel and leaves Star
   assert.deepEqual(s.failures, []);
 });
 
-test('a project without an orchestrator gets one from its ring, and a quiet one from You, where one with an orchestrator opens it; the + form keeps its own choices', { timeout: 60_000 }, async (t) => {
+test('a project without an orchestrator gets one from its ring, and a quiet one from the bar, where one with an orchestrator opens it; the + form keeps its own choices', { timeout: 60_000 }, async (t) => {
   const s = await scene(t), { page, section, button, hub, repo, dir } = s;
   for (const name of ['quiet-one', 'led-one']) {
     execFileSync('git', ['init', '-q', '-b', 'main', join(dir, name)]);
@@ -189,16 +189,19 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   assert.deepEqual(await last(), before);
   assert.equal(await stored(), kept);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: /^You, / }).click();
-  await overlay(page).getByRole('button', { name: 'quiet-one' }).waitFor();
+  const inBar = (name: string) => page.locator('.graph-rest .chips button', { hasText: name });
+  await inBar('quiet-one').waitFor();
   // One whose orchestrator is at rest for longer than the graph shows it opens that orchestrator, with all its panel has.
-  await overlay(page).getByRole('button', { name: 'led-one Has an orchestrator' }).click();
+  await inBar('led-one').click();
   await button('Hand over to a new session').waitFor();
   assert.match(await overlay(page).locator('.overlay-head').innerText(), /^Led one orchestrator[^]*\nOrchestrator · Claude Code/);
-  // A reading without the mailbox knows no quiet projects, and what is typed here stays.
+  // A reading without the mailbox knows no orchestrator, and what is typed here stays.
   await button('Edit start message').click();
   await section.getByRole('textbox', { name: 'Start message' }).fill('Lead it.');
-  await page.route('**/api/graph', async (route) => route.fulfill({ json: { ...await (await s.request('/api/graph')).json(), incomplete: true, quiet: [], forYou: { decisions: [] } } }), { times: 1 });
+  await page.route('**/api/graph', async (route) => {
+    const answer = await (await s.request('/api/graph')).json();
+    await route.fulfill({ json: { ...answer, incomplete: true, quiet: answer.quiet.map(({ key, name, restedAt }: any) => ({ key, name, restedAt })), forYou: { decisions: [] } } });
+  }, { times: 1 });
   await page.waitForResponse('**/api/graph', { timeout: 20_000 }); // the graph's next reading
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   assert.equal(await section.getByRole('textbox', { name: 'Start message' }).inputValue(), 'Lead it.');
@@ -206,8 +209,7 @@ test('a project without an orchestrator gets one from its ring, and a quiet one 
   await overlay(page).getByText('The parser reads the new format.').waitFor();
   await page.keyboard.press('Escape');
   await closed(page);
-  await page.getByRole('button', { name: /^You, / }).click();
-  await overlay(page).getByRole('button', { name: 'quiet-one No orchestrator' }).click({ timeout: 20_000 }); // with the next reading
+  await inBar('quiet-one').click();
   await button('Start orchestrator').waitFor();
   assert.equal(await overlay(page).locator('h2').innerText(), 'quiet-one');
   assert.deepEqual(s.failures, []);

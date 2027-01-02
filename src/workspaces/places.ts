@@ -1,5 +1,5 @@
 // The rules of what a folder belongs to, over the workspaces' worktrees as listed: which workspace, worktree and branch,
-// and which project; and of the projects the app knows: a project's name and working folder, where an orchestrator can start, and which projects a saved hidden choice means.
+// and which project; and of the projects the app knows: a project's name and working folder, and which projects a saved hidden choice means.
 // Each is a function of what it is given; only `exists`, passed in, asks the disk.
 import type { Target } from "../config.ts";
 import { deviceOf, LOCAL_DEVICE, placeKey, placeOf } from "../devices.ts";
@@ -38,8 +38,9 @@ export const groupOf = (listed: WorkspaceListing[], folder: string) =>
 
 /** A project the app knows. `path` is what it is called by wherever something is kept by project (`projectIn`), and
     `folder` its main worktree's folder, which is another one when its Git data is in a folder of its own.
-    `canStart`: one of its workspaces `startsOrchestrator`. `targets`: the ids of its workspaces. */
-export interface KnownProject { path: string; folder: string; name: string; targets: string[]; canStart?: true }
+    `targets`: the ids of its workspaces. `git`: one of them lists worktrees;
+    without it the folder is outside Git, or git could not list it, which are not told apart. */
+export interface KnownProject { path: string; folder: string; name: string; targets: string[]; git?: true }
 /** Whether an orchestrator can start in a workspace: a Git repository on this computer, with an agent it allows. */
 export const startsOrchestrator = ({ target, trees }: { target: Target; trees: Worktree[] }) => deviceOf(target) === LOCAL_DEVICE && target.agents.length > 0 && trees.length > 0;
 /** Where a session's folder is. `listed`: in a worktree or folder some workspace lists, so its project is certain.
@@ -57,7 +58,6 @@ export interface Places { projects: KnownProject[]; placeOf(folder: string): Pla
  */
 export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists: (folder: string) => boolean): Places {
   const names = new Map<string, string>(), folders = new Map<string, string>(), trees: { folder: string; root: string; project: string; whole: boolean }[] = [];
-  const starts = new Set(listed.filter(startsOrchestrator).map(({ trees }) => projectIn(trees)));
   const spaces = listed.map(({ target, trees }) => {
     const directory = placeKey(deviceOf(target), target.directory);
     return { id: target.id, directory, name: target.name, trees, project: projectIn(trees) ?? directory };
@@ -79,7 +79,7 @@ export function placesOf(listed: { target: Target; trees: Worktree[] }[], exists
     const project = tree?.project ?? nested?.[1] ?? folder;
     return { project, listed: !!tree || !!nested, linked: root !== (folders.get(project) ?? project) && (onDevice || exists(root)), ...(onDevice ? { onDevice } : {}) };
   };
-  return { projects: [...names].map(([path, name]) => ({ path, folder: folders.get(path)!, name, targets: spaces.filter(({ project }) => project === path).map(({ id }) => id), ...(starts.has(path) ? { canStart: true } : {}) })),
+  return { projects: [...names].map(([path, name]) => ({ path, folder: folders.get(path)!, name, targets: spaces.filter(({ project }) => project === path).map(({ id }) => id), ...(spaces.some(({ project, trees }) => project === path && trees.length) ? { git: true } : {}) })),
     placeOf(folder) {
       const place = known.get(folder) ?? find(folder);
       known.set(folder, place);

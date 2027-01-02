@@ -12,7 +12,7 @@ test("a folder belongs to its worktree's repository, and projects keep the menu'
   const listed = [{ target: { id: "b", name: "Beta", directory: "/srv/b", agents: [] } as any, trees: [] },
     { target: { id: "a", name: "Alpha fix", directory: "/srv/a-fix", agents: [] } as any, trees: [{ folder: "/srv/a" }, { folder: "/srv/a-fix" }] as any }];
   const found = placesOf(listed, () => true), of = (folder: string) => { const { project, linked } = found.placeOf(folder); return [project, linked]; };
-  assert.deepEqual(found.projects, [{ path: "/srv/b", folder: "/srv/b", name: "Beta", targets: ["b"] }, { path: "/srv/a", folder: "/srv/a", name: "a", targets: ["a"] }]);
+  assert.deepEqual(found.projects, [{ path: "/srv/b", folder: "/srv/b", name: "Beta", targets: ["b"] }, { path: "/srv/a", folder: "/srv/a", name: "a", targets: ["a"], git: true }]);
   assert.deepEqual([of("/srv/a"), of("/srv/a-fix/src"), of("/srv/b"), of("/srv/b/inside"), of("/srv/c/.claude/worktrees/x"), of("/srv/a/.claude/worktrees/new/src")],
     [["/srv/a", false], ["/srv/a", true], ["/srv/b", false], ["/srv/b/inside", false], ["/srv/c", true], ["/srv/a", true]]);
 });
@@ -22,12 +22,12 @@ test("a repository whose Git data is in a folder of its own is one project, by i
     const { own, fix } = atlas(git, linkedKnows);
     for (const listed of [[own, fix], [fix, own]]) {
       const found = placesOf(listed, () => true), of = (folder: string) => { const { project, linked } = found.placeOf(folder); return [project, linked]; };
-      assert.deepEqual(found.projects, [{ path: git, folder: "/srv/atlas", name: "Atlas", targets: listed.map(({ target }) => target.id) }]);
+      assert.deepEqual(found.projects, [{ path: git, folder: "/srv/atlas", name: "Atlas", targets: listed.map(({ target }) => target.id), git: true }]);
       // Sessions this app started in the Git folder work in the main worktree too.
       assert.deepEqual(["/srv/atlas", "/srv/atlas/docs", git, "/srv/atlas-fix", "/srv/atlas/.claude/worktrees/new"].map(of), [[git, false], [git, false], [git, false], [git, true], [git, true]]);
     }
   }
-  assert.deepEqual(placesOf([atlas().fix], () => true).projects, [{ path: separateGit, folder: "/srv/atlas", name: "atlas", targets: ["fix"] }]);
+  assert.deepEqual(placesOf([atlas().fix], () => true).projects, [{ path: separateGit, folder: "/srv/atlas", name: "atlas", targets: ["fix"], git: true }]);
 });
 
 const space = (id: string, directory: string, trees: Worktree[] | Error = [], fields: Partial<Target> = {}): Target & { trees: Worktree[] | Error } =>

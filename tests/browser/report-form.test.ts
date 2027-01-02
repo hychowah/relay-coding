@@ -10,10 +10,10 @@ test('standalone opens Workspace and Graph even with Relay report parameters', a
   page.setDefaultTimeout(6_000);
   await page.goto(local + '/');
   await page.getByRole('button', { name: 'Graph' }).click();
-  const quiet = page.getByRole('button', { name: 'See the quiet projects' });
-  await quiet.waitFor();
+  const graph = page.getByRole('group', { name: 'Workspaces', exact: true });
+  await graph.waitFor();
   await page.reload();
-  await quiet.waitFor();
+  await graph.waitFor();
   // A bridge started by mistake would post relay.ready to this window at its own origin.
   await page.addInitScript(() => {
     window.addEventListener('message', ({ data }) => {

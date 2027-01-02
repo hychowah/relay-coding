@@ -1,4 +1,4 @@
-// A project in the hand on a computer: from the row of those at rest to the map, or from the map to the row. It knows the
+// A project in the hand on a computer: from the bar or its list to the map, or from the map to the bar. It knows the
 // gesture, what it is over and where it would stand, and no rule about a project: what stays says the server's `stays`.
 // What a drop does is graph.js's. The map's own hand (graph-map.js) leaves a press on a project to this one.
 import { html } from './ui.js';
@@ -7,9 +7,9 @@ export const DRAG = 5; // px before a press becomes a drag
 const CHIP = 19; // px from the chip's corner to its ring, which the pointer holds
 
 /**
- * Listens on the canvas `root` and the row beside it. `carry.current` is what graph.js says now: `{graph, foot, set(carried),
- * preview(project, side, above), drop({key, name, up, side, above, x, y})}`. `set` hears what is in the hand, for `Ghost` and the row, or null:
- * `{key, name, up, why, over, ghost}`; `up`: it came from the row; `why`: it stays where it is; `over`: a drop here moves it.
+ * Listens on the canvas `root` and the bar beside it. While nobody can say who holds a role (`incomplete`) it takes nothing. `carry.current` is what graph.js says now: `{graph, foot, set(carried),
+ * preview(project, side, above), drop({key, name, up, side, above, x, y})}`. `set` hears what is in the hand, for `Ghost` and the bar, or null:
+ * `{key, name, up, why, over, ghost}`; `up`: it came from the bar; `why`: it stays where it is; `over`: a drop here moves it.
  * `view`: the camera's `heading(point)`, `room()`, px beside an open panel, and `scale()`, of a ring.
  * `takes(event)`: whether a press is on a project, so that the map does not move with it. `cancel()` puts back what is in
  * the hand and says which pointer it was and where, `{id, x, y}`, and `update()` follows a new reading.
@@ -17,15 +17,16 @@ const CHIP = 19; // px from the chip's corner to its ring, which the pointer hol
 export function carrying(root, carry, { heading, room, scale }) {
   const space = root.parentElement;
   let held = null, dragged = false;
-  const itemOf = (event) => event.button || !event.isPrimary ? null : event.target.closest('.graph-rest button[data-place], .graph-map > .hub[data-place]');
-  const projectOf = ({ key, up }) => (up ? carry.current.graph.quiet : carry.current.graph.projects).find((project) => project.key === key);
+  const itemOf = (event) => event.button || !event.isPrimary || carry.current.graph.incomplete ? null : event.target.closest('.graph-rest :is(button[data-place], [data-pull]), .graph-map > .hub[data-place]');
+  const projectOf = ({ key, up }) => !carry.current.graph.incomplete && (up ? carry.current.graph.quiet : carry.current.graph.projects).find((project) => project.key === key);
 
   function press(event) {
     dragged = false;
     const item = itemOf(event);
     if (held || !item) return;
-    const own = { key: item.dataset.place, up: !!item.closest('.graph-rest') };
-    if (projectOf(own)) held = { ...own, id: event.pointerId, x: event.clientX, y: event.clientY };
+    const own = { key: item.dataset.place ?? item.dataset.pull, up: !!item.closest('.graph-rest') };
+    // A finger that goes up or down in a list that scrolls scrolls it.
+    if (projectOf(own)) held = { ...own, sideways: event.pointerType === 'touch' && !!item.closest('.scrolls'), id: event.pointerId, x: event.clientX, y: event.clientY };
   }
   function lift() {
     dragged = held.moved = true;
@@ -39,7 +40,12 @@ export function carrying(root, carry, { heading, room, scale }) {
     if (!held || event.pointerId !== held.id) return;
     if (!event.buttons) return cancel(); // it ended where nobody told the page
     const { clientX: x, clientY: y } = event;
-    if (!held.moved) { if (Math.hypot(x - held.x, y - held.y) < DRAG) return; lift(); }
+    if (!held.moved) {
+      const dx = Math.abs(x - held.x), dy = Math.abs(y - held.y);
+      if (Math.hypot(dx, dy) < DRAG) return;
+      if (held.sideways && dy >= dx) { held = null; return; }
+      lift();
+    }
     held.at = { x, y };
     look();
   }
@@ -111,7 +117,7 @@ export function carrying(root, carry, { heading, room, scale }) {
     } };
 }
 
-/** Where a project from the row will stand, with its sessions. */
+/** Where a project from the bar will stand, with its sessions. */
 export function Ghost({ carried }) {
   if (!carried?.ghost) return '';
   const { ring, words, above, sessions, scale } = carried.ghost;

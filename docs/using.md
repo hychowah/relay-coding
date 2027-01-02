@@ -106,35 +106,43 @@ the number on **Graph** does not change. A question you dismissed keeps no sessi
 at least its two newest sessions, however old; a session that you marked as finished, or that automatic cleanup finished, is
 not among them, and neither is an orchestrator. An orchestrator
 keeps its ring for as long as its project shows. A project leaves when its last session would leave by the hours, and the two newest do not keep it, unless its orchestrator
-still has something to do or you put it on the graph yourself (below); one with an orchestrator then goes to the row of projects at rest. When nothing is left and nothing rests, the graph says so, and **See the quiet projects** opens **You**,
-where the projects that can get an orchestrator are listed.
+still has something to do or you put it on the graph yourself (below); it then goes to the bar at the bottom.
 
-**Projects at rest** stand in a row at the bottom of the graph, on a phone above **You**: a small ring, the name and when the orchestrator, or without one its newest session, was last active.
-A project is there when you moved it there, or when it has an orchestrator with nothing to do and no session that shows by the hours. One whose orchestrator's session is not found here is only under **Quiet projects**, unless you moved it down. An orchestrator has something to do while it works, asks you,
+**The bar at the bottom** has every workspace that is not on the graph, on a phone above **You**: those you moved there and those with nothing to show, with or
+without an orchestrator, and also a folder without Git. The last active come first. It shows as many names as fit, and **N more** opens the list of all of them. A dot
+in the ring means that the project has an orchestrator, an open ring that it has none, and a square that the app finds no Git repository of its own there.
+Press one to open its orchestrator, or where there is none the panel to start one or a session. The line under the title says when it was last active.
+
+A project goes up by itself when it gets something to do: its ring rises from the bar to its place, on a phone at the top, and its sessions come out of it. When it comes
+to rest it goes back. An orchestrator has something to do while it works, asks you,
 stopped before it finished, still owes a reply (also when you put it off until tomorrow), has a message coming in, or starts or hands over; it then stays on the graph
 however long that lasts. One that only waits, for a reply or for a message of its own to arrive, stays for the hours of **Hide after**.
-Press a project to open its orchestrator; the line under the title says when it was last active. When a project gets something to do, its ring rises
-from the row to its place, on a phone at the top, and its sessions come out of it; when it comes to rest it goes back. With many projects the row
-scrolls sideways. While the mailbox cannot be read, nobody can say who has an orchestrator, so there is no row.
 
-**Move a project yourself** on a computer: drag it from the row to the map, or drag its ring or name from the map to the row.
-Going up, a dashed ring shows where it will stand, on the side of **You** where you hold it; going down, the row keeps a place
+**Find a workspace** at the left of the bar, or the **/** key while you type nowhere else, searches every workspace by name and folder, also those on the graph and the
+hidden ones. On a phone, tap the magnifier. **↑** and **↓** choose, **Enter** opens, and **Escape** clears the words and then closes the list. For a workspace on
+the graph the view moves to its ring, and **Enter** there opens it. A hidden one is shown again and opens; **Undo** in the note hides it again.
+To add a folder, go to **Workspace**.
+
+While the mailbox cannot be read, nobody can say who has an orchestrator. The bar then keeps its names and the search, with plain rings, and nothing can be moved.
+
+**Move a project yourself** on a computer: drag it from the bar or its list to the map, or drag its ring or name from the map to the bar.
+Going up, a dashed ring shows where it will stand, on the side of **You** where you hold it; going down, the bar keeps a place
 for it. **Escape**, or a drop where it came from, changes nothing. Without dragging, and on a phone, open the project:
-**Move up to the graph** or **Move down to the row** stands under the title. Your choice holds for every screen, also over a restart, until you
+**Move up to the graph** or **Move down to the bar** stands under the title. Your choice holds for every screen, also over a restart, until you
 make the other one: a project you moved up stays however old its sessions are, and one you moved down rests although it has
 recent sessions. What needs you still comes up. While something there asks you, stopped, works or has work left, or while its
 orchestrator has something to do or is changing, the project stays on the graph, and its panel and the
 drag say why; one that you moved down comes up by itself for that long and goes back after it. When a
 project turns out to be busy as you move it down, your choice is kept and a note at the bottom says that it goes later. When your
 choice could not be saved, the note says so and offers **Try again**. It stays until you close it or move a project again. In a project you moved down, a
-session that only waits for a reply and a message that could not be delivered do not show. A project without an
-orchestrator can rest there too; when messages wait for its next orchestrator, the row says how many. Dragging anywhere else, also from on top of a session, still moves the map.
+session that only waits for a reply and a message that could not be delivered do not show. When messages wait
+for the next orchestrator of a project, the bar says how many. Dragging anywhere else, also from on top of a session, still moves the map.
 
-**All workspaces**, beside it, opens the list of workspaces: clear a checkbox to hide that workspace from the graph, and
+**All workspaces**, beside **Hide after** at the top, is where you choose what the graph leaves out. It opens the list of workspaces: clear a checkbox to hide that workspace from the graph, and
 check it again to bring it back. Each change applies at once and holds for every screen of the app. The list has one entry
-per project, also when several workspaces belong to one repository, and also the quiet ones and hidden ones that are no
+per project, also when several workspaces belong to one repository, and also those in the bar and hidden ones that are no
 longer in the workspace menu. A repository that keeps its Git data in a folder of its own goes by its working folder, where git can tell which that is. A new workspace shows by itself. A hidden workspace leaves with its ring, sessions, lines and
-cards, its share of the number on **Graph** and its place in the row and under **Quiet projects**. Only the graph changes: its sessions,
+cards, its share of the number on **Graph** and its place in the bar; only the search there still finds it. Only the graph changes: its sessions,
 a handover and automatic handover go on, and **Workspace** and its menu stay as they are. The button then says how many are
 hidden and how much waits for you there, such as **2 hidden, 1 waiting**, and the list says in which workspace. A session
 in the graph that waits for one in a hidden workspace still names it. Once a hidden workspace is
@@ -233,7 +241,7 @@ time and the others stand under it, a line each. What other work waits for comes
 Each matter is there once: a session that asks a question and repeats it in its reply has one card, and when its reply
 asks something else too, the card says so. The numbers on **You** and on **Graph** count this list.
 
-**A new decision comes up on the graph** by itself while you look at it: a small card above the projects at rest, with the question
+**A new decision comes up on the graph** by itself while you look at it: a small card above the bar, with the question
 and the answers. An answer there works as it does in **For you**, with the same 5
 seconds. One that needs more than a press, or does not fit the card whole (an approval with a long request, say), has only **Open**. Close the card and it stays away; the decision is still in the list. Several come one
 after the other. Otherwise a bar in that place says how many are for you and which is first; on a phone the line beside **You** does.
@@ -304,12 +312,6 @@ messages, then press **Ask \<project>**. Once the orchestrator has the request, 
 you changed it meanwhile. A request that reached that orchestrator does not go again in the same words; the form says when
 you last asked, and other words can be asked. It is not offered with files attached, for a session on another device or for one that can no longer get messages.
 
-Under the cards, **Quiet projects** lists the projects that are not on the graph, without the hidden ones: each that you moved down or that has an
-orchestrator, and each Git project of the workspace menu on this computer that can get one. Each says which it is. One with
-an orchestrator opens it, with its **Summary**, **Chat** and handover, however long ago it last wrote. When
-that session is not found here, the panel says since when it has had the role. While the mailbox
-cannot be read, nobody can say who has an orchestrator, so the list is left out.
-
 **While you were away** opens by itself when you come back after a quarter of an hour or more without the app on any of
 your screens, if something happened. It names the session you were at and what it was doing when you left, shows the
 list **For you** as it stands now, and then says what each session did meanwhile: asked you something, was merged, stopped
@@ -321,13 +323,13 @@ It opens on one screen only, once, and never over an open session, an unsent req
 screens, the button with its times at the top of **You** opens it, until you are away again. No agent or model is used for it.
 
 An orchestrator needs a Git repository. For a workspace folder outside Git on this computer (Linux), press
-its ring and choose **Initialize Git**. Check the folder path and choose **Create repository** or **Cancel**.
+its name in the bar or its ring and choose **Initialize Git**. Check the folder path and choose **Create repository** or **Cancel**.
 This creates a new `.git` folder with `main` as the first branch. Your files stay as they are, with nothing staged
 or committed. **Start orchestrator** then appears in the same panel. In a folder you added through
 **Choose a folder…**, you can also use **New session** without Git.
 If the folder is missing from the workspace menu, add it through **Open workspace… › Choose a folder…** first.
 
-A ring without an orchestrator, or a quiet project without one, opens **Start orchestrator**: the agent, model, effort, permission mode
+A ring without an orchestrator, or one in the bar without a dot, opens **Start orchestrator**: the agent, model, effort, permission mode
 and start message of the new session, kept for that project apart from the **+** form. The app adds one line that asks the
 session to take the role, shown under your message. A permission mode that skips approvals is named on the button.
 

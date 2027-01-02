@@ -329,10 +329,13 @@ test("no more old transcripts are read than it takes to know a project's two new
   w.rows.push(row("fresh", a, 1), row("closed", a, 2));
   w.log.formerOrchestrators.add("claude:c1");
   w.choices.set("claude:closed", { choice: "closed", at: at - hour, replyRevision: 10 });
-  const graph = createSessionGraph({ listing: async () => ({ rows: [...w.rows], older: old.map((one) => ({ agent: one.agent, id: one.id, folder: one.folder, lastWriteAt: one.lastWriteAt, read: async () => { read.push(one.id); return one; } })) }), mailbox: { read: () => w.log },
+  const graph = createSessionGraph({ listing: async () => ({ rows: [...w.rows], older: old.map((one) => ({ agent: one.agent, id: one.id, folder: one.folder, lastWriteAt: one.lastWriteAt, ...(one.id === "r1" ? { cleaned: true as const } : {}), read: async () => { read.push(one.id); return one; } })) }), mailbox: { read: () => w.log },
     choices: { get: (agent, id) => w.choices.get(`${agent}:${id}`) }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => {} },
     asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set() }, placed: { projects: new Map([[c, "up"]]) }, places: async () => places, takeovers: async () => new Map(), absence: () => undefined });
   const shown = async () => { read.length = 0; return (await graph.read()).projects.map(({ name, sessions }) => [name, sessions.map(({ conversation }) => conversation.id).sort()]); };
+  // What cleanup finished is not read either, and says when its project was last active.
+  old.push(row("r1", project, 30));
+  assert.deepEqual((await graph.read()).quiet.map(({ name, restedAt, brings }) => [name, restedAt, brings]), [["Relay", at - 30 * hour, undefined]]);
   // a1 was written to after its last message, so a2 may be newer, and is; nothing shows b; c1 led, and c2 is finished.
   assert.deepEqual(await shown(), [["a", ["a2", "closed", "fresh"]], ["c", ["c3", "c4"]]]);
   assert.deepEqual(read, ["a1", "c1", "c2", "c3", "c4", "a2"]);
@@ -341,12 +344,12 @@ test("no more old transcripts are read than it takes to know a project's two new
   assert.deepEqual([(await shown())[0], read], [["a", ["closed", "fresh"]], ["c1", "c2", "c3", "c4"]]);
 });
 
-test("the user's choice puts a project on the graph or in the row, and what needs them or works stays on the graph", () => {
+test("the user's choice puts a project on the graph or in the bar, and what needs them or works stays on the graph", () => {
   const stand = (change: (w: ReturnType<typeof world>, one: string, lead: string) => void, fields: Partial<GraphFacts> = {}, age = hour) => {
     const w = world(), lead = w.orchestrator({ lastWriteAt: now - age }), one = w.session({ folder: project, lastWriteAt: now - age });
     change(w, one, lead);
     const { projects, quiet } = w.graph(fields);
-    assert.equal(projects.length + quiet.filter(({ rests }) => rests).length, 1, "in one of the two");
+    assert.equal(projects.length + quiet.length, 1, "in one of the two");
     return projects.length ? ["up", projects[0]!.stays] : ["down"];
   };
   const put = (place: "up" | "down") => ({ chosen: new Map([[project, place]]) }), nothing = () => {};
@@ -365,23 +368,23 @@ test("the user's choice puts a project on the graph or in the row, and what need
   for (const [change, why, fields] of stays) assert.deepEqual(stand(change, { ...put("down"), ...fields }), ["up", why]);
   // That one has no end of its own, so it holds a project only for as long as its session shows by its age.
   assert.deepEqual(stand((w) => { w.rows[1]!.uncertain = true; }, put("down"), 30 * hour), ["down"]);
-  // While the mailbox cannot be read there is no row, so nobody puts anything there.
+  // While the mailbox cannot be read nobody can say who holds a role, and being put down does not count.
   const w = world();
   w.session({ folder: project, lastWriteAt: now - 30 * hour });
   assert.equal(w.graph({ ...put("down"), incomplete: true, now: now - 29 * hour }).projects.length, 1);
 });
 
-test("a project put down stands in the row also without an orchestrator, in no workspace, and with what waits there", () => {
+test("a project put down stands in the bar also without an orchestrator, in no workspace, and with what waits there", () => {
   const w = world(), folder = "/srv/apart", one = w.session({ folder, lastWriteAt: now - 40 * day }), chosen = new Map([[folder, "down" as const], ["/srv/nowhere", "down" as const], [project, "down" as const]]);
   w.say(one, `orchestrator:${folder}`, "note", { delivery: "waiting" });
   const { projects, quiet, workspaces } = w.graph({ chosen });
-  assert.deepEqual([projects, quiet], [[], [{ key: role, name: "Relay", rests: true }, { key: `orchestrator:${folder}`, name: "apart", rests: true, restedAt: now - 40 * day, messagesWaiting: 1, brings: 1 }]], "and one that nothing knows any more is gone");
+  assert.deepEqual([projects, quiet], [[], [{ key: `orchestrator:${folder}`, name: "apart", kind: "free", restedAt: now - 40 * day, messagesWaiting: 1, brings: 1 }, { key: role, name: "Relay", kind: "free" }]], "and one that nothing knows any more is gone");
   assert.ok(workspaces.some(({ name }) => name === "apart"));
   assert.deepEqual(w.graph({ chosen, hidden: new Set([folder]) }).quiet.map(({ name }) => name), ["Relay"], "hidden is hidden");
   assert.deepEqual(w.graph({ chosen: new Map([[project, "up"]]) }).projects.map(({ name, sessions }) => [name, sessions]), [["Relay", []]], "one put up shows its ring alone");
 });
 
-test("a project off the graph is a quiet one when it has an orchestrator or can get one, and hiding it takes it from there too", () => {
+test("every workspace is on the graph, in the bar or hidden, and the bar says of each kind what it is, the last active first", () => {
   const w = world(), old = now - 25 * hour, git = (id: string, fields = {}) => ({ target: { id, name: id, directory: `/srv/${id}`, agents: ["claude"], ...fields } as any, trees: [{ folder: fields && "device" in fields ? `box:/srv/${id}` : `/srv/${id}`, branch: "main" }] });
   const places = placesOf([git("led"), git("free"), git("busy"), git("read", { agents: [] }), git("away", { device: "box" }), { ...git("plain"), trees: [] }], () => true);
   const hold = (id: string, fields: object) => { const side = w.session({ folder: `/srv/${id}`, ...fields }); w.log.orchestrators.set(`/srv/${id}`, side); return side; };
@@ -390,22 +393,31 @@ test("a project off the graph is a quiet one when it has an orchestrator or can 
   w.log.orchestrators.set("/srv/gone", "claude:gone");
   w.log.orchestrators.set("/srv/released", undefined);
   const graph = (fields: Partial<GraphFacts> = {}) => w.graph({ places, ...fields });
-  const quiet = (fields?: Partial<GraphFacts>) => graph(fields).quiet.map(({ key, name, led, orchestrator }) => [key, name, !!led, orchestrator && `claude:${orchestrator.conversation.id}`]);
-  // In menu order, then those no workspace lists: `done` has a finished orchestrator, and that of `gone` is nowhere.
-  assert.deepEqual(quiet(), [["orchestrator:/srv/led", "led", true, led], ["orchestrator:/srv/free", "free", false, undefined],
-    ["orchestrator:/srv/done", "done", true, finished], ["orchestrator:/srv/gone", "gone", true, undefined]]);
+  const quiet = (fields?: Partial<GraphFacts>) => graph(fields).quiet.map(({ key, name, kind, orchestrator }) => [key, name, kind, orchestrator && `claude:${orchestrator.conversation.id}`]);
+  // `done` has a finished orchestrator, and that of `gone` is nowhere. Those without a session come in menu order, then what no workspace lists.
+  const untouched = [["orchestrator:/srv/free", "free", "free", undefined], ["orchestrator:/srv/read", "read", "free", undefined], ["orchestrator:box:/srv/away", "away", "free", undefined],
+    ["orchestrator:/srv/plain", "plain", "folder", undefined], ["orchestrator:/srv/gone", "gone", "led", undefined]];
+  assert.deepEqual(quiet(), [["orchestrator:/srv/done", "done", "led", finished], ["orchestrator:/srv/led", "led", "led", led], ...untouched]);
   assert.deepEqual(graph().projects.map(({ name }) => name), ["busy"]);
   assert.ok(["done", "gone"].every((id) => graph().workspaces.some(({ name }) => name === id)), "so they can be hidden");
-  assert.deepEqual(quiet({ hidden: new Set(["/srv/led", "/srv/free", "/srv/gone"]) }).map(([, name]) => name), ["done"]);
-  assert.deepEqual(quiet({ incomplete: true, mailbox: undefined }), [], "nobody can say who holds a role");
+  assert.deepEqual(quiet({ hidden: new Set(["/srv/led", "/srv/free", "/srv/gone"]) }).map(([, name]) => name), ["done", "read", "away", "plain"]);
+  assert.deepEqual(quiet({ incomplete: true, mailbox: undefined }).map(([, name, kind, lead]) => [name, kind, lead]), ["led", "free", "read", "away", "plain"].map((name) => [name, undefined, undefined]), "nobody can say who holds a role");
+  for (const fields of [{}, { incomplete: true, mailbox: undefined }, { hidden: new Set(["/srv/led", "/srv/plain", "/srv/busy", "/srv/old"]) }, { chosen: new Map([["/srv/plain", "up"], ["/srv/busy", "down"], ["/srv/led", "down"]]) }] as Partial<GraphFacts>[]) {
+    const { projects, quiet, workspaces } = graph(fields);
+    assert.deepEqual([...projects, ...quiet, ...workspaces.filter(({ hidden }) => hidden)].map(({ key }) => key).sort(), workspaces.map(({ key }) => key).sort(), "each in one place");
+  }
+  // What no reading opened counts by when it was written, unless it was read after all.
+  const older = [{ agent: "claude" as const, id: "a", folder: "/srv/plain/notes", lastWriteAt: old - day }, { agent: "claude" as const, id: "b", folder: "/srv/plain", lastWriteAt: old + hour },
+    { agent: "claude" as const, id: led.slice(7), folder: "/srv/led", lastWriteAt: now }];
+  assert.deepEqual(graph({ older }).quiet.slice(0, 3).map(({ name, restedAt }) => [name, restedAt]), [["done", now - hour], ["plain", old + hour], ["led", old]]);
   // A role from before its Git data moved out of the folder makes no second project.
   const own = { ...atlas().own, target: { ...atlas().own.target, agents: ["claude"] } }, stale = world(), side = stale.session({ folder: "/srv/atlas", lastWriteAt: old });
   stale.log.orchestrators.set("/srv/atlas", side);
   const movedOut = stale.graph({ places: placesOf([own], () => true) });
-  assert.deepEqual([movedOut.quiet, movedOut.workspaces.length], [[{ key: atlasRole, name: "Atlas", restedAt: old, brings: 1 }], 1]);
+  assert.deepEqual([movedOut.quiet, movedOut.workspaces.length], [[{ key: atlasRole, name: "Atlas", kind: "free", restedAt: old, brings: 1 }], 1]);
   // While it works, the orchestrator is on the graph instead.
   w.rows[0]!.status = "running";
-  assert.deepEqual([graph().projects.map(({ name, orchestrator }) => [name, orchestrator?.state]), quiet().map(([, name]) => name)], [[["led", "working"], ["busy", undefined]], ["free", "done", "gone"]]);
+  assert.deepEqual([graph().projects.map(({ name, orchestrator }) => [name, orchestrator?.state]), quiet().map(([, name]) => name)], [[["led", "working"], ["busy", undefined]], ["done", "free", "read", "away", "plain", "gone"]]);
 });
 
 test("an orchestrator alone is at rest unless it has something to do, however short or long ago that was", () => {

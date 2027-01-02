@@ -1,5 +1,5 @@
 // How everything the graph draws moves to where it belongs: the springs, the one frame loop, what leaves, and the way of a
-// project between the row of those at rest and its place. What is drawn comes from graph.js and where it belongs from
+// project between the row of them in the bar and its place. What is drawn comes from graph.js and where it belongs from
 // graph-layout.js; the view that shows it is graph-map.js's or, on a phone, graph-lanes.js's.
 import { clamp, spring } from './graph-camera.js';
 
@@ -7,14 +7,21 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 /** Whether everything goes to its end at once. */
 export const still = () => calm.matches;
 
+/** Shows once which project the view went to, because without a keyboard the focus does not show. */
+export function point(element) {
+  if (!still()) element.querySelector('.hub-dot').animate([{ borderRadius: '50%', boxShadow: '0 0 0 0 var(--accent)' }, { borderRadius: '50%', boxShadow: '0 0 0 18px transparent' }], { duration: 900, easing: 'ease-out', iterations: 2 });
+}
+
 const RESTS = 16; // px, a ring in the row (graph.css); one on the map is 1.5 times its radius wide
 const NEAR = 22; // px before its place a project that comes up gets its name, and its sessions come out of it
 
 const rowOf = (root) => root.parentElement.querySelector(':scope > .graph-rest');
 const itemsIn = (root) => new Map(Array.from(rowOf(root)?.querySelectorAll('[data-place]') ?? [], (element) => [element.dataset.place, element]));
-/** Where the ring of an item in the row stands on the screen. One that is scrolled out of the row stands at its end. */
+/** What the keyboard can be on for an item of the bar: itself, or the button for those that do not fit. */
+export const reachable = (item) => item?.inert ? item.closest('.graph-rest').querySelector('.more') : item;
+/** Where the ring of an item in the row stands on the screen. One that does not fit stands at the row's end, beside the button for those. */
 function ringOf(item) {
-  const ring = item.querySelector('[data-ring]').getBoundingClientRect(), row = item.closest('.graph-rest').getBoundingClientRect();
+  const ring = item.querySelector('[data-ring]').getBoundingClientRect(), row = item.parentElement.getBoundingClientRect();
   return { x: clamp(row.left, ring.left + ring.width / 2, row.right), y: ring.top + ring.height / 2 };
 }
 
@@ -26,7 +33,7 @@ export function standing(root) {
 }
 
 /**
- * Moves the places and lines of the canvas `root`, and the projects in the row beside it. `show({at, lines, sure, now, drops}, before, aim)`
+ * Moves the places and lines of the canvas `root`, and the projects in the bar's row beside it. `show({at, lines, sure, now, drops}, before, aim)`
  * says where everything belongs from now on: every `[data-place]` child goes to its place in `at`, every `[data-line]` runs
  * between its two ends, and what is gone leaves through the `.leaving` elements. A project that was in the row comes out of
  * its ring there, with its sessions after it, and one that is in the row now goes back into it; `sure` is false while nobody
@@ -123,7 +130,7 @@ export function createMotion(root, view) {
 
   /** The keyboard's place, after what had it was moved or left: the same one on the canvas or in the row, else its project's. */
   function keepFocus(focused) {
-    const { place: key } = focused.dataset, live = (key) => places.get(key)?.leaving === false ? places.get(key).element : row.get(key)?.element;
+    const { place: key } = focused.dataset, live = (key) => places.get(key)?.leaving === false ? places.get(key).element : reachable(row.get(key)?.element);
     const next = focused.isConnected && !gone.contains(focused) && !goneLines.contains(focused) ? focused : live(key) ?? live(places.get(key)?.spot.project);
     (next || root).focus({ preventScroll: true });
   }

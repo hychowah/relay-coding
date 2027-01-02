@@ -131,30 +131,76 @@
 .graph.phone .node { transform: translate(-6px, -24px); width: calc(var(--label) + 26px); height: 48px; }
 .graph.phone .hub-label { left: 34px; width: var(--label); text-align: left; }
 
-/* The projects at rest. On a phone the row stays at the bottom of what scrolls. --foot is its height, for what stands above it. */
-.graph-rest { z-index: 2; display: flex; background: var(--bg); }
+/* The bar: what is not on the map (graph-bar.js). On a phone it stays at the bottom of what scrolls. --foot is its height, for what
+   stands above it. */
+.graph-rest { z-index: 2; display: flex; align-items: center; gap: 8px; padding: 0 20px; background: var(--bg); box-shadow: inset 0 1px 0 var(--line); }
 .graph:not(.phone) .graph-rest { position: absolute; left: 0; right: var(--covered, 0px); bottom: 0; }
-.graph.phone .graph-rest { position: sticky; bottom: 0; padding-left: 50px; }
+.graph:not(.phone) .graph-rest.open { z-index: 6; }
+/* Its list lies over what is in the dock, which stays as it is under it. */
+.graph:has(.bar-tray) { isolation: isolate; }
+.graph:has(.bar-tray) .graph-dock { z-index: -1; }
+.graph.phone .graph-rest { position: sticky; bottom: 0; gap: 0; padding: 0 6px 0 50px; }
 .graph-rest.passed::before { content: ""; position: absolute; left: 35px; top: 0; bottom: 0; width: 2px; background: var(--waiting); }
-.graph-rest .scrolls { flex: 1; min-width: 0; display: flex; overflow: auto hidden; scrollbar-width: none; }
-.graph-rest .scrolls > div { flex: none; margin: 0 auto; padding: 0 14px; display: flex; align-items: center; gap: 14px; }
-.graph.phone .graph-rest .scrolls > div { margin: 0; padding: 0 6px; gap: 2px; }
-.graph-rest button { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 10px; border: 0; border-radius: 10px; white-space: nowrap; }
-.graph.phone .graph-rest button { height: 44px; }
+.graph-rest .chips { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow: clip; }
+.graph-rest :is(.chips button, .comes, .more, .bar-find) { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 10px; border: 0; border-radius: 10px; white-space: nowrap; }
+.graph.phone .graph-rest :is(.chips button, .comes, .more, .bar-find) { height: 44px; }
+.graph-rest .chips > :first-child { max-width: 100%; }
+.graph-rest .chips button[inert] { visibility: hidden; }
 .graph-rest button[aria-current] { background: var(--raised); }
-.graph-rest [data-ring] { flex: none; width: 16px; height: 16px; border: 2px solid var(--resting); border-radius: 50%; background: radial-gradient(circle, var(--resting) 3px, transparent 3.5px); }
-.graph-rest .words { display: flex; align-items: baseline; gap: 10px; }
+.graph-rest .more { gap: 8px; padding: 0 12px; font-weight: 600; }
+.graph:not(.phone) .graph-rest .more { border: 1px solid var(--line); }
+.graph-rest .more[aria-expanded="true"] { background: var(--raised); }
+.graph-rest .bar-find { width: 44px; justify-content: center; padding: 0; }
+/* A dot: it has an orchestrator. An open ring: none. A square: nothing of Git is listed there. */
+.graph-rest [data-ring] { flex: none; width: 16px; height: 16px; border: 2px solid var(--resting); border-radius: 50%; }
+.graph-rest [data-ring].led { background: radial-gradient(circle, var(--resting) 3px, transparent 3.5px); }
+.graph-rest [data-ring].folder { border-radius: 4px; }
+.graph-rest [data-ring].on { border-color: var(--going); background: radial-gradient(circle, var(--going) 3px, transparent 3.5px); }
+.graph-rest [data-ring].hidden { border-style: dotted; }
+.graph-rest .words { min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .graph-rest strong { max-width: 240px; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; }
-.graph-rest small { display: inline-block; font-size: 13px; color: var(--muted); }
-.graph-rest small::first-letter { text-transform: uppercase; }
-.graph-rest.faded button { opacity: .5; }
-/* A project in the hand (graph-carry.js). The row moves sideways under a finger. */
-.graph-map > .hub, .graph:not(.phone) .graph-rest button { cursor: grab; }
-.graph:not(.phone) .graph-rest button { touch-action: pan-x; user-select: none; -webkit-user-select: none; }
+.graph-rest small { font-size: 13px; color: var(--muted); }
+.graph-rest .chips small { display: inline-block; }
+.graph.phone .graph-rest .chips small { display: none; } /* the list says it, and the name needs the room */
+.graph-rest .chips small::first-letter, .bar-list small::first-letter { text-transform: uppercase; }
+.graph-rest.faded .chips { opacity: .5; }
+.bar-field { flex: none; width: 236px; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--muted); cursor: text; }
+.bar-field:focus-within { border-color: var(--accent); }
+.bar-field input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; }
+.bar-field input::placeholder { color: var(--muted); }
+.bar-field kbd { padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; font-family: inherit; font-size: 12px; line-height: 18px; }
+.bar-field svg { flex: none; }
+/* The list over the bar: every workspace in it, or what a search found. */
+.bar-tray { position: absolute; left: 12px; bottom: calc(100% + 6px); width: 520px; max-width: calc(100% - 24px); max-height: min(50vh, 440px); display: flex; flex-direction: column; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 12px 34px rgb(0 0 0 / .35); }
+.bar-list { min-height: 0; overflow: auto; outline: none; }
+.bar-list > div { column-gap: 8px; }
+.bar-list [role="option"] { min-height: 48px; display: flex; align-items: center; gap: 12px; padding: 4px 12px; border-radius: 9px; break-inside: avoid; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.bar-list [role="option"].at { background: color-mix(in srgb, var(--text) 11%, var(--raised)); }
+.bar-list .words { flex: 1; display: block; }
+.bar-list .words > * { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 19px; }
+.bar-list small :is(b, strong) { display: inline; font-size: inherit; color: var(--waiting); }
+.bar-list small strong { color: var(--text); }
+.bar-list .hidden-workspace .words > strong { color: var(--muted); }
+.bar-list mark { background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.bar-list .does { flex: none; font-size: 13px; font-weight: 600; color: var(--accent); }
+.bar-note { padding: 10px 12px; font-size: 13px; color: var(--muted); }
+.bar-note strong { display: block; max-width: none; white-space: normal; overflow-wrap: anywhere; color: var(--text); }
+.bar-sheet { position: fixed; inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 44px 0 0; border: 0; background: rgb(0 0 0 / .45); color: inherit; }
+.bar-sheet > div { height: 100%; display: flex; flex-direction: column; border-radius: 18px 18px 0 0; background: var(--raised); overflow: hidden; }
+.bar-sheet .bar-head { display: flex; gap: 8px; padding: 12px; }
+.bar-sheet .bar-field { flex: 1; width: auto; height: 44px; }
+.bar-sheet .bar-field input { font-size: 16px; } /* smaller, and a phone zooms in on it */
+.bar-sheet .bar-head button { min-height: 44px; }
+.bar-sheet .bar-list { flex: 1; padding: 0 6px 12px; overscroll-behavior: contain; }
+.bar-sheet [role="option"] { min-height: 52px; }
+/* A project in the hand (graph-carry.js). Under a finger a list that scrolls goes up and down, and sideways lifts out of it. */
+.graph-map > .hub, .graph:not(.phone) .graph-rest :is(.chips button, [data-pull]) { cursor: grab; }
+.graph:not(.phone) .graph-rest :is(.chips button, [data-pull]) { touch-action: none; user-select: none; -webkit-user-select: none; }
+.graph:not(.phone) .bar-list.scrolls [data-pull] { touch-action: pan-y; }
 .carrying, .carrying * { cursor: grabbing !important; }
 .graph [data-carried] > * { opacity: .25; }
 .carry-chip { position: fixed; z-index: 30; left: 0; top: 0; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px 0 11px; border: 1px solid var(--line); border-radius: 19px; background: var(--raised); box-shadow: 0 10px 28px rgb(0 0 0 / .4); font-size: 14px; font-weight: 600; white-space: nowrap; pointer-events: none; }
-.carry-chip i, .graph-rest .comes i { flex: none; width: 16px; height: 16px; border: 2px solid var(--resting); border-radius: 50%; background: radial-gradient(circle, var(--resting) 3px, transparent 3.5px); }
+.carry-chip i { flex: none; width: 16px; height: 16px; border: 2px solid var(--resting); border-radius: 50%; background: radial-gradient(circle, var(--resting) 3px, transparent 3.5px); }
 .carry-chip small { font-size: 13px; font-weight: 500; color: var(--waiting); }
 .carry-chip.back { opacity: 0; }
 .carry-ghost { position: absolute; z-index: 1; left: 0; top: 0; pointer-events: none; }
@@ -163,10 +209,10 @@
 .carry-ghost .says { position: absolute; font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--accent); text-shadow: 0 0 6px var(--bg); }
 .graph-rest.takes { background: color-mix(in srgb, var(--accent) 5%, var(--bg)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 45%, var(--bg)); }
 .graph-rest.takes.over { background: color-mix(in srgb, var(--accent) 13%, var(--bg)); box-shadow: inset 0 2px 0 var(--accent); }
-.graph-rest.refuses .scrolls { opacity: .4; }
-.graph-rest .comes { flex: none; height: 38px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 10px; border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, transparent); border-radius: 10px; white-space: nowrap; }
+.graph-rest.refuses .chips { opacity: .4; }
+.graph-rest .comes { border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, transparent); }
 .graph-rest.takes:not(.over) .comes { opacity: .6; }
-.graph-rest .comes i { border: 2px dashed var(--accent); background: none; }
+.graph-rest .comes i { flex: none; width: 16px; height: 16px; border: 2px dashed var(--accent); border-radius: 50%; }
 .graph-rest .comes small { color: var(--accent); }
 /* Its ring is still on the way. */
 .graph-rest [data-landing] > * { opacity: 0; }
@@ -278,9 +324,7 @@
 .context-bar { height: 4px; border-radius: 2px; background: var(--surface); overflow: hidden; }
 .context-bar span { display: block; height: 100%; background: var(--resting); }
 .context-bar.full span { background: var(--waiting); }
-.overlay-body .actions, .quiet-projects { display: flex; flex-wrap: wrap; gap: 8px; }
-.quiet-projects button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
-.quiet-projects small { display: block; font-size: 13px; color: var(--muted); }
+.overlay-body .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .orchestrator textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .orchestrator label.check { display: flex; align-items: flex-start; gap: 8px; }
 .orchestrator label.check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
@@ -460,7 +504,7 @@
   .waiting-card .actions button { padding-block: 11px; }
   .ask-choices button, .message-all button { padding-block: 11px; }
   .ask-project { max-height: 32dvh; }
-  .orchestrator .actions button, .orchestrator .trust button, .quiet-projects button { padding-block: 11px; }
+  .orchestrator .actions button, .orchestrator .trust button { padding-block: 11px; }
   .orchestrator .link { padding-block: 10px; margin-block: -10px; }
   .orchestrator label.check, .orchestrator summary { padding-block: 10px; margin-block: -6px; }
   .chat-cards { padding-inline: 12px; }
@@ -490,7 +534,7 @@
   .graph:not(.still, .phone:has(.overlay)) .graph-canvas > .working:not([data-away]) :is(.node-dot, .hub-dot)::after { animation: graph-turn 4s var(--turn) linear infinite; }
   .graph :is(.node, .hub, .link) > * { transition: opacity .4s; }
   /* The script (graph-motion.js) writes these buttons' `translate`, `scale` and `opacity` for every frame. */
-  .graph-canvas > button, .graph-rest button { transition-property: background-color, color, border-color; }
+  .graph-canvas > button, .graph-rest .chips button { transition-property: background-color, color, border-color; }
   .graph-rest .words { transition: opacity .3s; }
   .carry-chip.back { transition: translate .18s var(--ease-out), opacity .18s; }
   .graph-map .node[data-words="left"] .node-label { animation: words-left .45s var(--ease-out); }

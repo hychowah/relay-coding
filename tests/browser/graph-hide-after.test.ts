@@ -82,19 +82,16 @@ test('the keyboard opens, saves and leaves the field, and a number out of bounds
   assert.deepEqual([saves, s.failures], [[{ hours: 6 }], []]);
 });
 
-test('a graph the setting leaves empty says so and names the setting', { timeout: 60_000 }, async (t) => {
-  const s = await graphScene(t), { page } = s, { label, field } = control(page);
+test('an empty map still has every workspace in the bar under it', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t), { page } = s;
   await page.route('**/api/graph', async (route) => {
     // The scene's sessions work or ask, so they would stay: only the setting is the server's here.
-    const { hideAfterHours, workspaces } = await (await s.request('/api/graph')).json();
-    await route.fulfill({ json: { projects: [], lines: [], forYou: { decisions: [], count: 0 }, hideAfterHours, workspaces } });
+    const { hideAfterHours, workspaces, quiet, projects } = await (await s.request('/api/graph')).json();
+    await route.fulfill({ json: { projects: [], lines: [], quiet: [...projects.map(({ key, name }: any) => ({ key, name, kind: 'free' })), ...quiet], forYou: { decisions: [], count: 0 }, hideAfterHours, workspaces } });
   });
   await s.open();
   await s.show('Graph');
-  await page.getByText('No session to show. Those at rest for more than 24 hours are hidden. To see older ones, change “Hide after 24 h” above.').waitFor();
-  await label.click();
-  await field.fill('1');
-  await field.press('Enter');
-  await page.getByText('Those at rest for more than an hour are hidden. To see older ones, change “Hide after 1 h” above.').waitFor();
+  await page.locator('.graph-rest .chips button').first().waitFor();
+  assert.deepEqual((await page.locator('.graph-rest .chips button strong').allTextContents()).sort(), ['Notes site', 'Planner', 'Repo', 'atlas', 'ledger']);
   assert.deepEqual(s.failures, []);
 });

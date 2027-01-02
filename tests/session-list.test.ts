@@ -82,7 +82,7 @@ test("what the listing leaves out comes as older, the newest first, and is read 
   const list = createSessionList({ claude: { candidates: async () => ({ candidates }) }, codex: none, antigravity: none, opencode: none } as any, new ConversationPins(dir), new ConversationNames(dir), cleanup, async () => []);
   cleanup.setDays(3);
   const { rows, older } = await list.all(({ id }) => id === "taken");
-  assert.deepEqual([rows.map(({ id }) => id), older.map(({ id, folder, lastWriteAt }) => [id, folder, lastWriteAt]), read], [["taken"], [["asked", "/a", now - 10 * hour], ["old", "/a", now - 30 * hour]], ["taken"]], "without what cleanup finished");
+  assert.deepEqual([rows.map(({ id }) => id), older.map(({ id, folder, lastWriteAt, cleaned }) => [id, folder, lastWriteAt, cleaned]), read], [["taken"], [["asked", "/a", now - 10 * hour, undefined], ["old", "/a", now - 30 * hour, undefined], ["cleaned", "/a", now - 100 * hour, true]], ["taken"]]);
   // A question too old for its agent to look for, which only this read finds again, does not come back.
   const row = (await older[0]!.read())!;
   assert.deepEqual([row.id, row.status, row.asking, read], ["asked", "idle", undefined, ["taken", "asked"]]);

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -119,4 +120,22 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
     },
     show: (view: 'Graph' | 'Workspace') => page.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: new RegExp(`^${view}`) }).click(),
     node: (title: string) => page.locator('.graph .node', { hasText: title }) };
+}
+
+/** Adds workspaces to a scene: each a folder with or without Git, with a session of `age` minutes ago if given, which for `led` holds the role. */
+export async function addWorkspaces(s: Awaited<ReturnType<typeof graphScene>>, ...all: [name: string, kind: 'led' | 'free' | 'folder', age?: number][]) {
+  const keys = new Map<string, string>();
+  for (const [name, kind, age] of all) {
+    const folder = join(s.dir, 'work', name);
+    mkdirSync(folder, { recursive: true });
+    if (kind !== 'folder') execFileSync('git', ['init', '-q', '-b', 'main', folder]);
+    const added = await s.post('/api/workspaces', { folder });
+    if (added.status !== 200) throw new Error(`${name}: ${await added.text()}`);
+    if (age !== undefined) {
+      const side = s.session(kind === 'led' ? `${name} lead` : `Work on ${name}`, folder, age);
+      if (kind === 'led') s.db.prepare('INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)').run(folder, side);
+    }
+    keys.set(name, folder);
+  }
+  return keys;
 }

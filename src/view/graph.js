@@ -2,12 +2,14 @@
 // (`Graph`, src/session-graph.ts) and holds no rule about a session of its own. It says what each place and line looks like;
 // where they stand is graph-layout.js's, and graph-motion.js moves them there, on a computer in graph-map.js and on a phone
 // in graph-lanes.js. Loaded when the graph first opens.
-import { api, html, lastActive, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { api, html, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { useMemo } from './preact.js';
 import { showStatus } from './drafts.js';
 import { arrange, crosses, homeOf, lanesOf, YOU } from './graph-layout.js';
 import { GraphMap } from './graph-map.js';
 import { Ghost } from './graph-carry.js';
+import { Bar, waitingFor } from './graph-bar.js';
+import { reachable } from './graph-motion.js';
 import { GraphLanes } from './graph-lanes.js';
 import { StageBar } from './change-progress.js';
 import { Overlay } from './session-overlay.js';
@@ -31,12 +33,10 @@ const PANEL = 420; // px of a docked panel; Chat is wider, over the graph (graph
 // Where everything stood in the last reading, so that a look at Workspace moves nothing. A reload starts tidy.
 let arranged = null, laned = null; // on a computer and on a phone
 
-/** px, the height of the row of projects at rest. */
+/** px, the height of the bar. */
 const ROW = { phone: 48, computer: 56 };
 /** Whether a reading says who rests: with all of the mailbox, and what every agent runs. */
 const surely = (graph) => !graph.incomplete && !graph.warning;
-/** The projects that stand there, as the server says. */
-const atRest = (graph) => (graph?.quiet ?? []).filter(({ rests }) => rests);
 
 /** The line under a session's name. `line` names whom it waits for. */
 function saying(session, names, failed) {
@@ -50,7 +50,6 @@ function saying(session, names, failed) {
   if (state === 'waiting') return session.waitsFor ? `Waiting for ${names.get(session.waitsFor) ?? session.waitsForName ?? 'another session'}` : 'Told to wait';
   return report?.now || lastReply || (state === 'working' ? 'Working' : 'Idle');
 }
-const waitingFor = (count) => `${count} message${count === 1 ? '' : 's'} waiting`;
 function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
   if (takeover) return takeover.needsUser ? titleOf(takeover) : orchestrator?.state === 'asking' ? 'Asks you' : takeover.from ? 'Handing over' : 'Starting an orchestrator';
   if (!orchestrator) return messagesWaiting ? `No orchestrator, ${waitingFor(messagesWaiting)}` : 'No orchestrator';
@@ -62,8 +61,8 @@ function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
 /** `phone`: whether the style sheet's condition for a phone holds; a width measured here would change with the scrollbar
  * each layout brings or takes. `panel`: what the user picked, `open`: the open session's conversation while the panel shows it, with its `snapshot`
  * and `chat(cards)`, which draws it. `finished` holds the bars about what the user finished here, and `leaving` the paths of sessions that
- * go before a reading says so. `startIn` and `write` are the overlay's. `onRead` hears each reading, for the settings in the header. `children` is a panel of main.js's own over the graph. All are main.js's. */
-export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, write, startIn, onRead, children }) {
+ * go before a reading says so. `startIn` and `write` are the overlay's, and `spaces` the bar's. `onRead` hears each reading, for the settings in the header. `children` is a panel of main.js's own over the graph. All are main.js's. */
+export function Graph({ app, phone, panel, open, finished, leaving, snapshot, chat, write, startIn, spaces, onRead, children }) {
   const [read, setGraph] = useState(null), { held } = useHeld(), graph = useMemo(() => read && without(read, leaving, held), [read, leaving, held]), [error, setError] = useState(''), [stamp, setStamp] = useState(0);
   const load = useRef(null), latest = useRef(null);
   load.current ??= oneAtATime(async () => {
@@ -80,9 +79,9 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     const timer = setInterval(() => { if (!document.hidden) load.current(); }, REFRESH);
     return () => { release(); clearInterval(timer); };
   }, []);
-  // Puts a project on the graph (`up`) or in the row (`down`), by a drag or its panel's button. `dropped`: by key, where a drag let go of
+  // Puts a project on the graph (`up`) or in the bar (`down`), by a drag or its panel's button. `dropped`: by key, where a drag let go of
   // one that no reading has there yet.
-  // `moved`: what the last move came to, where that is not what the user asked for. It stays until the next move or Close.
+  // `moved`: what the last move came to, where that is not what the user asked for, or that a workspace shows again. It stays until the next one or Close.
   const dropped = useRef(new Map()), [moved, setMoved] = useState();
   const moveProject = useRef(async (key, place, drop) => {
     setMoved();
@@ -95,7 +94,26 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     const stays = place === 'down' && latest.current.projects.find((one) => one.key === key)?.stays;
     if (ok && !stays) return;
     if (dropped.current.get(key) === drop) dropped.current.delete(key);
-    setMoved(ok ? { says: `${name} goes to the row later: ${stays}.` } : { says: `${name}: ${body.error || 'It could not be moved.'}`, again: () => moveProject(key, place, drop) });
+    setMoved(ok ? { says: `${name} goes to the bar later: ${stays}.` } : { says: `${name}: ${body.error || 'It could not be moved.'}`, failed: true, action: { label: 'Try again', run: () => moveProject(key, place, drop) } });
+  }).current;
+  // Goes to the workspace the user chose in the bar or its search, wherever it is now. Only that choice shows a hidden one
+  // again: with `shown` it just did, and a reading that failed still has it as hidden.
+  const [target, setTarget] = useState(), shownPanel = useRef(null);
+  const go = useRef((key, shown = false) => {
+    const { projects, quiet, workspaces } = latest.current, rests = quiet.find((project) => project.key === key), workspace = workspaces.find((one) => one.key === key);
+    if (projects.some((project) => project.key === key)) setTarget({ key });
+    else if (rests) { if (rests.orchestrator) app.pick({ kind: 'session', tab: 'summary' }, rests.orchestrator.conversation); else app.pick({ kind: 'project', key, name: rests.name }); }
+    else if (workspace?.hidden && !shown) hide(workspace, false);
+  }).current;
+  const hide = useRef(async ({ key, name, project }, hidden) => {
+    setMoved();
+    const { ok, body } = await api('/api/graph/hidden', { project, hidden });
+    if (!ok) return setMoved({ says: `${name}: ${body.error || 'The setting could not be saved.'}`, failed: true, action: { label: 'Try again', run: () => hide({ key, name, project }, hidden) } });
+    if (hidden && shownPanel.current === key) app.pick(null);
+    await load.current();
+    if (hidden) return;
+    setMoved({ says: `${name} shows again.`, action: { label: 'Undo', run: () => hide({ key, name, project }, true) } });
+    go(key, true);
   }).current;
   const news = useNews(read, panel), [opened, setOpened] = useState();
   const space = useRef(null), [size, setSize] = useState(null), [hidden, setHidden] = useState(document.hidden);
@@ -123,43 +141,45 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     return { names, sessions };
   }, [graph]);
   // A picked session is its conversation, so it stays picked when its key changes, as after a handover.
-  // The orchestrator of a quiet project opens from the row or You, and stays open when its project comes up or goes to rest.
+  // The orchestrator of a quiet project opens from the bar, and stays open when its project comes up or goes to rest.
   const led = () => (graph?.quiet ?? []).flatMap(({ name, orchestrator, restedAt }) => orchestrator ? [{ session: orchestrator, project: name, name: `${name} orchestrator`, orchestrates: true, restedAt }] : []);
   const ofOpen = (entry) => panel?.kind === 'session' && entry?.session.conversation.id === open?.id, seen = useRef(null);
-  // A reading without the mailbox knows no quiet projects, so an open one stays as last read, with what is typed there.
+  // A reading without the mailbox knows no orchestrator, so an open one stays as last read, with what is typed there.
   const found = [...sessions.values(), ...led()].find(ofOpen) ?? (graph?.incomplete && ofOpen(seen.current) ? seen.current : undefined);
   seen.current = found;
   // Closing the panel gives the keyboard back to what it was opened from.
   const picked = panel?.kind === 'you' ? YOU : panel?.kind === 'project' ? panel.key : panel?.kind === 'feature' ? panel.from : panel?.kind === 'pair' ? `${panel.a}|${panel.b}` : found?.session.key;
+  shownPanel.current = panel ? picked : null;
   const last = useRef(null);
   useLayoutEffect(() => {
     if (panel) { last.current = picked; return; }
-    // What is neither on the graph nor in the row was opened from You.
-    const place = (key) => Array.from(space.current.parentElement.querySelectorAll('[data-place]')).find((place) => place.dataset.place === key && !place.closest('.leaving'));
+    // What is neither on the graph nor in the bar was opened from You.
+    const place = (key) => reachable(Array.from(space.current.parentElement.querySelectorAll('[data-place]')).find((place) => place.dataset.place === key && !place.closest('.leaving')));
     if (last.current) (place(last.current) ?? place(YOU))?.focus({ preventScroll: true });
     last.current = null;
   }, [panel, picked]);
 
-  const rests = atRest(graph), empty = graph && !graph.projects.length && !rests.length, ready = graph && size && !empty;
+  const foot = graph?.workspaces.length ? ROW[phone ? 'phone' : 'computer'] : 0, empty = graph && !graph.projects.length && !graph.quiet.length, ready = graph && size && !empty;
   // Beside every panel but Chat the graph on a computer stays in use.
   const covered = !!children || !!panel && (phone || (panel.kind === 'session' && panel.tab === 'chat'));
-  const drawing = { graph, size, names, sessions, picked, panel, app, rests, opened: panel?.kind === 'you' && opened, dropped, moveProject };
-  return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}" style=${{ '--foot': `${rests.length ? ROW[phone ? 'phone' : 'computer'] : 0}px` }}>
+  const drawing = { graph, size, names, sessions, picked, panel, app, foot, target, opened: panel?.kind === 'you' && opened, dropped, moveProject };
+  const bar = { graph, spaces, phone, height: foot, onGo: (key) => go(key), picked: panel ? picked : undefined, faded: !!panel && !graph?.quiet.some(({ key }) => key === picked) };
+  return html`<div class="graph ${phone ? 'phone' : ''} ${hidden ? 'still' : ''}" style=${{ '--foot': `${foot}px` }}>
     ${(error || graph?.notice || graph?.warning) && html`<div class="graph-notes">
       ${error && html`<p class="error" role="status">${error} <button type="button" onClick=${load.current}>Try again</button></p>`}
       ${graph?.notice && html`<p class="quiet" role="status">${graph.notice} Sessions show without lines.</p>`}
       ${graph?.warning && html`<p class="quiet" role="status">${graph.warning}</p>`}</div>`}
     <div class="graph-space" ref=${space} inert=${covered}>
       ${!graph && !error && html`<p class="graph-empty quiet" role="status">Loading the graph…</p>`}
-      ${empty && html`<${Empty} ...${graph} phone=${phone} quiet=${() => app.pick({ kind: 'you' })} />`}
-      ${ready && (phone ? html`<${Lanes} ...${drawing} />` : html`<${Desk} ...${drawing} />`)}
+      ${empty && html`<${Empty} workspaces=${graph.workspaces} phone=${phone} />${foot > 0 && html`<${Bar} ...${bar} />`}`}
+      ${ready && (phone ? html`<${Lanes} ...${drawing} bar=${bar} />` : html`<${Desk} ...${drawing} bar=${bar} />`)}
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} app=${app} phone inert=${!!panel || !!children} />`}
     ${panel && graph && html`<${Overlay} panel=${panel} opens=${setOpened} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} moveProject=${moveProject} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
-    <div class="graph-dock">${moved && html`<div class="finished-notes"><div class="finished-note" role=${moved.again ? 'alert' : 'status'}><span>${moved.says}</span>
-        ${moved.again && html`<button type="button" class="ghost" onClick=${moved.again}>Try again</button>`}<button type="button" class="ghost" onClick=${() => setMoved()}>Close</button></div></div>`}
+    <div class="graph-dock">${moved && html`<div class="finished-notes"><div class="finished-note" role=${moved.failed ? 'alert' : 'status'}><span>${moved.says}</span>
+        ${moved.action && html`<button type="button" class="ghost" onClick=${moved.action.run}>${moved.action.label}</button>`}<button type="button" class="ghost" onClick=${() => setMoved()}>Close</button></div></div>`}
       <${FinishedNotes} notes=${finished.filter(({ reason }) => !panel || reason)} app=${app} />
       ${!panel && html`<${HeldNotes} />`}
       ${!panel && !children && graph && html`<${GraphNote} graph=${graph} news=${news} sessions=${sessions} app=${app} stamp=${stamp} />`}</div>
@@ -172,12 +192,9 @@ function without(graph, paths, held) {
   return { ...graph, projects: keys.size ? graph.projects.map((project) => ({ ...project, sessions: project.sessions.filter(({ key }) => !keys.has(key)) })) : graph.projects, forYou: leftOf(graph.forYou, held, keys) };
 }
 
-// Why the graph is empty, and which setting in the header changes that.
-function Empty({ workspaces, hideAfterHours: hours, phone, quiet }) {
-  const count = workspaces.filter(({ hidden }) => hidden).length, choose = phone ? 'open the graph’s settings above' : `choose “${hiddenWords(workspaces).hidden}” above`;
-  if (count && count === workspaces.length) return html`<p class="graph-empty quiet">All workspaces are hidden. To show one, ${choose}.</p>`;
-  return html`<p class="graph-empty quiet">No session to show. ${count > 0 && `${count === 1 ? 'One workspace is' : `${count} workspaces are`} hidden. To show ${count === 1 ? 'it' : 'them'}, ${choose}. `}${count ? 'Sessions' : 'Those'} at rest for more than ${hours === 1 ? 'an hour' : `${hours} hours`} are hidden${count ? ' too' : ''}. To see older ones, change “Hide after ${hours} h” ${!phone ? 'above' : count ? 'there' : 'in the settings above'}. <button type="button" class="link" data-place=${YOU} onClick=${quiet}>See the quiet projects</button></p>`;
-}
+// Why there is nothing at all: with one workspace that shows there is the map, or the bar.
+const Empty = ({ workspaces, phone }) => html`<p class="graph-empty quiet">${workspaces.length ? `All workspaces are hidden. To show one, find it below or ${phone ? 'open the graph’s settings above' : `choose “${hiddenWords(workspaces).hidden}” above`}.`
+  : 'There is no workspace yet. Add a folder in Workspace first.'}</p>`;
 
 /** The keys of what waits for the user, as each session's state says, and with `asking` the projects whose handover
  * does; the number is For you's. */
@@ -196,10 +213,10 @@ function queueOf(graph, sessions, before) {
 
 /** The graph on a computer: a map, where a session with a question comes to you. */
 function Desk(props) {
-  const { graph, size, sessions, panel, picked, app, rests, dropped, moveProject } = props, [carried, setCarried] = useState(null);
+  const { graph, size, sessions, panel, picked, app, foot, target, bar, dropped, moveProject } = props, [carried, setCarried] = useState(null);
   const { at, queue, asked, drops } = useMemo(() => {
     // What the user let go of counts in the first reading that has it where they put it.
-    const drops = new Map([...dropped.current].filter(([key, { up }]) => (up ? graph.projects : atRest(graph)).some((project) => project.key === key)));
+    const drops = new Map([...dropped.current].filter(([key, { up }]) => (up ? graph.projects : graph.quiet).some((project) => project.key === key)));
     for (const key of drops.keys()) dropped.current.delete(key);
     const { queue, asked, led } = queueOf(graph, sessions, arranged);
     arranged = { ...arrange(graph.projects, queue, arranged, drops), queue, led };
@@ -208,24 +225,24 @@ function Desk(props) {
   const { lines, ends, beside, asks } = drawingOf(props, at, queue);
   const asking = asks.map((key) => ({ key, name: sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name }));
   const clear = !panel ? [] : panel.kind === 'you' ? [YOU, ...ends] : panel.kind === 'project' ? [panel.key] : panel.kind === 'pair' ? ends : [picked, ...ends].filter(Boolean);
-  const carry = { graph, foot: ROW.computer, set: setCarried, drop: (drop) => moveProject(drop.key, drop.up ? 'up' : 'down', drop),
-    /** Where a project from the row would stand: its ring and as many sessions as it brings. */
+  const carry = { graph, foot, set: setCarried, drop: (drop) => moveProject(drop.key, drop.up ? 'up' : 'down', drop),
+    /** Where a project from the bar would stand: its ring and as many sessions as it brings. */
     preview({ key, brings = 0 }, side, above) {
       const sessions = Array.from({ length: brings }, (_, index) => ({ key: `${key}|${index}` })), { at } = arrange([...graph.projects, { key, sessions }], queue, arranged, new Map([[key, { side, above }]]));
       return { ring: at.get(key), sessions: sessions.map((session) => at.get(session.key)) };
     } };
   return html`<${GraphMap} carry=${carry} drops=${drops} at=${at} lines=${lines} size=${size} asking=${asking} aside=${panel ? PANEL : 0} clear=${clear}
-      foot=${rests.length ? ROW.computer : 0} sure=${surely(graph)} onBackground=${() => { if (panel) app.pick(null); }}>
+      foot=${foot} target=${target} sure=${surely(graph)} onBackground=${() => { if (panel) app.pick(null); }}>
     <${Places} ...${props} at=${at} queue=${queue} asked=${asked} ends=${ends} beside=${beside} />
     <svg>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} />`)}</svg>
   </${GraphMap}>
   <${Ghost} carried=${carried} />
-  <${Rest} ...${props} height=${ROW.computer} carried=${carried} />`;
+  <${Bar} ...${bar} carried=${carried} />`;
 }
 
 /** The graph on a phone, upright in lanes. */
 function Lanes(props) {
-  const { graph, size, rests } = props, foot = rests.length ? ROW.phone : 0;
+  const { graph, size, foot, target, bar } = props;
   const { at, width, height } = useMemo(() => {
     const layout = lanesOf(graph.projects, { ...size, height: size.height - foot }, laned);
     // While nobody can say who has a role, a project can be missing or here by mistake, which changes no order.
@@ -233,23 +250,11 @@ function Lanes(props) {
     return layout;
   }, [graph, size, foot]);
   const { lines, ends, beside, asks } = drawingOf(props, at, []);
-  return html`<${GraphLanes} at=${at} width=${width} height=${height} lines=${lines} sure=${surely(graph)}>
+  return html`<${GraphLanes} at=${at} width=${width} height=${height} lines=${lines} target=${target} sure=${surely(graph)}>
     <${Places} ...${props} at=${at} queue=${[]} ends=${ends} beside=${beside} upright />
     ${!graph.projects.length && html`<p class="graph-empty quiet">No session to show.</p>`}
     <svg width=${width} height=${height}>${lines.map((line) => html`<${Line} ...${line} key=${line.key} id=${line.key} />`)}</svg></${GraphLanes}>
-  <${Rest} ...${props} height=${ROW.phone} asks=${asks.length > 0} />`;
-}
-
-/** The projects at rest, in a row under the graph: a small ring each, the name and when it was last active. `asks`: a line
- * to you passes it. `carried`: what is in the hand, which has a place here while it comes from the map. */
-function Rest({ graph, rests, height, panel, picked, asks, app, carried }) {
-  // With a mouse alone nothing else scrolls it, and a turned wheel over it is not meant for the map.
-  const turn = (event) => { if (event.ctrlKey || event.shiftKey || !event.deltaY) return; event.preventDefault(); event.currentTarget.scrollLeft += event.deltaY; };
-  const comes = carried && !carried.up, order = new Map(graph.workspaces.map(({ key }, index) => [key, index]));
-  const items = comes && !carried.why ? [...rests, { key: carried.key, name: carried.name, comes }].sort((a, b) => order.get(a.key) - order.get(b.key)) : rests;
-  return (rests.length > 0 || comes) && html`<div class="graph-rest ${comes ? carried.why ? 'refuses' : 'takes' : ''} ${comes && carried.over ? 'over' : ''} ${asks ? 'passed' : ''} ${panel && !rests.some(({ key }) => key === picked) ? 'faded' : ''}" style=${{ height: `${height}px` }} role="group" aria-label="Projects at rest"><div class="scrolls" onWheel=${turn}><div>
-    ${items.map(({ key, name, orchestrator, restedAt, messagesWaiting, comes }) => comes ? html`<span key="comes" class="comes"><i></i><strong>${name}</strong><small>Rests here</small></span>` : html`<button type="button" key=${key} data-place=${key} aria-current=${panel && key === picked ? 'true' : undefined}
-      onClick=${() => orchestrator ? app.pick({ kind: 'session', tab: 'summary' }, orchestrator.conversation) : app.pick({ kind: 'project', key, name })}><span data-ring></span><span class="words"><strong title=${name}>${name}</strong><small>${messagesWaiting ? waitingFor(messagesWaiting) : restedAt === undefined ? 'No orchestrator' : lastActive(restedAt)}</small></span></button>`)}</div></div></div>`;
+  <${Bar} ...${bar} passed=${asks.length > 0} />`;
 }
 
 /** Whether something picked leaves this place dim: it and what it touches stay bright. */

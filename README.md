@@ -11,7 +11,7 @@ browser and a terminal.
 You can [run Coding sessions on its own](#quick-start) in your browser or open it inside
 [Relay](https://github.com/hychowah/Relay), a self-hosted AI workspace.
 
-![The graph with four projects at work. Each has a ring for its orchestrator and its sessions beside it, with lines between those that wait for each other. A session that asks something stands in a queue under You, and two projects at rest are in a row at the bottom.](docs/images/graph.png)
+![The graph with four projects at work. Each has a ring for its orchestrator and its sessions beside it, with lines between those that wait for each other. A session that asks something stands in a queue under You, and the projects at rest are in the bar at the bottom.](docs/images/graph.png)
 
 - [Watch several projects at the same time](#watch-several-projects-at-the-same-time)
 - [Orchestrate the work](#orchestrate-the-work)
@@ -40,13 +40,13 @@ how much there is for you.
 **Choose a session** to read what it is for, which steps are done, what you decided and its latest messages with other
 sessions. Its chat is one click further.
 
-**A project with an orchestrator and nothing recent to show** rests in the row at the bottom, and comes back by itself when
-it gets work. You can drag a project between the row and the graph, hide projects, and choose how long a session at rest
-stays on the graph.
+**A project with nothing recent to show** rests in the bar at the bottom, and comes back by itself when it gets work. Press
+**/** to find any workspace by name. You can drag a project between the bar and the graph, hide projects, and choose how
+long a session at rest stays on the graph.
 
 **On a phone** the same projects stand under each other, with **You** at the bottom.
 
-<img src="docs/images/phone.png" alt="The graph on a phone: four projects under each other with their sessions and what each does now, two projects at rest, and You at the bottom with two decisions for you." width="340"> <img src="docs/images/waiting.png" alt="The list For you on a phone. The open decision asks whether to go on with a session that stopped, says what is left to do, and offers Continue and Mark as finished. Two more stand under it, a line each: a question about half an egg, and a session that needs another project." width="340">
+<img src="docs/images/phone.png" alt="The graph on a phone: four projects under each other with their sessions and what each does now, the bar with the projects at rest, and You at the bottom with two decisions for you." width="340"> <img src="docs/images/waiting.png" alt="The list For you on a phone. The open decision asks whether to go on with a session that stopped, says what is left to do, and offers Continue and Mark as finished. Two more stand under it, a line each: a question about half an egg, and a session that needs another project." width="340">
 
 [More about the graph](docs/using.md#workspace-and-graph)
 
@@ -146,8 +146,7 @@ questions:
 
 1. [Register the mailbox](packages/coding-mailbox/README.md#install-for-your-user-account) with your agents. Sessions
    that you open after that can use it.
-2. Choose a project's ring on the graph. Another Git repository from your workspaces is under
-   **Quiet projects** when you choose **You**.
+2. Choose a project's ring on the graph. Your other workspaces are in the bar at the bottom.
 3. Press **Start orchestrator**, and tell the new session what you want to have done.
 
 To open the same screen inside Relay on a computer or phone, [add the app to Relay](docs/setup.md#add-the-app-to-relay).

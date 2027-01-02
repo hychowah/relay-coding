@@ -8,7 +8,7 @@ import { closed, graphScene, overlay, PHONE, settings, tab } from './graph-scene
 const DAY = 24 * 60, SIZES = [['a computer', undefined], ['a phone', PHONE]] as const;
 
 /** The scene with orchestrators at rest: Blog and those `more` names, days ago. `up` and `down` move Blog's in the server's
- * answer, which the test then holds, and let the screen read it. */
+ * answer, which the test then holds without the workspaces that never had a session, and let the screen read it. */
 async function restScene(t: TestContext, options?: BrowserContextOptions, more: string[] = ['dashboard', 'invoices']) {
   const s = await graphScene(t, options), { page } = s;
   for (const [index, name] of ['blog', ...more].entries()) {
@@ -17,14 +17,14 @@ async function restScene(t: TestContext, options?: BrowserContextOptions, more: 
     assert.equal((await s.post('/api/workspaces', { folder })).status, 200);
     s.db.prepare('INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)').run(folder, s.session(`${name} lead`, folder, (index * 2 + 1) * DAY));
   }
-  const answer = await (await s.request('/api/graph')).json(), blog = answer.quiet.find(({ name }: any) => name === 'blog'), quiet = answer.quiet;
+  const answer = await (await s.request('/api/graph')).json(), quiet = answer.quiet = answer.quiet.filter(({ restedAt }: any) => restedAt), blog = quiet.find(({ name }: any) => name === 'blog');
   await page.route('**/api/graph', (route) => route.fulfill({ json: answer }));
   let changed = false;
   await page.route('**/api/events', async (route) => { const body = `retry: 50\n${changed ? 'data: {"type":"graph-changed"}\n' : ''}\n`; changed = false; await route.fulfill({ contentType: 'text/event-stream', body }); });
   const change = async (edit: () => void) => { edit(); await Promise.all([page.waitForResponse('**/api/graph'), changed = true]); };
   const project = { key: blog.key, name: 'blog', orchestrator: { ...blog.orchestrator, state: 'working' },
     sessions: [{ ...answer.projects.flatMap(({ sessions }: any) => sessions).find(({ title }: any) => title === 'Speed up the import'), key: 'claude:feed', title: 'Fix the feed' }] };
-  const item = (name: string) => page.locator('.graph-rest button', { hasText: name }), hub = page.locator('.graph .hub', { hasText: 'blog' });
+  const item = (name: string) => page.locator('.graph-rest .chips button', { hasText: name }), hub = page.locator('.graph .hub', { hasText: 'blog' });
   const center = (part: ReturnType<typeof item>) => part.evaluate((element) => { const { x, y, width, height } = element.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; });
   return { ...s, answer, change, item, hub, ring: (name: string) => center(item(name).locator('[data-ring]')), dot: () => center(hub.locator('.hub-dot')),
     up: () => change(() => { answer.quiet = quiet.filter((one: any) => one !== blog); answer.projects.push(project); }),
@@ -53,11 +53,11 @@ async function restScene(t: TestContext, options?: BrowserContextOptions, more: 
 }
 const far = (a: any, b: any) => Math.hypot(a.x - b.x, a.y - b.y);
 
-for (const [size, options] of SIZES) test(`on ${size} a project rises from its place in the row with its session after it, and goes back there, once per change`, { timeout: 60_000 }, async (t) => {
+for (const [size, options] of SIZES) test(`on ${size} a project rises from its place in the bar with its session after it, and goes back there, once per change`, { timeout: 60_000 }, async (t) => {
   const s = await restScene(t, options), { page } = s;
   await s.openGraph();
   await s.settled();
-  assert.deepEqual(await page.locator('.graph-rest button').allInnerTexts().then((all) => all.map((text) => text.replace(/\s+/g, ' '))), ['blog Yesterday', 'dashboard 3 days ago', 'invoices 5 days ago']);
+  assert.deepEqual(await page.locator('.graph-rest .chips button').allTextContents(), ['blogyesterday', 'dashboard3 days ago', 'invoices5 days ago']);
   const from = await s.ring('blog'), next = await s.item('dashboard').boundingBox();
   await s.watch();
   await s.up();
@@ -116,13 +116,13 @@ for (const [size, options] of SIZES) test(`on ${size} changes in a row turn a pr
     setTimeout(() => { window.requestAnimationFrame = ask; done(count); }, 400);
   }));
   assert.equal(runs, 0);
-  // Nobody knows who has a role: the orchestrator comes as a session of its project, and the row is not there.
+  // Nobody knows who has a role: the orchestrator comes as a session of its project, and the bar says only who rests, and moves nobody.
   const known = s.answer.quiet, projects = s.answer.projects, session = { ...known[0].orchestrator, key: 'claude:lead', title: 'The lead', state: 'asking' };
   await s.watch();
-  await s.change(() => { s.answer.incomplete = true; s.answer.quiet = []; s.answer.projects = [...projects, { key: known[0].key, name: 'blog', sessions: [session] }]; });
+  await s.change(() => { s.answer.incomplete = true; s.answer.quiet = known.slice(1).map(({ key, name, restedAt }: any) => ({ key, name, restedAt })); s.answer.projects = [...projects, { key: known[0].key, name: 'blog', sessions: [session] }]; });
   await s.node('The lead').waitFor();
   assert.equal(await s.node('The lead').getAttribute('data-queued'), null, 'who had a role when it was last known is no session under You');
-  assert.equal(await page.locator('.graph-rest').count(), 0);
+  assert.deepEqual(await page.locator('.graph-rest .chips button').allTextContents(), ['dashboard3 days ago', 'invoices5 days ago']);
   await s.change(() => { delete s.answer.incomplete; s.answer.quiet = known; s.answer.projects = projects; });
   await s.item('blog').waitFor();
   await s.settled();
@@ -197,7 +197,7 @@ for (const [size, options] of SIZES) test(`on ${size} a project at rest opens it
   assert.deepEqual(s.failures, []);
 });
 
-test('a change in the row moves no view that is the user’s, and a project alone still travels', { timeout: 60_000 }, async (t) => {
+test('a change in the bar moves no view that is the user’s, and a project alone still travels', { timeout: 60_000 }, async (t) => {
   const s = await restScene(t, undefined, []), { page } = s, import_ = s.node('Speed up the import').locator('.node-dot');
   await s.openGraph();
   await page.locator('.graph-map').focus();
@@ -206,11 +206,11 @@ test('a change in the row moves no view that is the user’s, and a project alon
   const before = (await import_.boundingBox())!, stays = async (what: string) => { const { x, y } = (await import_.boundingBox())!; assert.ok(Math.hypot(x - before.x, y - before.y) < 1, what); };
   await s.up();
   await s.settled();
-  assert.equal(await page.locator('.graph-rest').count(), 0, 'nobody rests');
-  await stays('the row left');
+  assert.equal(await page.locator('.graph-rest button').count(), 0, 'nobody rests, and the search stays');
+  await stays('the bar became empty');
   await s.down();
   await s.settled();
-  await stays('the row came back');
+  await stays('the bar has one again');
   assert.equal(await page.locator('.graph-rest').evaluate((row) => row.clientHeight), 56);
   // Everything at rest: only you and the row, and the first to work rises.
   await s.change(() => { s.answer.projects = []; s.answer.lines = []; s.answer.forYou = { decisions: [], count: 0 }; s.answer.features = []; });
@@ -222,16 +222,15 @@ test('a change in the row moves no view that is the user’s, and a project alon
   await s.hub.waitFor();
   await s.settled();
   const [first] = (await s.frames()).filter(({ flying }) => flying);
-  assert.ok(first && far(first.ring, from) < 15, `it starts at its ring, though the row goes: ${JSON.stringify([first?.ring, from])}`);
+  assert.ok(first && far(first.ring, from) < 15, `it starts at its ring, though it was the last: ${JSON.stringify([first?.ring, from])}`);
   assert.deepEqual(s.failures, []);
 });
 
-test('many projects at rest scroll in the row alone, and on a phone what the user reads stays while one comes up above it', { timeout: 60_000 }, async (t) => {
+test('on a phone the bar stays over You, and what the user reads stays while a project comes up above it', { timeout: 60_000 }, async (t) => {
   const s = await restScene(t, { ...PHONE, viewport: { width: 390, height: 500 } }, ['dashboard', 'invoices', 'a-project-with-a-name-that-goes-on-for-longer-than-a-phone', 'notes']), { page } = s;
   await s.openGraph();
   await s.settled();
-  const row = page.locator('.graph-rest .scrolls'), space = page.locator('.graph-space');
-  assert.ok(await row.evaluate((row) => row.scrollWidth > row.clientWidth));
+  const space = page.locator('.graph-space');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   // Under the lanes, over You, wherever they are scrolled to, with the line to You beside it.
   const { y, height } = (await page.locator('.graph-rest').boundingBox())!, you = (await page.locator('.you-bar').boundingBox())!;
@@ -251,22 +250,15 @@ test('many projects at rest scroll in the row alone, and on a phone what the use
   await s.down();
   await s.settled();
   assert.ok(Math.abs((await last.boundingBox())!.y - end) < 1.5, 'and what they read at the end');
-  await s.item('notes').scrollIntoViewIfNeeded();
-  await s.item('notes').click();
-  await overlay(page).getByRole('heading', { name: 'notes lead' }).waitFor();
   assert.deepEqual(s.failures, []);
 });
 
-test('a project that comes up while the mouse is held moves the view only after the release, and the wheel scrolls a long row alone', { timeout: 60_000 }, async (t) => {
-  const s = await restScene(t, undefined, Array.from({ length: 12 }, (_, index) => `project-at-rest-${index}`)), { page } = s;
+test('a project that comes up while the mouse is held moves the view only after the release', { timeout: 60_000 }, async (t) => {
+  const s = await restScene(t), { page } = s;
   await s.openGraph();
   await s.settled();
   const you = page.locator('.graph .you'), level = page.locator('[data-zoom="level"]'), view = async () => { const { x, y } = (await you.boundingBox())!; return [Math.round(x), Math.round(y), await level.innerText()]; };
-  const before = await view(), row = page.locator('.graph-rest .scrolls'), { x, y, width, height } = (await row.boundingBox())!;
-  await page.mouse.move(x + width / 2, y + height / 2);
-  await page.mouse.wheel(0, 300);
-  await page.waitForFunction(() => document.querySelector('.graph-rest .scrolls')!.scrollLeft > 200);
-  assert.deepEqual(await view(), before, 'the map stays');
+  const before = await view();
   // Eight sessions come with it, for which the map has to go farther away.
   await page.mouse.move(60, 150);
   await page.mouse.down();
@@ -281,7 +273,7 @@ test('a project that comes up while the mouse is held moves the view only after 
   assert.deepEqual(s.failures, []);
 });
 
-for (const [size, options] of SIZES) test(`on ${size} the bar of a finished session stands above the row, and a hidden workspace leaves it`, { timeout: 60_000 }, async (t) => {
+for (const [size, options] of SIZES) test(`on ${size} the bar of a finished session stands above the bar, and a hidden workspace leaves it`, { timeout: 60_000 }, async (t) => {
   const s = await restScene(t, options), { page } = s;
   await page.unroute('**/api/graph');
   await s.openGraph();
@@ -292,6 +284,6 @@ for (const [size, options] of SIZES) test(`on ${size} the bar of a finished sess
   await settings(page).click();
   await page.getByRole('checkbox', { name: 'blog' }).uncheck();
   await s.item('blog').waitFor({ state: 'detached' });
-  assert.equal(await page.locator('.graph-rest button').count(), 2);
+  assert.equal(await page.locator('.graph-rest .chips button').count(), 4, 'two with a session and two without');
   assert.deepEqual(s.failures, []);
 });

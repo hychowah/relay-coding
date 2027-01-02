@@ -318,7 +318,7 @@ export class GraphHidden {
   }
 }
 
-/** Where the user put a project: `up`, on the graph, or `down`, in the row of those at rest. */
+/** Where the user put a project: `up`, on the graph, or `down`, in the bar under it. */
 export type GraphPlace = "up" | "down";
 /** Those choices, by the same folders and keys as `GraphHidden`. Each holds until the user makes the other one; what it
     means while something in the project needs them is session-graph.ts's. While the file is damaged none counts, and

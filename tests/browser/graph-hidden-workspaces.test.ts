@@ -64,7 +64,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
 
     // Everything hidden says so and names the control.
     for (const name of ['Notes site', 'Planner', 'Repo', 'ledger']) await press(box(page, name));
-    await page.getByText(`All workspaces are hidden. To show one, ${options ? 'open the graph’s settings above' : 'choose “5 hidden” above'}.`).waitFor();
+    await page.getByText(`All workspaces are hidden. To show one, find it below or ${options ? 'open the graph’s settings above' : 'choose “5 hidden” above'}.`).waitFor();
     // A press outside closes the list.
     await page.mouse.click(200, 700);
     await list(page).waitFor({ state: 'detached' });
@@ -142,15 +142,15 @@ test('Escape works after a press between the rows, and a save that fails once th
   assert.deepEqual(s.failures, []);
 });
 
-test('two workspaces of one name show their folders, and an empty graph says how many are hidden', { timeout: 60_000 }, async (t) => {
+test('two workspaces of one name show their folders, and a graph with all of them hidden says how to show one', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t, PHONE), { page } = s;
   await page.route('**/api/graph', (route) => route.fulfill({ json: { projects: [], lines: [], forYou: { decisions: [] }, hideAfterHours: 24, incomplete: true,
     quiet: [],
-    workspaces: ['one', 'two'].map((name) => ({ key: `orchestrator:/srv/example/${name}/app`, project: `/srv/example/${name}/app`, name: 'app', ...(name === 'one' ? { hidden: true, waiting: 1 } : {}) })) } }));
+    workspaces: ['one', 'two'].map((name) => ({ key: `orchestrator:/srv/example/${name}/app`, project: `/srv/example/${name}/app`, name: 'app', hidden: true, ...(name === 'one' ? { waiting: 1 } : {}) })) } }));
   await s.open();
   await page.locator('.show-bar').tap();
   await s.show('Graph');
-  await page.getByText('No session to show. One workspace is hidden. To show it, open the graph’s settings above. Sessions at rest for more than 24 hours are hidden too. To see older ones, change “Hide after 24 h” there.').waitFor();
+  await page.getByText('All workspaces are hidden. To show one, find it below or open the graph’s settings above.').waitFor();
   await settings(page).tap();
   assert.deepEqual(await list(page).locator('.shown-name small').allInnerTexts(), ['/srv/example/one/app', '/srv/example/two/app']);
   await list(page).getByText('The mailbox could not be read just now, so more may wait in the hidden ones.').waitFor();

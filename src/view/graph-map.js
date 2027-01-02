@@ -3,7 +3,7 @@
 import { html, useLayoutEffect, useRef } from './ui.js';
 import { clamp, createCamera } from './graph-camera.js';
 import { curveBetween, RING, YOU } from './graph-layout.js';
-import { createMotion, standing, still } from './graph-motion.js';
+import { createMotion, point, standing, still } from './graph-motion.js';
 import { DRAG, carrying } from './graph-carry.js';
 import { onZoomGestures } from './zoom-gestures.js';
 
@@ -22,12 +22,13 @@ let kept = null;
  * Until the user moves the view it shows everything by itself; after that only the user, or Show all, moves it.
  * `asking`: `[{key, name}]` in order; those outside the view get a label at the edge that goes there.
  * `aside`: px a panel covers at the right; `clear`: the places to keep in sight beside it, the first above all. The view
- * makes room when the panel opens and goes back when it closes, unless the user moved it meanwhile. `foot`: px the row of
- * projects at rest covers at the bottom; `sure`: as for the movement.
+ * makes room when the panel opens and goes back when it closes, unless the user moved it meanwhile. `foot`: px the bar
+ * covers at the bottom; `sure`: as for the movement.
  * `onBackground`: a press, not a drag, on nothing. `carry`: for a project in the hand (graph-carry.js), and `drops` those it
- * let go of that this drawing has where they were put, by key, `{x, y}`: each moves from there.
+ * let go of that this drawing has where they were put, by key, `{x, y}`: each moves from there. `target`: `{key}`, a new one each time
+ * the user asks to go to a project; the first drawing that has it goes there and marks it `reached`, so that no later canvas does.
  */
-export function GraphMap({ at, lines, size, asking, aside, clear, foot, sure, onBackground, carry, drops, children }) {
+export function GraphMap({ at, lines, size, asking, aside, clear, foot, sure, onBackground, carry, drops, target, children }) {
   const root = useRef(null), scene = useRef(null), background = useRef(null), hand = useRef(null);
   background.current = onBackground; hand.current = carry;
   // Preact moves and removes elements after this, and takes the keyboard's place with them.
@@ -36,9 +37,9 @@ export function GraphMap({ at, lines, size, asking, aside, clear, foot, sure, on
     scene.current = sceneIn(root.current, () => background.current?.(), hand);
     return () => { scene.current.end(); scene.current = null; };
   }, []);
-  useLayoutEffect(() => { scene.current.show({ at, lines, size, asking, aside, clear, foot, sure, drops }, before ?? standing(root.current)); });
+  useLayoutEffect(() => { scene.current.show({ at, lines, size, asking, aside, clear, foot, sure, drops, target }, before ?? standing(root.current)); });
   return html`<div class="graph-canvas graph-map" ref=${root} tabindex="0" role="group"
-      aria-label="Map of the sessions. Drag to move and scroll to zoom. A project moves by its ring or name to the row below, and back; its panel has a button for the same. With the keyboard, arrow keys move it, plus and minus zoom, and 0 shows all. On a session, arrow keys go to the next one.">
+      aria-label="Map of the sessions. Drag to move and scroll to zoom. A project moves by its ring or name to the bar below, and back; its panel has a button for the same. With the keyboard, arrow keys move it, plus and minus zoom, and 0 shows all. On a session, arrow keys go to the next one.">
     ${children}
     <svg class="leaving"></svg><div class="leaving" inert></div>
     ${EDGES.map((edge) => html`<button type="button" key=${edge} class="edge-label" data-edge=${edge} hidden><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h10M8 3l4 4-4 4" /></svg><span></span></button>`)}
@@ -72,6 +73,8 @@ function sceneIn(root, onBackground, carry) {
       root.parentElement.style.setProperty('--covered', `${W - camera.room}px`);
       if (!first && !fingers.size) fit({ ifNeeded: true });
     });
+    const to = next.target;
+    if (to && !to.reached && places.has(to.key)) { to.reached = true; goTo([to.key]); point(places.get(to.key).element); }
     project.update();
   }
 

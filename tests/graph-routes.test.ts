@@ -196,8 +196,8 @@ test("where the user puts a project holds for every screen and over a restart, u
   const { claude, repo, db, dir, graph, post, restart } = await graphed(t), path = "/api/graph/place", notes = "/srv/example/notes";
   const old = [200, 300, 400].map((age) => claude(repo, age * hour)), put = (project: unknown, place: unknown, headers = {}) => post(path, { project, place }, headers);
   claude(notes, hour);
-  const stands = async () => { const { projects, quiet } = await graph(); return [projects.map(({ name, sessions }: any) => [name, sessions.length]), quiet.filter(({ rests }: any) => rests).map(({ name, brings }: any) => [name, brings])]; };
-  assert.deepEqual(await stands(), [[["Notes site", 1]], []]);
+  const stands = async () => { const { projects, quiet } = await graph(); return [projects.map(({ name, sessions }: any) => [name, sessions.length]), quiet.filter(({ restedAt }: any) => restedAt).map(({ name, brings }: any) => [name, brings])]; };
+  assert.deepEqual(await stands(), [[["Notes site", 1]], [["Repo", undefined]]], "one without an orchestrator rests by itself, and what it would bring was not read");
   assert.deepEqual([(await put(repo, "up")).status, (await put(notes, "down")).status], [200, 200]);
   const moved = [[["Repo", 2]], [["Notes site", 1]]];
   assert.deepEqual(await stands(), moved);
@@ -651,7 +651,7 @@ test("what a merged session found and told its orchestrator waits for nothing, a
   assert.deepEqual([projects[0].orchestrator.state, projects[0].sessions[0].state, lines.map(({ newest, due }: any) => [newest.kind, due]), forYou.decisions], ["asleep", "merged", [["findings", undefined]], []]);
   t.mock.timers.tick(4 * hour);
   const later = await graph();
-  assert.deepEqual([later.projects, later.quiet.map(({ name, led }: any) => [name, led])], [[], [["Repo", true]]]);
+  assert.deepEqual([later.projects, later.quiet.filter(({ restedAt }: any) => restedAt).map(({ name, kind }: any) => [name, kind])], [[], [["Repo", "led"]]]);
 });
 
 /** A session whose folder is gone and its project's orchestrator, which runs, with a daemon that takes messages. */

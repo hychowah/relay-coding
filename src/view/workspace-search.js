@@ -1,4 +1,4 @@
-// What typing in the open workspace menu finds, by Relay's tab search rules for words (its flutter/lib/tab_search.dart),
+// What typing in the open workspace menu or in the graph's bar finds, by Relay's tab search rules for words (its flutter/lib/tab_search.dart),
 // without its picks and its search by meaning. Every typed word must be in the workspace's name, its folder's own name or
 // its device's name, or be close to one word of them: the word's letters in order ("rsrch" finds research), or a typo
 // away ("stokc" finds stock). Parent folders do not count: most workspaces share them, so they would match everything.

@@ -51,8 +51,9 @@ export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryA
 
 type Conversation = { agent: Agent; id: string; folder: string };
 /** One that `all` left out, by what is known without its transcript. `read` opens that. Its row never asks: what needs the
-    user is in the listing anyway, and a question that its agent no longer looks for, because it is too old, does not come back. */
-export interface OlderConversation extends Conversation { lastWriteAt: number; read(): Promise<FullRow | undefined> }
+    user is in the listing anyway, and a question that its agent no longer looks for, because it is too old, does not come back.
+    `cleaned`: automatic cleanup finished it, which a read would only confirm. */
+export interface OlderConversation extends Conversation { lastWriteAt: number; cleaned?: true; read(): Promise<FullRow | undefined> }
 
 /**
  * The two listings over the same candidates.
@@ -66,7 +67,7 @@ export interface OlderConversation extends Conversation { lastWriteAt: number; r
  *
  * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
  * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order. `older` has the
- * rest, the newest write first, without what cleanup finished, which a read would only confirm.
+ * rest, the newest write first.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement) {
@@ -121,7 +122,7 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       // A row it did not list has no reply, so one that shows all the same is looked at again.
       if (looked && !looked.listed && live(rowOf(agent, looked.row))) looked = await look(() => true);
       if (looked?.listed) rows.push(await taken(looked));
-      else if (!ends.cleaned) older.push({ agent, id, folder: at, lastWriteAt, read: async () => {
+      else older.push({ agent, id, folder: at, lastWriteAt, ...(ends.cleaned ? { cleaned: true as const } : {}), read: async () => {
         const again = await look(() => true), row = again?.listed ? await taken(again) : undefined;
         return row && needsUser(row) ? { ...row, status: "idle", asking: undefined, asked: undefined, held: undefined } : row;
       } });

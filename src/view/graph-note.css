@@ -1,4 +1,4 @@
-/* What stands above the row at rest while no panel is open (graph-note.js), with the lines of what the user just did. */
+/* What stands above the bar while no panel is open (graph-note.js), with the lines of what the user just did. */
 .graph-dock { position: absolute; z-index: 4; left: 50%; bottom: calc(var(--foot) + 14px); translate: -50% 0; width: min(100% - 24px, 440px); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .graph-dock > * { pointer-events: auto; }
 .graph.phone .graph-dock { bottom: calc(var(--foot) + 100px); }

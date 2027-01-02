@@ -46,7 +46,7 @@ once, without a restart. Removing the file forgets what it held. While these are
 | `antigravity-runs.json` | Starts, sends and changes of settings in Antigravity |
 | `remote-conversations.json` | Starts and sends of Codex conversations on another device |
 | `app-starts.json` | Starts and stops by another app |
-| `graph-places.json` | Moving a project to the graph or to the row; each stands where its sessions put it |
+| `graph-places.json` | Moving a project to the graph or to the bar under it; each stands where its sessions put it |
 | `settled-questions.json` | Answers to the coding mailbox's questions |
 | `dismissed-questions.json` | **Not waiting**, and the answer to a question in a reply: in **For you**, and in a message box that writes to the orchestrator instead. A message box that writes to its own session still sends |
 | `conversation-names.json`, `conversation-pins.json`, `session-cleanup.json`, `folders.json`, `hidden-targets.json` | Changes of what the file holds, which does not show meanwhile |

@@ -14,9 +14,10 @@ async function dragScene(t: TestContext, options?: BrowserContextOptions) {
   for (const [title, age] of [['Fix the feed', 3], ['Add a search', 4], ['Move the archive', 9]] as const) s.session(title, folder('blog'), age * DAY);
   s.session('Sort the tiles', folder('dashboard'), 6 * DAY);
   s.session('Sort the letters', folder('letters'), 60);
-  const hub = (name: string, on = page) => on.locator('.graph .hub:not(.leaving *)', { hasText: name }), item = (name: string, on = page) => on.locator('.graph-rest button', { hasText: name });
+  const hub = (name: string, on = page) => on.locator('.graph .hub:not(.leaving *)', { hasText: name }), item = (name: string, on = page) => on.locator('.graph-rest .chips button', { hasText: name });
   const centre = async (part: ReturnType<typeof hub>) => { const { x, y, width, height } = (await part.boundingBox())!; return { x: x + width / 2, y: y + height / 2 }; };
-  const row = () => page.locator('.graph-rest button strong').allInnerTexts(), map = () => page.locator('.graph .hub:not(.leaving *) strong').allInnerTexts().then((all) => all.sort());
+  // Without the scene's two workspaces that never had a session.
+  const row = () => page.locator('.graph-rest .chips button strong').allTextContents().then((all) => all.filter((name) => !['Notes site', 'Planner'].includes(name))), map = () => page.locator('.graph .hub:not(.leaving *) strong').allInnerTexts().then((all) => all.sort());
   const puts: any[] = [];
   page.on('request', (request) => { if (request.url().endsWith('/api/graph/place')) puts.push(request.postDataJSON()); });
   /** The graph on another screen of the user's. */
@@ -71,13 +72,13 @@ test('a project goes up where it is dropped, with its two newest sessions, down 
   await page.mouse.up();
   await s.item('letters').waitFor();
   await s.settled();
-  assert.deepEqual([await s.row(), await s.hub('letters').count(), await s.clean(), s.puts.at(-1)], [['dashboard', 'letters'], 0, 0, { project: '/srv/example/letters', place: 'down' }]);
+  assert.deepEqual([await s.row(), await s.hub('letters').count(), await s.clean(), s.puts.at(-1)], [['letters', 'dashboard'], 0, 0, { project: '/srv/example/letters', place: 'down' }]);
 
   s.restart();
   await s.open(); // the graph shows again by itself
   const other = await s.another();
   for (const on of [page, other]) {
-    await on.locator('.graph-rest button').first().waitFor();
+    await on.locator('.graph-rest .chips button').first().waitFor();
     assert.deepEqual([await s.hub('blog', on).count(), await s.item('letters', on).count(), await s.item('blog', on).count(), await s.hub('letters', on).count()], [1, 1, 0, 0]);
   }
   assert.deepEqual(s.failures, []);
@@ -129,7 +130,7 @@ test('Escape, a drop where it was and a project that has to stay change nothing,
   assert.deepEqual([s.puts, s.failures], [[], []]);
 });
 
-test('a save that fails puts it back and says so, and one that starts to ask meanwhile goes to the row later', { timeout: 60_000 }, async (t) => {
+test('a save that fails puts it back and says so, and one that starts to ask meanwhile goes to the bar later', { timeout: 60_000 }, async (t) => {
   const s = await dragScene(t), { page } = s;
   await s.openGraph();
   await s.settled();
@@ -154,7 +155,7 @@ test('a save that fails puts it back and says so, and one that starts to ask mea
   await page.waitForTimeout(5_200); // the app keeps Claude Code's list for 5 s
   await s.carry(await s.dot('letters'), low(space));
   await page.mouse.up();
-  await page.getByText('letters goes to the row later: a session there asks you.').waitFor();
+  await page.getByText('letters goes to the bar later: a session there asks you.').waitFor();
   assert.deepEqual([await s.hub('letters').count(), await note.getAttribute('role'), await note.getByRole('button').allInnerTexts(), await page.locator('.graph-notes').count()], [1, 'status', ['Close'], 0], 'saved, so no error');
   await note.getByRole('button', { name: 'Close' }).click();
   assert.equal(await note.count(), 0);
@@ -181,7 +182,7 @@ test('two dragged up before the first is saved each stand on the side where they
 });
 
 for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as const) test(`on ${size} the panel’s button moves a project without dragging, by the keyboard too`, { timeout: 60_000 }, async (t) => {
-  const s = await dragScene(t, options), { page } = s, up = overlay(page).getByRole('button', { name: 'Move up to the graph' }), down = overlay(page).getByRole('button', { name: 'Move down to the row' });
+  const s = await dragScene(t, options), { page } = s, up = overlay(page).getByRole('button', { name: 'Move up to the graph' }), down = overlay(page).getByRole('button', { name: 'Move down to the bar' });
   await s.openGraph();
   await s.settled();
   await s.item('blog').click();
@@ -202,7 +203,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
   assert.deepEqual(s.failures, []);
 });
 
-test('a touch drags a project out of the row, and a second finger on the map zooms and drops nothing', { timeout: 60_000 }, async (t) => {
+test('a touch drags a project out of the bar, and a second finger on the map zooms and drops nothing', { timeout: 60_000 }, async (t) => {
   const s = await dragScene(t, { viewport: { width: 1180, height: 820 }, hasTouch: true }), { page } = s;
   await s.openGraph();
   await s.settled();

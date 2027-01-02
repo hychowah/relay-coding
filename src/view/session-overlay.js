@@ -1,8 +1,9 @@
-// The panel over the graph: what needs the user with the quiet projects, one session as its summary
+// The panel over the graph: what needs the user, one session as its summary
 // or its chat, a project without an orchestrator, a feature that sessions share, or the messages between two sessions. It draws the graph's answer and
 // the open session's snapshot, and changes neither.
 import { html, lastActive, modelAndEffort, pathOf, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
 import { Deck } from './for-you.js';
+import { restingWords } from './graph-bar.js';
 import { HeldNotes } from './held-press.js';
 import { OrchestratorSection } from './orchestrator.js';
 import { hiddenWords } from './shown-workspaces.js';
@@ -20,7 +21,7 @@ const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt', 'held'];
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `opens` hears which decision is open in You. `startIn(key)`: the workspace a session of that project can start in, if one can. `moveProject(key, place)` puts a project on the graph or in the row. `write(panel)` draws the open
+ * key, and `found` the picked one. `opens` hears which decision is open in You. `startIn(key)`: the workspace a session of that project can start in, if one can. `moveProject(key, place)` puts a project on the graph or in the bar. `write(panel)` draws the open
  * session's message box for a panel (composer.js). `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
@@ -48,12 +49,11 @@ export function Overlay({ panel, opens, open, graph, names, sessions, found, sta
     body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
       <${Deck} key="waiting" items=${decisions} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} first=${panel.open} opens=${opens} />
       <${TellsOnGraph} tells=${graph.tells} app=${app} />
-      ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}
-      <${QuietProjects} quiet=${graph.quiet} app=${app} /></div>`;
+      ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}</div>`;
   } else if (panel.kind === 'project') {
-    const project = graph.projects.find(({ key }) => key === panel.key), waits = (project ?? graph.quiet.find(({ key }) => key === panel.key))?.messagesWaiting;
+    const project = graph.projects.find(({ key }) => key === panel.key), resting = graph.quiet.find(({ key }) => key === panel.key), waits = (project ?? resting)?.messagesWaiting;
     title = project?.name ?? panel.name;
-    sub = !project ? 'Not on the graph now' : project.takeover || project.orchestrator ? 'Orchestrator' : 'No orchestrator';
+    sub = !project ? resting ? restingWords(resting) : 'Not on the graph now' : project.takeover || project.orchestrator ? 'Orchestrator' : 'No orchestrator';
     body = html`<div class="overlay-body">${waits && html`<p>${waits === 1 ? 'One message waits' : `${waits} messages wait`} for its next orchestrator.</p>`}
       <${Deck} items=${[]} sessions=${sessions} app=${app}><${OrchestratorSection} key=${panel.key} project=${panel.key} app=${app} stamp=${stamp} /></${Deck}></div>`;
   } else if (panel.kind === 'feature') {
@@ -109,8 +109,8 @@ export function Overlay({ panel, opens, open, graph, names, sessions, found, sta
 function MoveProject({ graph, of, move }) {
   const project = graph.projects.find(({ key }) => key === of);
   if (project?.stays) return html`<p class="move-project quiet">On the graph: ${project.stays}</p>`;
-  if (!project && !graph.quiet.some(({ key }) => key === of)) return '';
-  return html`<p class="move-project"><button type="button" onClick=${() => move(of, project ? 'down' : 'up')}>${project ? '↓ Move down to the row' : '↑ Move up to the graph'}</button></p>`;
+  if (graph.incomplete || !project && !graph.quiet.some(({ key }) => key === of)) return '';
+  return html`<p class="move-project"><button type="button" onClick=${() => move(of, project ? 'down' : 'up')}>${project ? '↓ Move down to the bar' : '↑ Move up to the graph'}</button></p>`;
 }
 
 /** Whether `title` has the words of `name` in it, however they are joined. */
@@ -156,14 +156,6 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, a
       onClick=${() => app.pick({ kind: 'pair', a, b })}><span>${KIND_LABELS[newest.kind]} ${newest.from === session.key ? `to ${names.get(newest.to)}` : `from ${names.get(newest.from)}`}</span>
       <span class="quiet">${time(newest.at)}</span>${deliveryNote(newest) && html`<small class=${newest.delivery === 'failed' ? 'error' : ''}>${deliveryNote(newest)}</small>`}</button>`)}</section>`}
   </div>`;
-}
-
-// Every project that is not on the graph, also those in the row under it: from here one opens its orchestrator, or gets one.
-function QuietProjects({ quiet, app }) {
-  return quiet.length > 0 && html`<section><h3>Quiet projects</h3><p class="quiet">None of these has a session on the graph. Choose one to open its orchestrator, or to start one.</p>
-    <div class="quiet-projects">${quiet.map(({ key, name, led, orchestrator }) => html`<button type="button" key=${key}
-      onClick=${() => orchestrator ? app.pick({ kind: 'session', tab: 'summary' }, orchestrator.conversation) : app.pick({ kind: 'project', key, name })}>
-      <strong>${name}</strong><small>${led ? 'Has an orchestrator' : 'No orchestrator'}</small></button>`)}</div></section>`;
 }
 
 function Pair({ a, b, names, stamp }) {

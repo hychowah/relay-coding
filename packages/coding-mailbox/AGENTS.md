@@ -28,6 +28,9 @@ live-only delivery.
   never one from a tool's input. A log that cannot be written never stops, repeats
   or changes a delivery between sessions; a start, or a message to an orchestrator,
   needs it and is refused without it. All text in it is untrusted and private.
+- A `wait` counts however its delivery ended, as `merged` does: a live-only one
+  that does not arrive answers `recorded`, not an error, and the app takes it as
+  said.
 - `session-files.ts` alone keeps files a session shows the user: a private copy
   made at the call, of a regular file reached without a link, in a worktree of
   the caller's repository or the session's own folder under the temporary

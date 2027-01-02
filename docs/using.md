@@ -12,6 +12,10 @@ request. The user reads the draft on the screen, edits it if needed and presses
 **Start**. Only then does the app start a session in the target's folder with
 the request as its first message.
 
+When the user asks it about coding work, Relay's agent can read what needs the user, what each session does, and what was
+said in any session, also an old or finished one ([what it gets](api.md#reading-operations)). Nothing of a hidden workspace is in
+it, and reading starts, sends and changes nothing.
+
 Relay's agent can also see what is on this screen when it looks, an open Terminal included. It cannot while a design or
 an opened HTML file is shown in a frame, or while such a preview is still open behind **Chat**, **Terminal** or **Graph**:
 press **Source** or close the file to end that.

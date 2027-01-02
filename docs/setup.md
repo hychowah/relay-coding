@@ -223,6 +223,10 @@ device, and include the client's Relay origin in `RELAY_ALLOWED_ORIGINS`.
 [{ "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3263" }]
 ```
 
+Relay's agent can then read your sessions when you ask it about coding work, and their text goes to the provider of Relay's
+chat. Folder paths, private addresses and recognisable keys are taken out first, though
+[some can get past that](api.md#reading-operations). To keep a project's sessions out, hide its workspace.
+
 For the optional report form, add `"reportHandler": true` to this entry in
 Relay. This gives Coding access to the report you choose to send, including
 its recording and screenshot. Only local workspaces accept report files.

@@ -359,10 +359,27 @@ function whole(text: string, cut: boolean, deep = 0): string {
   return json(formed, deep) ?? plain(formed, cut, 0).replaceAll("\u0001", "");
 }
 
-/** The same value with every text in it cleaned, whatever its field is called. `isCut`: whether the app may have cut a text
-    at its end, by the name of its field. */
+// On one line, the forms that need their line ends are gone: a YAML block, a table, a header.
+const JOINED: [RegExp, string][] = [
+  [new RegExp(`(${NAME}${MORE}["'*_\`]*\\s*:\\s*[|>][+-]?\\d?[+-]?\\s+)(?!\\[key\\]\\s*$)\\S.*$`, "i"), `$1${KEY}`],
+  [new RegExp(`(\\|[^|]*${NAME}[^|]*\\|)(?=.*[^\\s|:-]).*$`, "i"), `$1 ${KEY}`],
+  [/(authorization["'*_`]*\s{0,4}[:=]\s{0,4}["'*_`]*)(?!\[key\]|(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey|Key|AWS4[\w-]*)\s+\[key\])[^\s"'`]+/gi, `$1${KEY}`],
+];
+/** What the app made one line of, and may have cut, before it came here. Takes more than the rules for a whole text: the
+    rest of the line after such a form, and the beginning of a random word at the end. */
+function joined(clean: string, came: string) {
+  if (/[\r\n]/.test(came.trim())) return clean;
+  const line = JOINED.reduce((text, [form, instead]) => text.replace(form, instead), clean);
+  return came.length < 75 ? line : line.replace(/(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[\w-]{8,}(?=…?\s*$)/, KEY);
+}
+
+/** The same value with every text in it cleaned, whatever its field is called. `isCut`: whether the app may have made
+    one line of a text or cut it at its end, by the name of its field. */
 export function cleaned<T>(value: T, isCut: (name: string, text: string) => boolean = () => false, name = ""): T {
-  if (typeof value === "string") return whole(value, /…\s*$/.test(value) || isCut(name, value)) as T;
+  if (typeof value === "string") {
+    const made = isCut(name, value);
+    return (made ? joined(whole(value, true), value) : whole(value, /…\s*$/.test(value))) as T;
+  }
   if (Array.isArray(value)) return value.map((part) => cleaned(part, isCut, name)) as T;
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([field, part]) => [field, cleaned(part, isCut, field)])) as T;
   return value;

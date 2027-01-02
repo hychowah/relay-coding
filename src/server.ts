@@ -57,7 +57,7 @@ import { asksIn } from "./session-asks.ts";
 import { damageNote } from "./saved-record.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { groupOf, namesOf, placeIn } from "./workspaces/places.ts";
-import { unknown, workIn } from "./workspaces/work-in.ts";
+import { workOf } from "./workspaces/work-in.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
 import { projectIn, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
@@ -737,12 +737,9 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     history: ({ agent, id }, before) => agents[agent].history(id, before),
     startGone: async ({ agent, id }) => await agents[agent].startGone?.(id) ?? false,
     git: async (folder) => {
-      const place = placeIn(await workspaces.listed(), folder);
-      if (!place) return unknown("Its folder is in no workspace of Coding.");
-      if (place.target.device) return unknown("Its folder is on another device, which Coding does not ask for this.");
-      if (!place.hasGit) return unknown("Its folder has no Git repository that Coding lists.");
-      const checked = await worktreeRoot(place.target, place.worktree);
-      return "refused" in checked ? unknown("Its folder is not where the workspace has it.") : workIn(checked.root);
+      const [listed, { projects }] = await Promise.all([workspaces.listed(), workspaces.places()]);
+      return workOf(folder, listed, async ({ target, worktree }) => { const checked = await worktreeRoot(target, worktree); return "refused" in checked ? undefined : checked.root; },
+        () => { const hidden = graphHidden.certain; return [...hidden, ...projects.filter(({ path }) => hidden.has(path)).map(({ folder }) => folder)]; });
     } });
   // A workspace on another device with no agent allowed is only browsed, so the Relay agent is not offered it.
   app.route("/_relay", relayRoutes(targets.filter((target) => target.agents.length), store, reading));

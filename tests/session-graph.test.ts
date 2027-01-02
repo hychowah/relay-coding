@@ -233,11 +233,12 @@ test("the quiet reading draws the same graph, saves nothing and says what the gr
   w.say(role, drawn, "brief", { at: at - 3 * hour });
   w.say(drawn, role, "hand-back", { at: at - 2 * hour });
   w.say(role, drawn, "note", { at: at - hour, delivery: "failed" });
-  const hidden = w.session({ folder: away, lastWriteAt: at }), old = [["old", project, {}], ["cleaned", "/srv/else", { cleaned: true }], ["worker", "/srv/gone", {}]] as const;
+  const hidden = w.session({ folder: away, lastWriteAt: at }), old = [["old", project, {}], ["cleaned", "/srv/else", { cleaned: true }], ["worker", "/srv/gone", {}], ["handed", "/srv/gone", {}]] as const;
+  w.report("claude:handed"); // handed back after the user gave it new work, which the graph shows as a stage
   w.say(role, "claude:worker", "brief", { at: at - 50 * hour });
   const spaces = placesOf([{ target: { id: "relay", name: "Relay", directory: project, agents: [] } as any, trees: ["", "/.claude/worktrees/one"].map((end) => ({ folder: project + end }) as any) }, { target: { id: "away", name: "Away", directory: away, agents: [] } as any, trees: [] }], () => true);
   const quiet: unknown[] = [], graph = createSessionGraph({ listing: async (_, asked) => { quiet.push(asked); return { rows: w.rows, older: old.map(([id, folder, more]) => ({ agent: "claude" as const, id, folder, lastWriteAt: at - 90 * hour, ...more, read: async () => undefined })) }; },
-    mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" }, records: { get: () => undefined, keep: () => { quiet.push("kept"); } },
+    mailbox: { read: () => w.log }, choices: { get: () => undefined }, questions: { stands: () => "open" }, records: { get: (side) => side === "claude:handed" ? { project, stage: "handed-back", at: 1, resumedAt: 2 } : undefined, keep: () => { quiet.push("kept"); } },
     asks: { of: () => [], covers: () => false, sessions: () => [], possible: () => [] } as any, hideAfter: { hours: 4 }, hidden: { projects: new Set([away]) }, placed: { projects: new Map() }, places: async () => spaces, takeovers: async () => new Map(), absence: () => undefined });
   const { graph: seen, beside } = await graph.quietly();
   assert.deepEqual(quiet, [true]);
@@ -246,7 +247,7 @@ test("the quiet reading draws the same graph, saves nothing and says what the gr
   assert.deepEqual([...beside.of], [[lead, { folder: project, toldAt: at - 2 * hour }], [drawn, { folder: linked, toldAt: at - 2 * hour }]], "a message that never arrived told nothing");
   // No folder here exists, so beside a hidden project nobody can say of any that it is its project's.
   const mayBeHidden = true, rested = beside.rest.map(({ conversation: { id }, project, lastWriteAt, ...rest }) => [`claude:${id}`, project, at - lastWriteAt, rest]);
-  assert.deepEqual(rested, [[hidden, `orchestrator:${away}`, 0, { mayBeHidden }], ["claude:old", role, 90 * hour, { mayBeHidden }], ["claude:cleaned", "orchestrator:/srv/else", 90 * hour, { mayBeHidden }], ["claude:worker", role, 90 * hour, { stage: "building", mayBeHidden }]]);
+  assert.deepEqual(rested, [[hidden, `orchestrator:${away}`, 0, { mayBeHidden }], ["claude:old", role, 90 * hour, { mayBeHidden }], ["claude:cleaned", "orchestrator:/srv/else", 90 * hour, { mayBeHidden }], ["claude:worker", role, 90 * hour, { mayBeHidden }], ["claude:handed", role, 90 * hour, { stage: "handed-back", mayBeHidden }]], "a brief alone is no change, as on the graph");
 });
 
 /** One session in each state at rest, the last message of each `age` ago, in a project that a working session keeps. */

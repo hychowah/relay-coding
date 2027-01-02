@@ -94,6 +94,10 @@ off until you set it up:
 Relay's own agent can list your repositories, save a draft and read its status. Inside Relay it can also get a picture
 of this screen, an open Terminal included. Nothing runs until you press **Start** on the draft.
 
+When you ask it about your coding work, it can read what needs you, what each session does and what was said in them,
+old sessions included. That text then goes to the provider of Relay's chat. Workspaces you hide stay out, and reading
+starts, sends and changes nothing.
+
 The coding mailbox is separate from the app. Once you register it, your agents can write to each other without a
 click, which also wakes a stopped session, and an orchestrator can start Claude Code sessions in its own repository.
 

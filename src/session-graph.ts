@@ -278,6 +278,17 @@ function rolesIn(mailbox: MailboxState | undefined, places: Places) {
 /** Whether a session can be a change at all: it works in a linked worktree or gave a status. */
 const mayChange = (place: { linked: boolean }, report: Report | undefined) => !!report || place.linked;
 
+/** Where a change stands. `held`: the project whose role the session holds. `stage`: absent for what is no change, or none any more;
+    what the user gave it after its merge is no change with a stage until it is handed back or briefed: often it is only a question,
+    and nothing says that it is unfinished. */
+function changeOf(record: ChangeRecord | undefined, { session, held, project, place, mailbox }: { session: Side; held: string | undefined; project: string; place: { linked: boolean }; mailbox: GraphFacts["mailbox"] }) {
+  const said = record?.stage ?? "building", resumedAt = said === "merged" ? resumedOf(record) : undefined;
+  const stage: Stage = inReview(mailbox, mailbox?.orchestrators.get(project), session, said) ? "in-review" : said;
+  // A session that gave its role to another has handed its work over.
+  const change = held === undefined && !record?.led && resumedAt === undefined && mayChange(place, mailbox?.reports.get(session));
+  return { said, resumedAt, stage, change };
+}
+
 /** Each session as those facts make it, also one that no longer shows, and by session the project whose role it holds.
     `sessionOf` makes one of a row that is not among them. */
 function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, asks: rules, hideAfterHours, incomplete, gone, answeredScript }: Omit<GraphFacts, "hidden" | "takeovers">) {
@@ -296,12 +307,8 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const report = mailbox?.reports.get(session), own = about.get(key) ?? [];
     const needs = mailbox && rules ? rules.of(session, mailbox, places.projects, { own: project, found: (side) => reached.has(side) }) : [];
     const asked = (questions.get(session) ?? []).filter((question) => !rules?.covers(session, question, needs));
-    const lead = mailbox?.orchestrators.get(project), said = record?.stage ?? "building";
-    // What the user gave it after its merge is no change with a stage until it is handed back or briefed: often it is only
-    // a question, and nothing says that it is unfinished. So it is a session like any other at rest.
-    const resumedAt = said === "merged" ? resumedOf(record) : undefined;
+    const { said, resumedAt, stage, change } = changeOf(record, { session, held, project, place, mailbox });
     const merged = held === undefined && said === "merged" && resumedAt === undefined;
-    const stage: Stage = inReview(mailbox, lead, session, said) ? "in-review" : said;
     // Sessions write a question in their reply too, so a reply that only asks is that question. A prompt is its own.
     const request = needsUser(row) && !(asked.length && row.status !== "waiting" && row.status !== "blocked");
     // What the user has answered, with the answer on its way, waits for them no more.
@@ -313,8 +320,6 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const choice = saved && row.replyRevision <= saved.replyRevision && !asked.some(({ at }) => at > saved.at)
       && (saved.choice === "closed" || new Date(saved.at).toDateString() === new Date(now).toDateString()) ? saved : undefined;
     const closed = choice?.choice === "closed";
-    // A session that gave its role to another has handed its work over.
-    const change = held === undefined && !record?.led && resumedAt === undefined && mayChange(place, report);
     const unfinished = change && !merged && !closed;
 
     const waits = own.filter((message) => message.from === key && message.to && message.replyDue), owes = own.filter((message) => message.to === key && message.replyDue);
@@ -553,8 +558,8 @@ function besideOf(facts: GraphFacts, { projects, quiet }: Pick<Graph, "projects"
   const rest = new Map<Side, RestingSession>();
   for (const { agent, id, folder, lastWriteAt } of [...rows, ...older]) {
     const side = sideOf({ agent, id }), record = recordOf(side), project = projectOf(folder, roleOf.get(side), record, places);
-    const stage = roleOf.has(side) || record?.led || resumedOf(record) !== undefined ? undefined : record?.stage;
-    if (!drawn.has(side)) rest.set(side, { conversation: { agent, id }, project: roleSide(project), lastWriteAt, ...(stage ? { stage } : {}), ...(isOwn(folder, project) ? {} : { mayBeHidden: true as const }) });
+    const { stage, change } = changeOf(record, { session: side, held: roleOf.get(side), project, place: places.placeOf(folder), mailbox });
+    if (!drawn.has(side)) rest.set(side, { conversation: { agent, id }, project: roleSide(project), lastWriteAt, ...(change ? { stage } : {}), ...(isOwn(folder, project) ? {} : { mayBeHidden: true as const }) });
   }
   return { rest: [...rest.values()], of: new Map(rows.flatMap(({ agent, id, folder }) => {
     const side = sideOf({ agent, id }), session = drawn.get(side);

@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { workIn } from "../src/workspaces/work-in.ts";
+import { workIn, workOf } from "../src/workspaces/work-in.ts";
 
 const env = { PATH: process.env.PATH, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.test", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.test" };
@@ -120,4 +120,43 @@ test("a partial clone is not filled up by the question", async (t) => {
   assert.ok(before > 0);
   await workIn(clone);
   assert.equal(missing(), before);
+});
+
+test("work that main took out again does not read as merged, also after a cherry-pick", async (t) => {
+  const merged = repository(t), picked = repository(t);
+  for (const r of [merged, picked]) { r.commit(r.side, "b.txt", "two\n"); r.commit(r.side, "c.txt", "new\n"); r.commit(r.repo, "a.txt", "two\n"); }
+  merged.git("merge", "-q", "--no-ff", "-m", "Merge", "side");
+  merged.git("revert", "--no-edit", "-m", "1", "HEAD");
+  assert.deepEqual(await merged.in(), ["unknown", "Its commits are in the main branch, but a file there is again as it was before them."]);
+  picked.git("cherry-pick", "side~1", "side");
+  assert.equal(await picked.in(), "yes");
+  picked.git("revert", "--no-edit", "HEAD");
+  assert.equal(await picked.in(), "no");
+  // What the branch itself took back is no revert in main.
+  const back = repository(t);
+  back.commit(back.side, "x.txt", "try\n"); back.own("rm", "-q", "x.txt"); back.own("commit", "-q", "-m", "No"); back.commit(back.side, "b.txt", "two\n");
+  back.git("merge", "-q", "--ff-only", "side");
+  assert.equal(await back.in(), "yes");
+});
+
+test("work that only a merge commit of the branch holds is not taken for merged", async (t) => {
+  const r = repository(t);
+  r.commit(r.side, "b.txt", "two\n");
+  r.commit(r.repo, "a.txt", "two\n");
+  r.own("merge", "-q", "--no-commit", "--no-ff", "main");
+  r.commit(r.side, "extra.txt", "only here\n", "Merge main");
+  r.git("cherry-pick", "side~1");
+  assert.equal(await r.in(), "no");
+});
+
+test("git is asked only where a workspace on this computer has the folder, and a folder that must not count leaves no count", async (t) => {
+  const r = repository(t), target = (more = {}) => ({ id: "one", name: "One", description: "", directory: r.repo, agents: [], ...more }) as any, tree = { folder: r.side, branch: "side" } as any;
+  const roots: string[] = [], rootOf = async ({ worktree }: { worktree: string }) => { roots.push(worktree); return worktree; };
+  const ask = async (listing: object, root = rootOf as (place: any) => Promise<string | undefined>, within: string[] = []) => { const { why, uncommittedFiles } = await workOf(r.side, [{ target: target(), trees: [tree], sessionFolders: [r.side], ...listing }], root, () => within); return [why, uncommittedFiles]; };
+  assert.deepEqual(await ask({ sessionFolders: [r.repo] }), ["Its folder is in no workspace of Coding.", undefined]);
+  assert.deepEqual(await ask({ target: target({ device: "far" }) }), ["Its folder is on another device, which Coding does not ask for this.", undefined]);
+  assert.deepEqual(await ask({ trees: [] }), ["Its folder has no Git repository that Coding lists.", undefined]);
+  assert.deepEqual(roots, [], "nothing was asked for these");
+  assert.deepEqual(await ask({}, async () => undefined), ["Its folder is not where the workspace has it.", undefined]);
+  assert.deepEqual([(await ask({}))[1], (await ask({}, rootOf, [`${r.side}/far`]))[1], (await ask({}, rootOf, [`${r.side}-other`]))[1]], [0, undefined, 0]);
 });

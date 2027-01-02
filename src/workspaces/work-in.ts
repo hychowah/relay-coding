@@ -3,12 +3,14 @@
 // index, fetches nothing, and starts no monitor of files.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { deviceOf, LOCAL_DEVICE } from "../devices.ts";
+import { placeIn, type WorkspaceListing, type WorkspacePlace } from "./places.ts";
 import { gitOver, type Git } from "./worktrees.ts";
 
 /** `why`: with "unknown", a fixed sentence. `uncommittedFiles`: of the folder, which several sessions can share; absent
     when git could not say. */
 export interface WorkIn { branch?: string; mainBranch?: string; inMain: "yes" | "no" | "unknown"; why?: string; uncommittedFiles?: number }
-export const unknown = (why: string): WorkIn => ({ inMain: "unknown", why });
+const unknown = (why: string): WorkIn => ({ inMain: "unknown", why });
 
 const WITHIN = 10_000, REFLOG = 500; // ms for all of one folder's commands, entries
 const run = promisify(execFile);
@@ -20,6 +22,19 @@ const quietGit = (signal: AbortSignal): Git => gitOver(([command, ...args]) => r
     if (typeof error.code !== "number") throw error;
     return { code: error.code, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? "") };
   }));
+
+/** What git shows of a session's folder, where a workspace on this computer lists it. Nothing is asked of a device. `rootOf`: the
+    worktree as it is checked now, or undefined when it is not there. `within`: the folders whose files must not count. */
+export async function workOf(folder: string, listed: WorkspaceListing[], rootOf: (place: WorkspacePlace) => Promise<string | undefined>, within: () => readonly string[]): Promise<WorkIn> {
+  const place = placeIn(listed, folder);
+  if (!place) return unknown("Its folder is in no workspace of Coding.");
+  if (deviceOf(place.target) !== LOCAL_DEVICE) return unknown("Its folder is on another device, which Coding does not ask for this.");
+  if (!place.hasGit) return unknown("Its folder has no Git repository that Coding lists.");
+  const root = await rootOf(place);
+  if (!root) return unknown("Its folder is not where the workspace has it.");
+  const { uncommittedFiles, ...found } = await workIn(root);
+  return { ...found, ...(uncommittedFiles === undefined || within().some((path) => path.startsWith(`${root}/`)) ? {} : { uncommittedFiles }) };
+}
 
 /** What git shows of the branch checked out in `folder`, a worktree on this computer that the caller has checked. Never throws. */
 export async function workIn(folder: string): Promise<WorkIn> {
@@ -42,23 +57,29 @@ async function branchIn(ask: Ask): Promise<WorkIn> {
   const about = { branch, mainBranch }, not = (why: string): WorkIn => ({ ...about, ...unknown(why) });
   if (branch === mainBranch) return not("Its folder is on the main branch itself, so git cannot tell its work from other work there.");
   const main = `refs/heads/${mainBranch}`, own = `refs/heads/${branch}`;
-  if (!lines(await ask("rev-list", "--max-count=1", own, `^${main}`)).length)
-    return await ownCommitIn(ask, own, main) ? { ...about, inMain: "yes" } : not("The branch has no commits of its own.");
+  const names = async (from: string, to: string) => new Set(lines(await ask("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, to, "--"), "\0"));
+  if (!lines(await ask("rev-list", "--max-count=1", own, `^${main}`)).length) {
+    const made = await ownCommitsIn(ask, own, main);
+    if (!made.length) return not("The branch has no commits of its own.");
+    // A later revert leaves the commits in main and takes the work out.
+    const before = `${made.at(-1)}^`, [changed, since] = await Promise.all([names(before, made[0]!), names(before, main)]);
+    if ([...changed].some((file) => !since.has(file))) return not("Its commits are in the main branch, but a file there is again as it was before them.");
+    return { ...about, inMain: "yes" };
+  }
 
   const base = (await ask("merge-base", main, own).catch(() => "")).trim();
   if (!base) return not("The branch and the main branch have no common start.");
-  const names = async (from: string, to: string) => new Set(lines(await ask("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, to, "--"), "\0"));
   const changed = await names(base, own);
   // Commits that cancel out, or hold nothing, are in every branch as much as in none.
   if (!changed.size) return not("The branch's commits change nothing, so git cannot show whether they were merged.");
-  // Each commit's change is in main under another commit, as after a cherry-pick.
-  const patches = lines(await ask("cherry", main, own));
+  const moved = await names(base, main), untouched = [...changed].some((file) => !moved.has(file));
+  // Each commit's change is in main under another commit, as after a cherry-pick. A merge commit can hold work too, and has no such twin.
+  const patches = untouched || lines(await ask("rev-list", "--merges", "--max-count=1", own, `^${main}`)).length ? [] : lines(await ask("cherry", main, own));
   if (patches.length && patches.every((line) => line.startsWith("-"))) return { ...about, inMain: "yes" };
   // Every file the branch changed is the same in main, as after a squash.
   const differs = await names(main, own), left = [...changed].filter((file) => differs.has(file));
   if (!left.length) return { ...about, inMain: "yes" };
   // Main still has a file as it was before the branch changed it.
-  const moved = await names(base, main);
   return left.some((file) => !moved.has(file)) ? { ...about, inMain: "no" }
     : not("The main branch has changed the same files since, so git cannot show whether this work is in it.");
 }
@@ -69,9 +90,9 @@ async function mainIn(ask: Ask) {
   for (const name of [remote, "main", "master"]) if (name && await ask("show-ref", "--verify", `refs/heads/${name}`).then(() => true, () => false)) return name;
 }
 
-/** Whether a commit made on the branch is in main. All of the branch is there, and so is a new branch, or one that was only
+/** The newest commits made on the branch that are in main. All of the branch is there, and so is a new branch, or one that was only
     moved along with main: only the branch's own log tells these apart. */
-async function ownCommitIn(ask: Ask, own: string, main: string) {
+async function ownCommitsIn(ask: Ask, own: string, main: string) {
   const made = lines(await ask("log", "-g", `--max-count=${REFLOG}`, "--format=%H %gs", own, "--")).flatMap((line) => {
     const [, commit, what] = /^(\w+) (.*)$/.exec(line) ?? [];
     if (!commit || !what) return [];
@@ -80,7 +101,7 @@ async function ownCommitIn(ask: Ask, own: string, main: string) {
     const onto = /^rebase (?:\([^)]*\) ?)*\(?finish\)?: \S+ onto (\w+)$/.exec(what)?.[1];
     return onto && onto !== commit ? [commit] : [];
   });
-  if (!made.length) return false;
+  if (!made.length) return [];
   const outside = new Set(lines(await ask("rev-list", ...new Set(made), `^${main}`)));
-  return made.some((commit) => !outside.has(commit));
+  return [...new Set(made)].filter((commit) => !outside.has(commit)).slice(0, 20);
 }

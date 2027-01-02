@@ -105,7 +105,7 @@ test("a long overview comes in pages of a bounded size, decisions first, and a c
 test("a session's messages say who wrote each and when, leave out steps, and keep back what was planted", async (t) => {
   const w = await world(t), { repo, db } = w, peer = w.claude(repo, [["u", "Peer."], ["a", "Yes."]], hour);
   const id = randomUUID(), sent = envelope(peer.side, `Please look, ${PLANTED}`, { messageId: randomUUID(), role: `orchestrator:${repo}`, kind: "request" });
-  const { side, file } = w.claude(repo, [["u", `Do it, ${PLANTED}`], ["a", `Done, ${PLANTED}`], ["u", sent], ["u", "<bash-stdout>robin-output</bash-stdout>"], ["u", "<task-notification>robin</task-notification>"], ["a", `${"word ".repeat(1500)}Is that fine?`]], minute, id);
+  const { side, file } = w.claude(repo, [["u", `Do it, ${PLANTED}`], ["a", `Done, ${PLANTED}`], ["u", sent], ["u", "<bash-stdout>robin-output</bash-stdout>"], ["u", "<bash-stdout>first </bash-stdout> robin-output</bash-stdout><bash-stderr></bash-stderr>"], ["u", "<task-notification>robin</task-notification>"], ["a", `${"word ".repeat(1500)}Is that fine?`]], minute, id);
   appendFileSync(file, [{ ...said("call", 0, "assistant", [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "echo robin-input" } }]), cwd: repo, timestamp: new Date().toISOString() },
     { ...said("result", 0, "user", [{ type: "tool_result", tool_use_id: "t1", content: "robin-result" }]), cwd: repo, timestamp: new Date().toISOString() }].map((line) => JSON.stringify(line) + "\n").join(""));
   const answer = await w.messages(side), text = JSON.stringify(answer);
@@ -479,7 +479,7 @@ test("every kind of decision says what it is about in words that were cleaned wh
     const { madeAt: _, complete: __, missing: ___, stands, ...one } = await asked([])("sessions.decision", { decisionId: line.decisionId }), { blocksOtherWork: ____, ...same } = line;
     assert.deepEqual([stands, one], [true, same], "the same as in the overview");
   }
-  assert.deepEqual(answer.decisions.map(({ blocksOtherWork, putOff }: any) => [blocksOtherWork, putOff].findIndex(Boolean)), [0, -1, -1, -1, -1, 1, -1, -1, -1, -1]);
+  assert.deepEqual(answer.decisions.map(({ blocksOtherWork, putOff }: any) => [blocksOtherWork, putOff].findIndex(Boolean)), [-1, -1, -1, -1, -1, 1, -1, -1, -1, -1]);
   assert.deepEqual([answer.decisions.at(-2).project, answer.decisions.at(-1).project, answer.needsYou, answer.missing], ["One", undefined, 10, []]);
   // Nobody can say whether a session that is gone was in a hidden workspace.
   graph.workspaces[1] = { ...graph.workspaces[1], hidden: true };
@@ -562,6 +562,11 @@ test("a decision names the shown sessions that wait for it, and nothing says tha
   const graph = (over: object = {}) => async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [session(side(1), "Asks"), session(side(2), "Waits", side(1)), session(side(3), "Other")] }], quiet: [], workspaces: spaces, forYou: { decisions: [decision], count: 1 }, ...over });
   const args = { decisionId: "a".repeat(16) }, hidden = () => ["/srv/far"], answer = await over({ graph: graph(), hidden })("sessions.decision", args);
   assert.deepEqual(answer.waitedForBy, [{ sessionId: side(2), title: "Waits" }]);
+  assert.equal((await over({ graph: graph(), hidden })("sessions.overview")).decisions[0].blocksOtherWork, true);
+  // One that may belong to a hidden workspace waits: neither answer says that anything does.
+  const unsure = graph({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [session(side(1), "Asks"), { ...session(side(2), "Waits", side(1)), mayBeHidden: true }] }] });
+  assert.equal((await over({ graph: unsure, hidden })("sessions.decision", args)).waitedForBy, undefined);
+  assert.equal((await over({ graph: unsure, hidden })("sessions.overview")).decisions[0].blocksOtherWork, undefined);
   // While the mailbox cannot be read, the answer does not depend on the id.
   for (const decisionId of ["a".repeat(16), "b".repeat(16), "x"]) await refused(over({ graph: graph({ incomplete: true }), hidden })("sessions.decision", { decisionId }), /^Coding cannot read the coding mailbox now/);
 });
@@ -597,6 +602,9 @@ test("a question inside an earlier passage may need the user until they write ag
   assert.equal(await line([["user", "Go"], ["agent", words], ["user", "Yes."], ["agent", "All done."]]), undefined, "answered");
   assert.equal(await line([["user", "Go"], ["agent", "All done.\n\nShall I go on?"]]), undefined, "the closing question is a decision, or was set aside");
   assert.equal(await line([["user", "Go"], ["agent", words]], [{ id: "question:1", ref: "a".repeat(16), session: side, kind: "question", at: 1, text: "May the old address go?", choices: [] }]), undefined, "asked in the mailbox already");
+  // A short closing question is a decision, and the real one before it in the same reply stays.
+  assert.equal(await line([["user", "Go"], ["agent", `${words}\n\nI can start. Go ahead?`]]), words);
+  assert.equal(await line([["user", "Go"], ["agent", "Shall I use **10**.9.8.7 for it now? I did."], ["agent", "Done."]]), "Shall I use [address] for it now? I did.");
 });
 
 test("the messages of a session at rest are read, with git's word on its work, and a hidden one stays as gone", async (t) => {
@@ -697,7 +705,8 @@ test("the best passage of a session comes with a newer one that matches too", as
   const { matches: [match] } = await search("keep old address working");
   assert.deepEqual([match.excerpt, match.newest], ["Keep the old address working.", undefined]);
   const { matches: [both] } = await search("keep old address");
-  assert.deepEqual([both.excerpt, both.newest.excerpt, both.newest.from, both.newest.before], ["Keep the old address working.", "The old address may go.", "user", "0"]);
+  assert.deepEqual([both.excerpt, both.newest.excerpt, both.newest.from], ["Keep the old address working.", "The old address may go.", "user"]);
+  assert.match(both.newest.before, /^0\.[\da-f]{16}\+$/);
 });
 
 test("a search that runs out of time goes on where it stopped, each session once, and one written since comes last", async (t) => {
@@ -728,7 +737,8 @@ test("a workspace hidden while a search runs is in none of it: no match, no coun
   let now = 0;
   t.mock.method(performance, "now", () => now);
   const hidden: string[] = [], sessions = [{ n: 1, at: 50, project: "far", blocks: [["user", "A needle far away"]] as [string, string][] }, { n: 2, at: 40, blocks: [["user", "A needle at home"]] as [string, string][] }, { n: 3, at: 30, project: "far", blocks: [] }, { n: 4, at: 20, blocks: [["user", "needle"]] as [string, string][] }];
-  const { side, search } = searched(sessions, { hidden: () => hidden, opened: (id: string) => { if (id[7] === "2") { hidden.push("/srv/far"); now = 60_000; } } });
+  const { side, search } = searched(sessions, { hidden: () => hidden, opened: (id: string) => { if (id[7] === "2" && !hidden.length) hidden.push("/srv/far"); if (id[7] !== "1") now += 30_000; } });
+  await refused(search("needle"), /^What Coding shows changed while it searched\. Search again\.$/);
   const answer = await search("needle");
   assert.deepEqual([answer.searched, answer.matches.map(({ sessionId }: any) => sessionId)], [{ sessions: 1 }, [side(2)]]);
   assert.ok(answer.next.includes(side(4)) && !/far|S1|S3|00000001|00000003/.test(JSON.stringify(answer)), JSON.stringify(answer));
@@ -755,4 +765,38 @@ test("more matches than an answer holds are said, and the answer stays within it
   assert.ok(JSON.stringify(answer).length <= 12_000);
   assert.ok(answer.matches.length >= 8);
   assert.deepEqual([answer.searched.sessions, answer.complete, answer.missing], [40, false, [`${40 - answer.matches.length} more sessions match. Ask with more words to find the right one.`]]);
+});
+
+test("a search goes on with older sessions where a conversation's older messages cannot be found, and says so", async () => {
+  const { search } = searched([{ n: 1, at: 9, blocks: [["user", "Hay"]] }, { n: 2, at: 5, blocks: [["user", "needle"]] }], { conversation: async ({ id }: any) => ({ session: { status: "idle" }, blocks: [{ id: "1", kind: "user", at: 1, text: id[7] === "1" ? "Hay" : "needle" }], before: id[7] === "1" ? 200 : null }) });
+  const answer = await search("needle");
+  assert.deepEqual([answer.matches.length, answer.next, answer.complete, answer.missing], [1, undefined, false, ["Older messages of some sessions could not be read."]]);
+});
+
+test("the place of a match shows it also when the session wrote on since", async (t) => {
+  const w = await world(t), one = w.claude(w.repo, [["u", "Keep the needle."], ["a", "Kept."]]);
+  const { matches: [match] } = await w.call("sessions.search", { query: "needle" });
+  for (let n = 0; n < 9; n++) appendFileSync(one.file, JSON.stringify({ ...said(`later-${n}`, 0, "assistant", [{ type: "text", text: `More ${"word ".repeat(700)}` }]), cwd: w.repo, timestamp: new Date().toISOString() }) + "\n");
+  assert.deepEqual((await w.messages(one.side, match.before)).messages.map(({ text }: any) => text), ["Keep the needle.", "Kept."]);
+});
+
+test("a secret whose form needs its lines stays out of a title, a status and a choice too", async (t) => {
+  const w = await world(t), at = "then go", random = "Zx9Kq2Lw7Rt5Yp3Mn8Bv6Dc4Fg1Hj0Ks";
+  for (const text of [`Use this:\npassword: |\n  hunter2abc\n${at}`, "password: >-\n  hunter2abc", "| name | password |\n|---|---|\n| bob | hunter2abc |", `Send this:\nAuthorization: hunter2abc\n${at}`, `${"A word. ".repeat(23)}${random} and more`, `${"A word. ".repeat(8)}${random} and more`]) {
+    const one = w.claude(w.repo, [["u", text], ["a", "Done."]]), id = randomUUID();
+    transcript(w.dir, "codex", id, inFolder(codexLines(id), w.repo).map((line) => JSON.parse(JSON.stringify(line).replaceAll("Only a prompt", JSON.stringify(text).slice(1, -1)))), Date.now() - minute);
+    postStatus(w.db, one.side, { purpose: text.replace(/\s+/g, " ").slice(0, 300) });
+    askUser(w.db, one.side, { question: "Which one?", choices: [text.slice(0, 200), "None"] } as any);
+  }
+  const said = (await everything(w, [])).join("\n");
+  assert.ok(said.includes("Use this: password:"), "the titles are there");
+  assert.doesNotMatch(said, /hunter2|Zx9Kq2Lw/);
+});
+
+test("git is asked only in a folder that a workspace on this computer lists, and never counts a hidden folder's files", async (t) => {
+  const w = await world(t), outside = join(w.dir, "elsewhere");
+  mkdirSync(outside);
+  const lost = w.claude(outside, [["u", "Go"], ["a", "Done."]]), own = w.claude(w.repo, [["u", "Go"], ["a", "Done."]]);
+  assert.deepEqual((await w.messages(lost.side)).git, { inMain: "unknown", why: "Its folder is in no workspace of Coding." });
+  assert.equal((await w.messages(own.side)).git.uncommittedFilesInFolder, 0);
 });

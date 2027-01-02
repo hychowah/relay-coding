@@ -132,7 +132,7 @@ Reading starts, sends and saves nothing, and does not count as a visit.
 Times are local, to the minute and with the distance from UTC (`2027-01-02T09:38+08:00`).
 
 **Overview.** `needsYou` is For you's number, absent while nobody can say, and `decisions` are For you's, in its order, without
-those whose answer is on its way. `sessions` is `{onGraph, atRest}`: how many the graph draws, and how many it leaves out.
+those whose answer is on its way. `blocksOtherWork` counts only sessions that show. `sessions` is `{onGraph, atRest}`: how many the graph draws, and how many it leaves out.
 A decision is `{decisionId, sessionId?, title?, project?, kind, asks, choices?, since?, blocksOtherWork?, putOff?, cut?}`.
 `decisionId` is the `ref` of the graph's decision. A project is `{name, sessions}`, each session `{sessionId, title, agent,
 orchestrator?, state, since?, stage?, inMain?, says?, latestReply?, mayNeedYou?, waitsFor?}`; `state` is the graph's, with `stopped` for
@@ -150,14 +150,16 @@ sessions that wait for it as `{sessionId, title}`, and `answerOnItsWay?`. One th
 **Messages.** Also of a session at rest, whose `state` is `at rest`. `git` is `{branch?, mainBranch?, inMain, why?,
 uncommittedFilesInFolder?}`, about the branch that the session's folder has now (`src/workspaces/work-in.ts`). `inMain` is `yes`
 when git shows the branch's own commits, their changes one by one, or every file it changed in the main branch; `no` when the
-main branch still has a file as it was before; else `unknown`, with the reason in `why`. Git fetches and writes nothing, and a
+main branch has a file as it was before the change; else `unknown`, with the reason in `why`. Commits that are in the main branch
+while a file there is as it was before them, as after a revert, are `unknown`. Work that the main branch took out only in part of a file
+is not noticed. The count of files is absent when a hidden folder lies inside. Git fetches and writes nothing, and a
 device is not asked. `missing` says when the agent's record itself shows that its beginning is gone; an OpenCode record never
 shows that. A message is `{from, sender?, at?, text, cut?}`, where `from` is `user`, `agent` or `another agent`.
 Messages come oldest first, the newest page by default. Steps, tool output, thinking and notes are not messages.
 
 **Search.** `query` is a question or words, at most 500 characters. A match is `{sessionId, title, project, from, sender?, at?,
 excerpt, before, newest?}`: one passage of up to 300 characters for each session, best first. `before` is for
-`sessions.messages`, whose page then ends a few messages after the match. `newest` (`{from, sender?, at?, excerpt, before}`) is a later
+`sessions.messages`, whose page then ends a few messages after the match, or with the session's last one of that moment. `newest` (`{from, sender?, at?, excerpt, before}`) is a later
 passage of the session that matches too. `searched.sessions` counts the sessions this page looked through.
 
 A search compares words, not meaning (`src/search-words.ts`). Small words such as "what" and "session" do not count; case, accents
@@ -165,13 +167,17 @@ and simple English endings make no difference. It looks at a user's message and 
 must all be there; of more, two thirds. The whole question as written comes first, then more of its words, then the newer. It compares the
 cleaned text only, so a path, an address or a key finds nothing. Newest sessions come first, those on the graph and at rest alike.
 After about 20 seconds a page ends, and `next` goes on, also inside a long conversation; that one can then match on both pages.
-Searches run one at a time. No match is an empty list.
+Searches run one at a time. No match is an empty list. When a session that showed at the start of a page no longer shows at its end,
+the search is refused with a request to ask again.
 
 An answer has at most 12,000 characters. `next` or `earlier` asks for the following page as `page` or `before`; after a
 change in between, the call is refused and says to ask again without it. `complete` is false when a page follows, when a
 decision or a message was cut (`cut`: a decision at 2,000 characters in the overview and 9,000 alone, a message at 4,000, in
 its middle) or when `missing` says what could not be read or was left out. In the overview it covers the sessions on the
 graph, not those at rest, and a shortened `says`, `latestReply` or `mayNeedYou` does not change it.
+
+A title, a status line and a choice reach this step on one line, where a secret's form can be lost. So in those the rest of the
+line after such a name goes too, and so does the beginning of a random word at a long one's end.
 
 Folder paths, private addresses and recognisable keys become `[path]`, `[address]` and `[key]`. Text that is JSON as a
 whole, as most approvals' input is, is cleaned value by value, and the rest of it stays as written. Characters that show

@@ -70,7 +70,8 @@ export interface ClaudeEntry extends Entry { uuid: string; line: "user" | "assis
 const INJECTED = ["<task-notification>", "<command-name>", "<local-command-caveat>", "<system-reminder>"];
 // The tags Claude Code puts around what it writes in the user's place, such as what a command in its terminal said.
 const TAGS = "(?:bash-(?:input|stdout|stderr)|local-command-[a-z-]+|command-(?:name|message|args)|task-notification|system-reminder|user-prompt-submit-hook)";
-const TAGGED = new RegExp(`^\\s*<(${TAGS})(?:\\s[^>]*)?>[^]*?</\\1>`);
+// A command's output can hold such a tag itself, so it goes up to the last one of its name.
+const TAGGED = new RegExp(`^\\s*<(?:((?:bash|local-command)-std(?:out|err))(?:\\s[^>]*)?>[^]*</\\1>|(${TAGS})(?:\\s[^>]*)?>[^]*?</\\2>)`);
 /** What the user typed of a user's text: nothing of what Claude Code wrote before it in the user's place. A tag that nothing closes is
     the user's own word. */
 export function typedOf(text: string): string {

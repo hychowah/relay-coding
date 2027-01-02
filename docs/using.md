@@ -254,6 +254,9 @@ seconds. One that needs more than a press, or does not fit the card whole (an ap
 after the other. Otherwise a bar in that place says how many are for you and which is first; on a phone the line beside **You** does.
 Turn the card off with **Show new decisions on the graph** in **You**, under the cards.
 
+**A link to a decision in Relay** opens the graph with that decision open here. Opening it answers nothing. When it is no longer
+open, a line says so above the list, and you choose what to open next.
+
 While a decision is open in **For you**, the sessions it is about stay bright on the graph and the rest is dimmed.
 
 **You have 5 seconds to undo.** When you press an answer, the next decision opens at once and a line says what is going to

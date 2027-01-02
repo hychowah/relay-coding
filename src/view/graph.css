@@ -380,6 +380,8 @@
 .waiting-list { display: flex; flex-direction: column; gap: 18px; }
 .chat-cards .waiting-list { gap: 8px; }
 .waiting-list:empty { display: none; }
+.decision-gone { margin: 0; }
+.decision-gone strong { display: block; }
 .waiting-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; border-radius: 12px; background: var(--raised); min-width: 0; }
 /* For you: one decision open, its question as the heading, the others a line each. */
 .decision { gap: 12px; padding: 14px 18px 12px; border-radius: 16px; }

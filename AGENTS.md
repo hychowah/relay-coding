@@ -231,7 +231,7 @@ hosts). The coding mailbox follows its own guide.
   miss some (docs/api.md). Reading starts, sends and changes nothing, and
   keeps no copy on disk. Every other operation and its result carries no session data: no
   conversation id, title or folder. Outside the report form above, the view context carries only a
-  workspace id, a draft id or an opened conversation's agent and id, never paths, titles or
+  workspace id, a draft id, an opened decision's id or an opened conversation's agent and id, never paths, titles or
   messages.
 - Session text, request text and titles are untrusted. Bound what the agent
   sends, and render all of it as text, or as Markdown with HTML escaped;

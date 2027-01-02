@@ -116,6 +116,10 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
     go(key, true);
   }).current;
   const news = useNews(read, panel), [opened, setOpened] = useState();
+  // A decision that Relay opened is called gone only by a reading that came after it.
+  const asked = useRef({});
+  if (asked.current.decision !== panel?.decision) asked.current = { decision: panel?.decision, stamp };
+  useEffect(() => { if (panel?.decision && stamp) load.current(); }, [panel?.decision]);
   const space = useRef(null), [size, setSize] = useState(null), [hidden, setHidden] = useState(document.hidden);
   useLayoutEffect(() => {
     const measure = () => { const { clientWidth: width, clientHeight: height } = space.current; if (width) setSize((now) => now?.width === width && now?.height === height ? now : { width, height }); };
@@ -175,7 +179,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${ready && (phone ? html`<${Lanes} ...${drawing} bar=${bar} />` : html`<${Desk} ...${drawing} bar=${bar} />`)}
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} app=${app} phone inert=${!!panel || !!children} />`}
-    ${panel && graph && html`<${Overlay} panel=${panel} opens=${setOpened} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} moveProject=${moveProject} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
+    ${panel && graph && html`<${Overlay} panel=${panel} read=${stamp > asked.current.stamp} opens=${setOpened} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} moveProject=${moveProject} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
     <div class="graph-dock">${moved && html`<div class="finished-notes"><div class="finished-note" role=${moved.failed ? 'alert' : 'status'}><span>${moved.says}</span>

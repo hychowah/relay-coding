@@ -265,20 +265,21 @@ export function Brief({ item, session, name, from, orchestrates, app, stamp, all
  * `sessions` gives each its session by key. `see` opens a decision's session, or its project's panel, for a list of several
  * sessions. Keep it mounted with no items too, so that a card that arrives settles. `stamp` changes with each reading of
  * the graph. `takeovers` gives a handover's project by key, only where the list can have one. `below`: the session's
- * message box stands under the list and takes its next message. `first`: the matter that opens first, and `opens` hears which decision is open. `children` stand under the cards and settle with them.
+ * message box stands under the list and takes its next message. `first`: the matter that opens first, `only`: the one decision that opens by itself, by its `ref`, a new object for each link from Relay, and `opens` hears which decision is open. `children` stand under the cards and settle with them.
  */
-export function Deck({ items, sessions, takeovers, app, stamp, see, below, first = null, opens, children }) {
+export function Deck({ items, sessions, takeovers, app, stamp, see, below, first = null, only, opens, children }) {
   const cards = items.flatMap((item) => {
     const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : item.kind === 'undelivered' ? { name: item.name } : sessions.get(item.session);
     return found && (item.kind !== 'handover' || takeover) ? [{ item, found, takeover: takeover?.takeover }] : [];
   });
-  const { back, returned } = useHeld(), [, draw] = useState(0), current = useRef(first), seen = useRef(returned);
+  const { back, returned } = useHeld(), [, draw] = useState(0), current = useRef(first), seen = useRef(returned), linked = useRef();
+  if (linked.current !== only) { linked.current = only; if (only) current.current = null; }
   // What an Undo or a failed send gave back opens again.
   if (returned !== seen.current && cards.some(({ item }) => matterOf(item) === returned.id)) { seen.current = returned; current.current = returned.id; }
-  const open = cards.find(({ item }) => matterOf(item) === current.current) ?? cards.find(({ item }) => !item.answering) ?? cards[0];
+  const open = cards.find(({ item }) => matterOf(item) === current.current) ?? (only ? cards.find(({ item }) => item.ref === only.ref) : cards.find(({ item }) => !item.answering) ?? cards[0]);
   current.current = open ? matterOf(open.item) : null;
   useLayoutEffect(() => { opens?.(open?.item); }, [open?.item.id]);
-  const box = useSettling(), picked = useRef(false), pick = (item) => { current.current = matterOf(item); picked.current = true; draw((count) => count + 1); };
+  const box = useSettling(!!only), picked = useRef(false), pick = (item) => { current.current = matterOf(item); picked.current = true; draw((count) => count + 1); };
   // The picked one opens at the top of the list, which may be out of sight above the line that was pressed.
   useLayoutEffect(() => { if (picked.current) box.current?.querySelector('.decision > header')?.scrollIntoView({ block: 'nearest' }); picked.current = false; });
   // A keyboard that opens leaves the cards less room: the field it writes in stays in sight.
@@ -290,7 +291,7 @@ export function Deck({ items, sessions, takeovers, app, stamp, see, below, first
   const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below}
     place=${cards.length > 1 ? `${cards.indexOf(open) + 1} of ${cards.length}` : ''} where=${see && whereOf(open.found)} see=${see && (() => see(open.item.session))} moveOn=${cards.length > 1 ? () => pick((cards.find((card) => card !== open && !card.item.answering) ?? cards.find((card) => card !== open)).item) : undefined} />`;
   return html`<div class="waiting-list" ref=${box}>${opened}
-    ${cards.length > 1 && html`<ul class="decision-lines">${cards.filter((card) => card !== open).map(({ item, found }) => html`<li key=${item.id}><button type="button" onClick=${() => pick(item)}>
+    ${cards.length > (open ? 1 : 0) && html`<ul class="decision-lines">${cards.filter((card) => card !== open).map(({ item, found }) => html`<li key=${item.id}><button type="button" onClick=${() => pick(item)}>
       <span>${headOf(item).replace(/\s+/g, ' ')}</span><small>${[see && found.name, item.answering ? 'your answer is on its way' : back.has(matterOf(item)) ? 'not sent' : item.later && 'later'].filter(Boolean).join(' · ')}</small></button></li>`)}</ul>`}
     ${children}</div>`;
 }

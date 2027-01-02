@@ -17,7 +17,9 @@ reason?, presentation}`, with no conversation id. `status` is
 state:{targetId}}` (a target's or an added folder's id; no state for recent
 sessions in all projects, or while the graph shows with no session open in its panel),
 `{viewId:"conversation", state:{agent, id}}` for a conversation (`agent` is `claude`, `codex`, `antigravity` or `opencode`), or
-`{viewId:"draft", state:{draftId}}`. While Relay enables bug recording with an
+`{viewId:"draft", state:{draftId}}`, or `{viewId:"decision", state:{decisionId}}` for a decision that Relay opened, until the
+user opens another one or it is done. Presenting it opens the graph with that decision open in For you; it answers nothing, and one
+that is not open any more, or not there, gets one sentence and opens no other. While Relay enables bug recording with an
 authenticated `relay.recording` message (`recording: true`), the screen's v2
 bridge also emits `relay.activity` notes (`name`, `phase`, optional `target` and
 `code` on failure) using only fixed app constants (lower-case identifiers of at most 64 characters; the bridge drops any other note) — never conversation or draft

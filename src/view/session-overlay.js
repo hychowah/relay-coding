@@ -21,17 +21,25 @@ const IN_CHAT = ['approval', 'form', 'follow-up', 'reply', 'prompt', 'held'];
 
 /**
  * `panel` is what the user picked (main.js) and `open` the open session's conversation, `names` each place's name by key, `sessions` each session with its name by
- * key, and `found` the picked one. `opens` hears which decision is open in You. `startIn(key)`: the workspace a session of that project can start in, if one can. `moveProject(key, place)` puts a project on the graph or in the bar. `write(panel)` draws the open
+ * key, and `found` the picked one. `opens` hears which decision is open in You. `read`: whether the graph was read since Relay opened `panel.decision`. `startIn(key)`: the workspace a session of that project can start in, if one can. `moveProject(key, place)` puts a project on the graph or in the bar. `write(panel)` draws the open
  * session's message box for a panel (composer.js). `style` sets its width; Chat has its own. Escape closes it unless something inside
  * used the key, as the message box of a working session does to stop it.
  */
-export function Overlay({ panel, opens, open, graph, names, sessions, found, startIn, moveProject, stamp, snapshot, chat, write, app, style }) {
+export function Overlay({ panel, read, opens, open, graph, names, sessions, found, startIn, moveProject, stamp, snapshot, chat, write, app, style }) {
   const { phone } = app;
   const box = useRef(null);
   useEscape(() => app.pick(null));
   const { decisions } = graph.forYou;
   const id = panel.kind === 'pair' ? `${panel.a}|${panel.b}` : panel.kind === 'session' ? open.id : panel.key ?? panel.kind;
   useLayoutEffect(() => { box.current.focus({ preventScroll: true }); }, [id, !!panel.away]);
+  useLayoutEffect(() => { if (panel.decision) box.current.focus({ preventScroll: true }); }, [panel.decision]);
+  // The decision that Relay opened is what shows until the user opens another or this one is done.
+  const arrived = useRef(null), opensOne = (item) => {
+    opens(item);
+    if (!panel.decision) return;
+    if (item?.ref === panel.decision.ref) arrived.current = panel.decision;
+    else if (item || arrived.current === panel.decision) app.leaveDecision(panel.decision);
+  };
   const chatting = panel.kind === 'session' && panel.tab === 'chat';
   const own = found ? decisions.filter((item) => item.session === found.session.key) : [];
   const finish = useFinish({ id, found: panel.kind === 'session' ? found : undefined, own, status: snapshot?.session.status, app });
@@ -47,7 +55,8 @@ export function Overlay({ panel, opens, open, graph, names, sessions, found, sta
     title = recap ? awayTitle : 'For you';
     sub = recap ? `${time(recap.from)} to ${time(recap.to)}` : graph.incomplete ? 'The mailbox could not be read just now, so this may not be all' : decisions.length ? 'You can undo an answer for 5 seconds' : hiddenWords(graph.workspaces).waiting ? 'Nothing needs you in the workspaces that show' : 'Nothing needs you';
     body = html`<div class="overlay-body">${recap ? html`<${AwayLeft} graph=${graph} app=${app} />` : graph.away && html`<${RecapLink} away=${graph.away} app=${app} />`}
-      <${Deck} key="waiting" items=${decisions} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} first=${panel.open} opens=${opens} />
+      ${panel.decision && read && !decisions.some(({ ref }) => ref === panel.decision.ref) && html`<p class="decision-gone" role="status"><strong>${graph.incomplete ? 'This decision could not be read just now.' : 'This decision is no longer open.'}</strong>${decisions.length > 0 && ' Below is what needs you now.'}</p>`}
+      <${Deck} key="waiting" items=${decisions} sessions=${sessions} takeovers=${takeovers} app=${app} stamp=${stamp} see=${see} first=${panel.open} only=${panel.decision} opens=${opensOne} />
       <${TellsOnGraph} tells=${graph.tells} app=${app} />
       ${recap && html`<${AwayChanges} away=${recap} app=${app} />`}</div>`;
   } else if (panel.kind === 'project') {

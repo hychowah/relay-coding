@@ -98,6 +98,7 @@ const shownPath = () => { const conversation = onScreen(); return conversation &
 
 function context() {
   const { route, space } = state;
+  if (state.view === 'graph' && state.panel?.decision) return { viewId: 'decision', state: { decisionId: state.panel.decision.ref } };
   if (state.view === 'graph' && !onScreen()) return { viewId: 'home' };
   if (route.view === 'conversation') return { viewId: 'conversation', state: { agent: route.agent, id: route.id } };
   if (route.view === 'draft') return { viewId: 'draft', state: { draftId: route.draftId } };
@@ -305,6 +306,8 @@ const app = {
     if (opens) recordActivity('conversation.open', { phase: 'succeeded', target: agentTarget(conversation.agent) });
     bridge?.updateContext(context());
   },
+  /** You shows something else than the `decision` that Relay opened there. Called while it is drawn, so the change waits for that. */
+  leaveDecision: (decision) => queueMicrotask(() => { if (state.panel?.decision === decision) app.pick({ kind: 'you' }); }),
   newInGraph(targetId) {
     app.pick({ kind: 'new', targetId });
     recordActivity('session.new', { phase: 'succeeded' });
@@ -600,7 +603,7 @@ if (embedded) {
   const previousContext = restored?.relayContext;
   bridge = connectBridge({
     token: params.get('token'), parentOrigin: params.get('parentOrigin'), getContext: context, initialGeneration: previousContext?.generation,
-    // What Relay presents shows in Workspace, but for a recap that just opened (below), and is not the user's choice of a view.
+    // What Relay presents shows in Workspace, but for a decision and a recap that just opened (below), and is not the user's choice of a view.
     async present(intent, { signal }) {
       if (intent.viewId === 'home') {
         const targetId = intent.state?.targetId;
@@ -620,6 +623,15 @@ if (embedded) {
         await show({ view: 'workspace', route: { view: 'conversation', agent, id } });
         const targetId = state.snapshot?.session.targetId;
         if (targetId && targetId !== state.space) { barFailed = false; update({ space: targetId, bar: null, filter: '' }); loadBar(); }
+      } else if (intent.viewId === 'decision') {
+        const id = intent.state?.decisionId;
+        if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) {
+          recordActivity('view.present', { phase: 'failed', target: 'decision', code: 'invalid-intent' });
+          throw new Error('A decision view needs state.decisionId.');
+        }
+        // The open session and what is typed stay as they are. The graph reads whether it is still open, and says so.
+        // Each arrival is an object of its own, so the same link opens its decision again.
+        show({ view: 'graph', panel: { kind: 'you', decision: { ref: id } } });
       } else {
         const id = intent.state?.draftId;
         if (intent.viewId !== 'draft' || typeof id !== 'string') {

@@ -62,6 +62,7 @@ import { createWorkspaces } from "./workspaces/workspaces.ts";
 import { projectIn, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
 import type { ViewerType } from "./viewer-file.ts";
+import { PAGE_FILE_BYTES, pageFileName, pageFiles, RUN_PAGE, runPagePolicy, savePage } from "./run-page.ts";
 import { DeviceUnavailable, deviceOf, LOCAL_DEVICE, placeKey, placeOf as pathOf } from "./devices.ts";
 import { createRemoteWorkspaces, type RemoteWorkspaces } from "./remote/remote-workspace.ts";
 import { codexBuild } from "./remote/worker.ts";
@@ -171,7 +172,8 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
   function screenPage(c: Context, parent?: string) {
     // xterm draws its colours and cell sizes with <style> elements it writes, so inline styles are allowed.
     // A srcdoc inherits this policy. The frame script comes with a tighter one before parsing any workspace bytes.
-    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' '${screen.frameScriptHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; ` +
+    // `frame-src` is for /run, and it also keeps the page that runs there from going anywhere else with what it holds.
+    c.header("Content-Security-Policy", `default-src 'none'; script-src 'self' '${screen.frameScriptHash}'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; ` +
       `img-src 'self' blob: data:; frame-ancestors ${parent ?? "'none'"}; base-uri 'none'; form-action 'none'`);
     return c.html(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><title>Coding sessions</title>
@@ -184,6 +186,27 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const parent = c.req.query("parentOrigin");
     if (!parent || !parentOrigins.includes(parent) || !c.req.query("token")) return c.text("This Relay parent is not configured.", 403);
     return screenPage(c, parent);
+  });
+  // Where the viewer runs an HTML file on the user's press (run-page.ts). It holds nothing until the screen fills it.
+  app.get("/run", (c) => {
+    c.header("Content-Security-Policy", runPagePolicy(parentOrigins));
+    c.header("X-DNS-Prefetch-Control", "off"); // the policy does not cover it
+    return c.html(RUN_PAGE);
+  });
+  // A file that such a page made: a tab of this app's own that starts its download, and the file, as an attachment and
+  // never a page. Outside /api, because Relay opens the tab by itself; the id takes the place of that check.
+  const madeFiles = pageFiles(), notMade = (c: Context) => c.text("This file is no longer kept. Go back to the page and save it again.", 404);
+  app.get("/made/:id", (c) => {
+    const file = madeFiles.get(c.req.param("id"));
+    if (!file) return notMade(c);
+    c.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    return c.html(savePage(file.name, `/made/${c.req.param("id")}/file`));
+  });
+  app.get("/made/:id/file", (c) => {
+    const file = madeFiles.get(c.req.param("id"));
+    if (!file) return notMade(c);
+    return c.body(file.bytes as Buffer<ArrayBuffer>, 200, { "Content-Type": "application/octet-stream", "Content-Length": String(file.bytes.length),
+      "Content-Security-Policy": "default-src 'none'; sandbox", "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()]/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`)}` });
   });
   // A file's name carries a hash of its contents, so the browser keeps it for good.
   app.get("/view/:file{.+}", (c) => {
@@ -205,8 +228,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if (c.req.method !== "GET" && c.req.header("Content-Type")?.split(";")[0] !== "application/json")
       return c.json({ error: "Expected application/json." }, 403);
     if (c.req.method === "POST" && /^\/api\/workspaces\/[^/]+\/designs$/.test(c.req.path)) return designLimit(c, next);
-    // + and messages take files. An OpenCode session takes none, and its route says so.
-    const acceptsFile = c.req.method === "POST" && (c.req.path === "/api/sessions" || /^\/api\/conversations\/[^/]+\/[^/]+\/messages$/.test(c.req.path));
+    // +, messages and what a running page made take files. An OpenCode session takes none, and its route says so.
+    const acceptsFile = c.req.method === "POST" && (c.req.path === "/api/sessions" || c.req.path === "/api/made" || /^\/api\/conversations\/[^/]+\/[^/]+\/messages$/.test(c.req.path));
     if (!acceptsFile) return screenLimit(c, next);
     // JSON parsing briefly needs several copies. Reserve before buffering, including for chunked bodies.
     const length = Number(c.req.header("Content-Length"));
@@ -822,6 +845,15 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     if ("unavailable" in found) return c.json({ error: found.unavailable }, 502);
     if ("gone" in found) return c.json({ error: "This file is no longer kept." }, 404);
     return fileAnswer(c, found);
+  });
+
+  // A file that a page running in the viewer made, kept a moment for the user to save at /made/:id.
+  app.post("/api/made", async (c) => {
+    const [file] = [(await body(c)).files].flat() as { filename?: unknown; content?: unknown }[];
+    if (typeof file?.filename !== "string" || typeof file.content !== "string") return c.json({ error: "Not a file." }, 400);
+    const bytes = Buffer.from(file.content, "base64"), name = pageFileName(file.filename);
+    if (bytes.length > PAGE_FILE_BYTES) return c.json({ error: "The file is larger than 32 MiB." }, 413);
+    return c.json({ id: madeFiles.keep(name, bytes), name });
   });
 
   // agy's usage has its own kept reading in `accountUsage`: at most one run a minute, a failed read included, and no

@@ -158,7 +158,7 @@ hosts). The coding mailbox follows its own guide.
   mode from the chosen agent's list and files checked as a message's, and for a diff a file
   in that worktree's current change list. Code browsing checks the workspace and
   fresh worktree (or added non-Git folder), normalized relative file/folder path
-  and bounded search query here too, and the terminal that worktree, a size
+  and bounded search query here too, from a running page one file within its limit and a plain name, and the terminal that worktree, a size
   within bounds and keys as text. File reads and search never follow symlinks,
   expose Git metadata or read Claude's daemon control key
   or the password and output of this app's OpenCode server,
@@ -240,15 +240,15 @@ hosts). The coding mailbox follows its own guide.
   The reading operations above give Relay's agent text of the user's sessions that they may not have seen, only
   as the answer to its call, and send it to no session.
   Preview a worktree's HTML file only in an isolated iframe, never in the
-  screen's own document. Keep the sandbox empty except in the desktop and
+  screen's own document. Keep the sandbox empty except for **Run page** (below) and in the desktop and
   phone canvas for picking an element of a working file here or on a
   device and for limiting its motion. There only `allow-scripts` is
   permitted. The screen and canvas allow inline script only by the SHA-256
   hash of the app's exact frame script (`src/view/design-frame.js`), run
   before the file. CSS animations and transitions play only in a frame that
   script limits; the app's style sheet turns them off in every other. In
-  every frame put the restrictive CSP ahead of all file bytes, block
-  workspace scripts and refuse meta refresh.
+  every frame but **Run page**'s put the restrictive CSP ahead of all file bytes and block
+  workspace scripts. Refuse meta refresh in all of them.
   On this computer the user's **Download HTML** may offer a working HTML
   file's checked bytes as an `application/octet-stream` Blob, never rendered
   in the app's origin, with only the app's own text and the file name in
@@ -289,8 +289,12 @@ hosts). The coding mailbox follows its own guide.
   `src/mailbox-log.ts`, as an attachment that is never a page of this origin,
   and drawn only in the viewer (`src/view/file-viewer.js`): HTML as in Design's
   plain preview, a PDF by pdf.js as canvases only, with no script, form or link
-  of the file. pdf.js's worker may load only this app's own scripts. A path
-  in a reply's link is served only when the user presses the link, as the same
+  of the file. pdf.js's worker may load only this app's own scripts. Only the user's press on **Run page** in the viewer
+  runs an HTML file's scripts: in `/run` (`src/run-page.ts`), an empty document the screen fills, never at an address that
+  answers with the file. Its sandbox is `allow-scripts` alone, never `allow-same-origin`; its policy loads only what the
+  file holds; and the screen's `frame-src 'self'` keeps it from leaving with that. A file such a page makes is kept in memory
+  for ten minutes, saved only on the user's press, and never served as a page. A path
+  in a reply, as a link or as text, is served only when the user presses it, as the same
   attachment to the same viewer. The server finds the root, the conversation's
   own worktree or added folder on this computer, and reads by the code
   browser's rules. No link or image in a reply leads to this app's own address.

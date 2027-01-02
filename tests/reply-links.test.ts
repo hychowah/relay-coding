@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { build } from "esbuild";
 
 // The screen's own modules, with a stand-in for Preact that hands back what a component draws.
-const { outputFiles } = await build({ stdin: { contents: "export { Markdown } from './src/view/ui.js'; export { pathIn } from './src/view/reply.js';", resolveDir: resolve(".") },
+const { outputFiles } = await build({ stdin: { contents: "export { Markdown } from './src/view/ui.js'; export { linkedFile, writtenFile } from './src/view/reply.js';", resolveDir: resolve(".") },
   bundle: true, write: false, format: "esm", logLevel: "silent", define: { "history.state": "null" },
   plugins: [{ name: "screen", setup(plugin) {
     plugin.onResolve({ filter: /file-viewer\.js$/ }, () => ({ path: "./file-viewer.js", external: true }));
@@ -14,20 +14,22 @@ const { outputFiles } = await build({ stdin: { contents: "export { Markdown } fr
     plugin.onLoad({ filter: /.*/, namespace: "drawn" }, () => ({ contents: "const no = () => {}; export const html = (_, ...values) => values, useMemo = (make) => make(), render = no, useState = no, useEffect = no, useLayoutEffect = no, useRef = no;" }));
   } }] });
 Object.assign(globalThis, { location: { host: "coding.example.test" }, document: { querySelector: () => ({ content: "127.0.0.1:3263 localhost:3263 coding.example.test" }) } });
-const { Markdown, pathIn } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0]!.text).toString("base64")}`);
-const FOLDER = "/srv/example/my repo", files = { at: (href: string) => pathIn(FOLDER, href), open() {} };
+const { Markdown, linkedFile, writtenFile } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0]!.text).toString("base64")}`);
+const FOLDER = "/srv/example/my repo", files = { linked: (href: string) => linkedFile(FOLDER, href), written: (text: string) => writtenFile(FOLDER, text), open() {} };
 const drawn = (text: string, given: object | null = files): string => Markdown({ text, files: given ?? undefined }).at(-1).__html.trim().replace(/^<p>|<\/p>$/g, "");
 
 test("an address names a file of the session's folder, as agents write it, or nothing", () => {
   const cases: [string, string, number?][] = [["private/x.pdf", "private/x.pdf"], ["./a.md", "a.md"], ["docs/../a.md", "a.md"], ["a%20b/%C3%A9%23.pdf", "a b/é#.pdf"], ["Makefile", "Makefile"], [".env.example", ".env.example"],
     ["/srv/example/my%20repo/src/a.ts", "src/a.ts"], ["file:///srv/example/my%20repo/src/a.ts#L7", "src/a.ts", 7], ["../my%20repo/a.ts", "a.ts"],
     ["src/a.ts:42", "src/a.ts", 42], ["a.ts:42", "a.ts", 42], ["src/a.ts:42:7", "src/a.ts", 42], ["src/a.ts:42-50", "src/a.ts", 42], ["src/a.ts#L42", "src/a.ts", 42], ["src/a.ts#L42-L50", "src/a.ts", 42], ["docs/a.md#section", "docs/a.md"],
-    ["src/Makefile:3", "src/Makefile", 3], ["100%25.md", "100%.md"], ["constructor", "constructor"]];
-  for (const [href, path, line] of cases) assert.deepEqual(pathIn(FOLDER, href), line ? { path, line } : { path }, href);
+    ["src/Makefile:3", "src/Makefile", 3], ["100%25.md", "100%.md"], ["constructor", "constructor"],
+    ["%5Cwsl.localhost%5CUbuntu%5Csrv%5Cexample%5Cmy%20repo%5Csrc%5Ca.ts:42", "src/a.ts", 42], ["file://wsl.localhost/Ubuntu/srv/example/my%20repo/a.md#L7", "a.md", 7], ["file://wsl$/Debian/srv/example/my%20repo/a.md", "a.md"], ["//wsl.localhost/Ubuntu/srv/example/my%20repo/a.md", "a.md"]];
+  for (const [href, path, line] of cases) assert.deepEqual(linkedFile(FOLDER, href), line ? { path, line } : { path }, href);
   for (const href of ["", "#top", "?a=1", "a.md?raw=1", "//host/a.md", "/", ".", "..", "../a.md", "src/../../a.md", "%2e%2e/a.md", "/etc/passwd", "/srv/example/my%20repo", "/srv/example/my%20repository/a.md", "/api/sessions", "/_relay/view", "file:///etc/passwd",
-    "file://host/srv/example/my%20repo/a.md", "src/", "~/a.md", "a%5Cb.md", "a%00.md", "100%.md", "tel:5551234", "localhost:3000", "vscode://file/a.ts:3", "javascript:alert(1)", "C:/a.md", ".git/config", "private/.GIT/config", "a.zip", "out/report.XLSX", "clip.mp4"])
-    assert.equal(pathIn(FOLDER, href), undefined, href);
-  assert.deepEqual(pathIn("/", "/srv/a.md"), { path: "srv/a.md" });
+    "file://host/srv/example/my%20repo/a.md", "src/", "~/a.md", "a%5Cb.md", "a%00.md", "100%.md", "tel:5551234", "localhost:3000", "vscode://file/a.ts:3", "javascript:alert(1)", "C:/a.md", ".git/config", "private/.GIT/config", "a.zip", "out/report.XLSX", "clip.mp4",
+    "%5C%5Cwsl.localhost%5CUbuntu%5Cetc%5Cpasswd", "file://wsl.localhost/Ubuntu/srv/example/my%20repo/../a.md", "//wsl.localhost/Ubuntu", "file://wsl.localhost.example.org/Ubuntu/srv/example/my%20repo/a.md"])
+    assert.equal(linkedFile(FOLDER, href), undefined, href);
+  assert.deepEqual(linkedFile("/", "/srv/a.md"), { path: "srv/a.md" });
 });
 
 test("web and mail links stay links, a file is a control, and anything else is its label", () => {
@@ -42,7 +44,38 @@ test("web and mail links stay links, a file is a control, and anything else is i
   assert.equal(drawn("[docs/plan.md](docs/plan.md)", null), "docs/plan.md", "a document, or a session with no folder here");
   for (const [address, path] of [["my report (1).pdf", "my report (1).pdf"], ["my drawing #1.pdf", "my drawing #1.pdf"], ["my notes.md#part", "my notes.md"]])
     assert.ok(drawn(`[x](${address})`).includes(` data-path="${path}" `), address);
-  for (const text of ["src/a.ts:42 and private/x.pdf", "`src/a.ts`"]) assert.doesNotMatch(drawn(text), /file-link|<a/, text);
+});
+
+const control = (path: string, label: string, line = "") => `<span role="button" tabindex="0" class="file-link" title="${path}" data-path="${path}" data-line="${line}">${label}</span>`;
+
+test("a path that is no link is a control when it plainly names a file of the folder", () => {
+  const WINDOWS = String.raw`\\wsl.localhost\Ubuntu\srv\example\my repo\private\_old.v2\.kept\Gear-Page.html`;
+  assert.equal(drawn(`Open this:\n\n\`${WINDOWS}\``), `<p>Open this:</p>\n<p>${control("private/_old.v2/.kept/Gear-Page.html", `<code>${WINDOWS}</code>`)}`.slice(3));
+  for (const [text, path, line] of [["src/a.ts", "src/a.ts"], ["./src/a.ts:42", "src/a.ts", 42], ["src/a.ts:42-50", "src/a.ts", 42], ["/srv/example/my repo/my drawing (1).pdf", "my drawing (1).pdf"], ["100%/a%20b.md", "100%/a%20b.md"],
+    [String.raw`\\wsl$\Debian\srv\example\my repo\a.md`, "a.md"], ["//wsl.localhost/Ubuntu/srv/example/my repo/a.md", "a.md"]] as [string, string, number?][])
+    assert.deepEqual(writtenFile(FOLDER, text), line ? { path, line } : { path }, text);
+  for (const text of ["npm test", "state.design", "foo.md", "origin/main", "src/", "src/**/*.ts", "src/<name>.ts", "src/{a,b}.ts", "node src/a.ts", "and/or", "a=b/c.ts", "/srv/example/my repo/a.sh /srv/example/my repo/b.md", "cat src/a.ts | wc", "https://example.org/a.html",
+    "/etc/hosts.conf", "../a.md", ".git/a.md", "out/x.zip", "1/2.5", String.raw`\\wsl.localhost\Ubuntu\etc\a.md`, String.raw`C:\srv\a.md`, `a/${"b".repeat(5000)}.md`])
+    assert.equal(writtenFile(FOLDER, text), undefined, text);
+});
+
+test("in a sentence only an absolute path is a control, without what ends the sentence, and a label stays one control", () => {
+  const folder = "/srv/repo", files = { linked: (href: string) => linkedFile(folder, href), written: (text: string) => writtenFile(folder, text), open() {} };
+  assert.equal(drawn("See src/a.ts:42 and private/x.pdf", files), "See src/a.ts:42 and private/x.pdf");
+  assert.equal(drawn("It is in (/srv/repo/a_b/c.md:3), <b>.", files), `It is in (${control("a_b/c.md", "/srv/repo/a_b/c.md:3", "3")}), &lt;b&gt;.`);
+  const shown = String.raw`\\wsl.localhost\Ubuntu\srv\repo\.out\_a_\x.html`;
+  assert.equal(drawn(`Open ${shown}.`, files), `Open ${control(".out/_a_/x.html", shown)}.`);
+  for (const name of ["NOTES.md", "src\\run.py"]) {
+    const path = String.raw`\\wsl.localhost\Ubuntu\srv\repo` + "\\" + name;
+    assert.equal(drawn(`Open ${path} now`, files), `Open ${control(name.replace("\\", "/"), path)} now`, "a name that looks like a web address");
+    assert.equal(drawn(`Open ${path.replaceAll("\\", "\\\\")} now`, files), `Open ${control(name.replace("\\", "/"), path)} now`, "escaped for Markdown");
+  }
+  assert.equal(drawn("Open /srv/repo/NOTES.md now", files), `Open ${control("NOTES.md", "/srv/repo/NOTES.md")} now`);
+  assert.equal(drawn("```\n/srv/repo/a.md\n```", files), control("a.md", "<pre><code>/srv/repo/a.md\n</code></pre>\n"));
+  assert.doesNotMatch(drawn("```\ncat /srv/repo/a.md\n```", files), /file-link/);
+  assert.equal(drawn("[`src/a.ts` or /srv/repo/b.md](c.md)", files), control("c.md", "<code>src/a.ts</code> or /srv/repo/b.md"));
+  assert.doesNotMatch(drawn("[`src/a.ts`](../elsewhere.md)", files), /file-link/, "a link out of the folder opens nothing in it");
+  assert.doesNotMatch(drawn("`src/a.ts` /srv/repo/a.md", null), /file-link/);
 });
 
 test("an address inside a label is part of that label, and every link closes", () => {
@@ -56,7 +89,8 @@ test("an address inside a label is part of that label, and every link closes", (
 
 test("a hostile address does not hold the screen", () => {
   const start = performance.now();
-  for (const run of [".", ":", ":1", "/", "#", "(", "()", "a "]) drawn(`[x](${run.repeat(100_000 / run.length)}) [y](${run.repeat(900 / run.length)} b.md)`);
+  for (const run of [".", ":", ":1", "/", "#", "(", "()", "a "]) drawn(`[x](${run.repeat(100_000 / run.length)}) [y](${run.repeat(900 / run.length)} b.md) \`${run.repeat(100_000 / run.length)}.md\``);
+  for (const run of ["/", "/.", "/)", "\\\\wsl", "(/a.b) ", "\\\\wsl$\\a\\ "]) drawn(run.repeat(100_000 / run.length));
   assert.ok(performance.now() - start < 2_000);
 });
 

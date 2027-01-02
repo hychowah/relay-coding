@@ -21,13 +21,15 @@ const REPLY = (repo: string) => `The drawings are ready:
 - The change is in [src/plan.ts:240](${repo}/src/plan.ts:240) and the notes in [NOTES.md](./NOTES.md)
 - A [still page](page.html), [everything as a zip](private/work/all.zip) and [last week's](private/old.pdf)
 
+A line of [a large page](large.html:3). Open this in your browser: \`\\\\wsl.localhost\\Ubuntu${repo.replaceAll("/", "\\")}\\page.html\`
+
 See [the rule](https://example.org/rule) or [the app](/_relay/private/x.pdf), also [by its other name](http://localhost:3263/api/x). ![Chart](out/chart.png)`;
 
 async function chat(t: TestContext, options: BrowserContextOptions) {
   const { app, dir } = await setup(t, (dir) => [gitTarget(dir)]), repo = join(dir, "repo");
   mkdirSync(join(repo, "private/work/drawings"), { recursive: true });
   mkdirSync(join(repo, "src"));
-  for (const [path, bytes] of [["private/work/drawings/combined.pdf", PDF], ["private/work/first sheet.png", PNG], ["src/plan.ts", CODE], ["NOTES.md", "# Notes\n\n[More](src/plan.ts)"], ["page.html", "<h1>Still</h1><script>alert(1)</script>"], ["private/work/all.zip", "PK"]] as const)
+  for (const [path, bytes] of [["private/work/drawings/combined.pdf", PDF], ["private/work/first sheet.png", PNG], ["src/plan.ts", CODE], ["NOTES.md", "# Notes\n\n[More](src/plan.ts)"], ["page.html", "<h1>Still</h1><script>alert(1)</script>"], ["private/work/all.zip", "PK"], ["large.html", `<h1>Large</h1>\n${"<!-- -->".repeat(1024 * 1024 + 1)}`]] as const)
     writeFileSync(join(repo, path), bytes);
   const start = Date.now() - 3_600_000;
   let minute = 0;
@@ -63,7 +65,7 @@ for (const [device, options] of [["a computer", DESKTOP], ["a phone", PHONE]] as
   await reply.evaluate((el) => el.scrollIntoView({ block: "center" }));
   assert.equal(await reply.locator("a").count(), 1);
   assert.equal(await reply.locator("img").count(), 0);
-  assert.equal(await reply.locator(".file-link").count(), 6);
+  assert.equal(await reply.locator(".file-link").count(), 8);
   for (const label of ["everything as a zip", "the app", "by its other name"]) assert.equal(await reply.getByText(label, { exact: false }).evaluate((el) => el.closest("a, .file-link")), null, label);
   assert.ok(await screen.locator("body").evaluate((el) => el.scrollWidth <= innerWidth));
 
@@ -94,6 +96,18 @@ for (const [device, options] of [["a computer", DESKTOP], ["a phone", PHONE]] as
   await press("still page");
   await viewer.frameLocator("iframe").getByRole("heading", { name: "Still" }).waitFor();
   assert.equal(await viewer.locator("iframe").getAttribute("sandbox"), "");
+  await close();
+
+  await reply.locator(".file-link code").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await (options === PHONE ? reply.locator(".file-link code").tap() : reply.locator(".file-link code").click());
+  await viewer.frameLocator("iframe").getByRole("heading", { name: "Still" }).waitFor();
+  assert.ok(await screen.locator("body").evaluate((el) => el.scrollWidth <= innerWidth));
+  await close();
+
+  // Too much for the code view, so the page opens instead of the line.
+  await press("a large page");
+  await viewer.frameLocator("iframe").getByRole("heading", { name: "Large" }).waitFor();
+  assert.equal(await viewer.locator(".cm-editor").count(), 0);
   await close();
 
   // A file that is not there says so, and opens once it is.

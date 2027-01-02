@@ -15,7 +15,7 @@ const isText = (file: Buffer) => {
 };
 const png: Kind = { type: "png", what: "a PNG picture", limit: 32 * MiB, holds: starts(0x89, "PNG\r\n", 0x1a, "\n") };
 const jpeg: Kind = { type: "jpeg", what: "a JPEG picture", limit: 32 * MiB, holds: starts(0xff, 0xd8, 0xff) };
-const html: Kind = { type: "html", what: "UTF-8 text", limit: 8 * MiB, holds: isText };
+const html: Kind = { type: "html", what: "UTF-8 text", limit: 32 * MiB, holds: isText };
 const markdown: Kind = { type: "markdown", what: "UTF-8 text", limit: MiB / 2, holds: isText };
 const text: Kind = { type: "text", what: "UTF-8 text", limit: MiB / 2, holds: isText };
 // An SVG can hold scripts, so it is no picture here.

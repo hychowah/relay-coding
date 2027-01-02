@@ -44,7 +44,7 @@ test("publishes the v2 manifest, operations and view described by the integratio
   const view = await request(`/_relay/view?token=t&parentOrigin=${encodeURIComponent(parent)}`);
   assert.equal(view.status, 200);
   assert.match(view.headers.get("content-security-policy")!, /frame-ancestors https:\/\/relay\.test;.*form-action 'none'/);
-  assert.doesNotMatch(view.headers.get("content-security-policy")!, /frame-src/);
+  assert.match(view.headers.get("content-security-policy")!, /; frame-src 'self';/);
   const frameScript = readFileSync(new URL("../src/view/design-frame.js", import.meta.url), "utf8").replace(/\r\n?/g, "\n");
   const hash = createHash("sha256").update(frameScript).digest("base64");
   assert.ok(view.headers.get("content-security-policy")!.includes("script-src 'self' 'sha256-" + hash + "';"));

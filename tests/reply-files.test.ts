@@ -90,12 +90,12 @@ test("a file whose contents are not what its name says, that is empty or too lar
   const { refused, get, write } = await sessions(t);
   for (const [path, bytes, reason] of [["a.pdf", "<script>", "The file is named .pdf, but its contents are not a PDF."], ["a.png", "GIF89a", "The file is named .png, but its contents are not a PNG picture."],
     ["a.html", Buffer.from([0xff, 0xfe]), "The file is named .html, but its contents are not UTF-8 text."], ["a.zip", "PK\x03\x04\0", "This is not a text file, so it cannot be shown."],
-    ["empty.txt", "", "The file is empty."], ["big.pdf", Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(32 * MiB)]), "The file is larger than 32 MiB."], ["big.html", "x".repeat(8 * MiB + 1), "The file is larger than 8 MiB."],
+    ["empty.txt", "", "The file is empty."], ["big.pdf", Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(32 * MiB)]), "The file is larger than 32 MiB."], ["big.html", "x".repeat(32 * MiB + 1), "The file is larger than 32 MiB."],
     ["big.md", "x".repeat(MiB / 2 + 1), "The file is larger than 512 KiB."], ["big.ts", "x".repeat(MiB / 2 + 1), "The file is larger than 512 KiB."]] as const) {
     write(path, bytes);
     assert.deepEqual(await refused(path), [404, reason], path);
   }
-  write("full.html", "x".repeat(8 * MiB));
+  write("full.html", "x".repeat(32 * MiB));
   assert.equal((await get("full.html")).status, 200);
 });
 

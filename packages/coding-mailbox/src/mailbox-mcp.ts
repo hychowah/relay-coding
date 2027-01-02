@@ -133,7 +133,7 @@ if (provider) {
   });
 
   server.registerTool("show_file", {
-    description: `Show the user a file on the coding app's screen, also on their phone: PDF, PNG, JPEG, GIF, WebP, a self-contained HTML page (no scripts), Markdown or plain text. Use it instead of a path or a local address. The file is copied now and appears in this conversation now, so call this before your reply and name its title there. The user can open it for ${KEPT_DAYS} day. The file must be in a worktree of your repository; for any other file, the refusal names a folder to copy it to.`,
+    description: `Show the user a file on the coding app's screen, also on their phone: PDF, PNG, JPEG, GIF, WebP, a self-contained HTML page (its scripts run only when the user presses Run page, and it loads nothing from the network), Markdown or plain text. Use it instead of a path or a local address. The file is copied now and appears in this conversation now, so call this before your reply and name its title there. The user can open it for ${KEPT_DAYS} day. The file must be in a worktree of your repository; for any other file, the refusal names a folder to copy it to.`,
     inputSchema: fileInput.extend({ replaces: messageId.optional().describe("The ID of a file you showed earlier, which this one replaces.") }),
     annotations: changes,
   }, async ({ replaces, ...file }, extra) => {

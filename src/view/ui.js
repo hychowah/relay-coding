@@ -29,7 +29,7 @@ export function lazy(load, name, waiting = '') {
 const markdown = markdownit({ html: false, linkify: true });
 // `file:` is refused by default. Here it never becomes an address: it is a file of the session (`files`), or only its label.
 const usual = markdown.validateLink;
-markdown.validateLink = (href) => usual(href) || /^file:\/\/\//i.test(href);
+markdown.validateLink = (href) => usual(href) || /^file:\/\/(?:\/|wsl(?:\.localhost|\$)\/)/i.test(href);
 
 // The names this app answers to, one of which the page itself has. A link to one would lead back into the app.
 const ownHosts = () => [globalThis.location?.host, ...(globalThis.document?.querySelector('meta[name="app-hosts"]')?.content.split(' ') ?? [])];
@@ -39,9 +39,12 @@ function leadsOut(href) {
   if (!/^https?:\/\//i.test(href)) return false;
   try { return !ownHosts().includes(new URL(href).host); } catch { return false; }
 }
+const escape = markdown.utils.escapeHtml;
+// Not a <button>, whose label does not wrap with the sentence around it.
+const openFile = (file) => `<span role="button" tabindex="0" class="file-link" title="${escape(file.path)}" data-path="${escape(file.path)}" data-line="${file.line ?? ''}">`;
 const openLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
-  const href = tokens[index].attrGet('href') || '', escape = markdown.utils.escapeHtml;
+  const href = tokens[index].attrGet('href') || '';
   // What closes each link that is open. An address in a link's label is a link too, and is then only text.
   const closes = env.closes ??= [], inside = closes.some(Boolean);
   closes.push('');
@@ -52,11 +55,10 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
     tokens[index].attrSet('rel', 'noopener noreferrer');
     return openLink(tokens, index, options, env, self);
   }
-  const file = env.files?.at(href);
+  const file = env.files?.linked(href);
   if (!file) return '';
-  // Not a <button>, whose label does not wrap with the sentence around it.
   closes[closes.length - 1] = '</span>';
-  return `<span role="button" tabindex="0" class="file-link" title="${escape(file.path)}" data-path="${escape(file.path)}" data-line="${file.line ?? ''}">`;
+  return openFile(file);
 };
 markdown.renderer.rules.link_close = (tokens, index, options, env) => env.closes.pop();
 // Agents also write a file's address with its spaces as they are, which Markdown takes for plain text. It counts only
@@ -69,7 +71,7 @@ markdown.inline.ruler.after('link', 'spaced_file', (state, silent) => {
   // Only a last `#` with no dot after it starts a fragment; any other is part of a name, as in `drawing #1.pdf`.
   const end = address.search(/#[\w:-]*$/), name = end < 0 ? address : address.slice(0, end);
   const href = state.md.normalizeLink(name.replaceAll('#', '%23') + address.slice(name.length));
-  if (!state.env.files.at(href)) return false;
+  if (!state.env.files.linked(href)) return false;
   if (!silent) {
     const { pos, posMax } = state;
     state.push('link_open', 'a', 1).attrs = [['href', href]];
@@ -84,13 +86,42 @@ markdown.inline.ruler.after('link', 'spaced_file', (state, silent) => {
   state.pos = labelEnd + whole.length;
   return true;
 });
+// A file's path that is no link is its control too, as code or, when it is absolute, in a sentence. Inside a link it is
+// part of that link's label.
+const written = (text, env) => env.closes?.length ? undefined : env.files?.written(text);
+for (const kind of ['code_inline', 'fence', 'code_block']) {
+  const draw = markdown.renderer.rules[kind];
+  markdown.renderer.rules[kind] = (tokens, index, options, env, self) => {
+    const code = draw(tokens, index, options, env, self), file = written(tokens[index].content.trim(), env);
+    return file ? `${openFile(file)}${code}</span>` : code;
+  };
+}
+markdown.renderer.rules.text = (tokens, index, options, env) => tokens[index].content.split(/(\s+)/).map((word) => {
+  const start = word.startsWith('(') ? 1 : 0;
+  if (!/^(?:\/|\\\\)/.test(word.slice(start, start + 2))) return escape(word);
+  let end = word.length;
+  while (end > start && '.,;:!?)"\''.includes(word[end - 1])) end--;
+  const path = word.slice(start, end), file = written(path, env);
+  return file ? `${escape(word.slice(0, start))}${openFile(file)}${escape(path)}</span>${escape(word.slice(end))}` : escape(word);
+}).join('');
+// Markdown would take some backslashes of a path that Windows shows.
+markdown.inline.ruler.before('escape', 'windows_path', (state, silent) => {
+  // After a backslash, the path is written with its backslashes escaped, and Markdown reads it right.
+  if (!state.src.startsWith('\\\\wsl', state.pos) || state.src[state.pos - 1] === '\\') return false;
+  const [path] = /^\\\\wsl(?:\.localhost|\$)\\[^\s<>"`|*?()[\]]*/i.exec(state.src.slice(state.pos, state.pos + 4096)) ?? [];
+  if (!path) return false;
+  // Not `text`, in which a name such as `NOTES.md` would become a web address.
+  if (!silent) Object.assign(state.push('text_special', '', 0), { content: path, markup: path });
+  state.pos += path.length;
+  return true;
+});
 // An image would load as the text is drawn, and only from this app: the page's policy refuses every other source.
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
 /**
  * Untrusted Markdown. Its web and mail links open outside, and nothing in it leads to this app or loads anything. An
- * address that is neither shows as its label, unless `files` makes it a file's control: `files.at(href)` answers
- * `{path, line?}` or nothing, and `files.open` gets that when the user presses it. Keep `files` the same object while it means the same.
+ * address that is neither shows as its label, unless `files` makes it a file's control: `files.linked(href)`, and
+ * `files.written(text)` for text that is no link, answer `{path, line?}` or nothing, and `files.open` gets that when the user presses it. Keep `files` the same object while it means the same.
  */
 export function Markdown({ text, files }) {
   const contents = useMemo(() => ({ __html: markdown.render(text, { files }) }), [text, files]);

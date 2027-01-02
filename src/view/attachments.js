@@ -19,9 +19,9 @@ function base64(part) {
 }
 
 export async function withFiles(fields, files) {
-  const parts = [JSON.stringify(fields).slice(0, -1), ',"files":['];
+  const parts = [JSON.stringify({ ...fields, files: [] }).slice(0, -2)];
   for (const file of files) {
-    if (parts.length > 2) parts.push(',');
+    if (parts.length > 1) parts.push(',');
     const metadata = { filename: file.name, mimeType: file.type || 'application/octet-stream' };
     parts.push(JSON.stringify(metadata).slice(0, -1), ',"content":"');
     try {

@@ -458,23 +458,39 @@ the whole screen, on a computer or a phone. **Close** or Escape returns you to t
 
 - A file that came with a question also stands on the question's card in the graph, under its text. Reading it keeps the answer you began.
 - Zoom a PDF or a picture with two fingers, a trackpad pinch, Ctrl and the wheel, or the buttons. **Fit** shows the whole width.
-- An HTML page is a still picture of itself: its scripts, buttons, forms and links do nothing, and it loads nothing from outside.
+- An HTML page opens as a still picture of itself: its scripts, buttons, forms and links do nothing, and it loads nothing from outside.
+  For a page with calculators or other controls, press [**Run page**](#run-a-page).
 - Links and fields in a PDF do not work, and its text cannot be selected. A PDF with a password or more than 2,000 pages does not open.
 - A file opens for one day. A file that came with a question opens until the session closes that question, and one day
   more. After that, or when the session takes it back or replaces it, the card says so.
 
 The session needs the coding mailbox (`packages/coding-mailbox/README.md`).
 
+### Run a page
+
+**Run page**, above an open HTML page, runs the page's own scripts over the chat. **Stop page** shows it still again.
+
+- The page is kept apart from this app and loads nothing from the network, so it needs its styles, scripts and pictures in the one file.
+- When the page offers files, such as a PDF or a drawing, a **Save** link for each appears above the page. Inside Relay it opens a tab
+  that downloads the file. The app keeps the last four files for ten minutes.
+- Links within the page work. Links to websites and to other files do nothing. A form works when the page itself handles it, and is never sent anywhere.
+- What you enter is gone when you stop or close the page.
+- A page that hangs may hang this screen too. Reload the screen then.
+
 ### Links to files in a reply
 
-When a reply links to a file in the session's own folder, press the link to open the file over the whole screen, on a
-computer or a phone. **Close** or Escape returns you to the same place. A file link has a dotted underline.
+When a reply links to a file in the session's own folder, or writes its path, press it to open the file over the whole screen,
+on a computer or a phone. **Close** or Escape returns you to the same place. A file link has a dotted underline.
+
+A path opens when it is complete, such as `/home/you/project/plan.pdf` or `\\wsl.localhost\Ubuntu\home\you\project\plan.pdf`,
+or when it is written as code with a folder in it, such as `src/plan.ts:42`. A name alone, such as `plan.ts`, stays text. The app
+does not check beforehand that the file is there.
 
 - PDFs, pictures, HTML pages, Markdown and text open as above. Any other text file opens as code, with line numbers and
   **Find in file**. A link that names a line, such as `src/plan.ts:42`, opens the source at that line.
 - The app reads the file when you press, so you see it as it is now. When it cannot open, the screen says why: it has
-  moved, for example, or it is too large (the limits are 32 MiB for a PDF or a picture, 8 MiB for a page and 512 KiB for
-  other text).
+  moved, for example, or it is too large (the limits are 32 MiB for a PDF, a picture or a page and 512 KiB for
+  other text). A link to a line of a page over 8 MiB opens the page instead of its source.
 - A link is plain text when it leads outside the session's folder, to a file the app cannot show (such as a zip or an
   Office file) or to this app's own address. So is every file link of a session on another device, or in a folder that is
   not in the workspace menu. Open files on a device from **Files**.

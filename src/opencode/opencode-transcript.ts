@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Unreadable } from "../agent-shared.ts";
+import { promptTitle, Unreadable } from "../agent-shared.ts";
 import { outputText, type Entry, type Part } from "../blocks.ts";
 import { parse } from "../jsonl.ts";
 
@@ -34,9 +34,9 @@ const UNSUPPORTED = "This OpenCode version is not supported. This app reads Open
  * One top-level session that is not archived. Its text is untrusted and unbounded. `turn`: `open`, its newest answer is
  * not finished; `between`, a prompt or finished tool calls that an answer should follow at once; `ended`. A process that
  * died leaves `open` or `between` for ever, so neither alone means that it works. `lastMessageAt` is the position of its
- * newest message, or 0. `prompt`: the message that began a turn that has not ended. `mark` changes whenever what a page shows may have changed.
+ * newest message, or 0. `sent` and `sender` are of its first message (`promptTitle`). `prompt`: the message that began a turn that has not ended. `mark` changes whenever what a page shows may have changed.
  */
-export interface Session { id: string; title: string; folder: string; startedAt: number; lastWriteAt: number; lastMessageAt: number;
+export interface Session { id: string; title: string; sent?: string; sender?: string; folder: string; startedAt: number; lastWriteAt: number; lastMessageAt: number;
   turn: "open" | "between" | "ended"; prompt?: string; model?: string; effort?: string; mark: string }
 
 /** One message as the screen reads it. Its position is when it was created (ms): it stays the same across reads and
@@ -91,6 +91,14 @@ const BEGAN = `SELECT id FROM message AS m WHERE session_id = ?1 AND (time_creat
 const isAnswer = (data: any) => data?.role === "assistant";
 const isOver = (data: any) => !!num(data?.time?.completed) || !!data?.error;
 
+/** The words of a session's first message, empty when nobody wrote it. */
+function beginningOf(database: DatabaseSync, id: string): string {
+  const first = database.prepare("SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id LIMIT 1").get(id), message = json(first?.data);
+  if (message?.role !== "user") return "";
+  const parts = database.prepare("SELECT id, data FROM part WHERE message_id = ? AND octet_length(data) <= ? ORDER BY id").all(str(first!.id), PART_BYTES);
+  return entryOf(0, message, parts.map((part) => ({ id: str(part.id), data: json(part.data) })), false)?.parts.flatMap((part) => part.type === "user" ? [part.text] : []).join("\n") ?? "";
+}
+
 function sessionOf(database: DatabaseSync, row: Row): Session | undefined {
   const folder = str(row.directory).replace(/(.)\/+$/, "$1");
   if (typeof row.id !== "string" || !isAbsolute(folder)) return;
@@ -111,8 +119,9 @@ function sessionOf(database: DatabaseSync, row: Row): Session | undefined {
     }
   }
   prompt = turn === "ended" ? "" : str(database.prepare(BEGAN).get(row.id, prompt)?.id);
+  const { sent, sender } = promptTitle(beginningOf(database, row.id));
   const model = json(row.model), effort = str(model?.variant);
-  return { id: row.id, title: str(row.title), folder, startedAt: num(row.time_created), lastWriteAt, lastMessageAt: num(row.message_at), turn, mark, ...(prompt ? { prompt } : {}),
+  return { id: row.id, title: str(row.title), folder, startedAt: num(row.time_created), lastWriteAt, lastMessageAt: num(row.message_at), turn, mark, ...(sent ? { sent } : {}), ...(sender ? { sender } : {}), ...(prompt ? { prompt } : {}),
     ...(str(model?.id) ? { model: model.id } : {}), ...(effort && effort !== NO_VARIANT ? { effort } : {}) };
 }
 

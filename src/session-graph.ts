@@ -37,7 +37,9 @@ export interface GraphSession {
   key: Side;
   conversation: { agent: Agent; id: string };
   title: string;
-  sent?: string; // as on a listed conversation (`Listed`)
+  sent?: string; // as on a listed conversation (`Listed`), and so is `sender`
+  sender?: string;
+  named?: true; // the user gave it its title in this app
   agentName: string;
   status: FullRow["status"]; // its process, which decides how a message is sent; draw `state`
   state: GraphState;
@@ -362,7 +364,7 @@ function sessionsIn({ rows, mailbox, recordOf, places, now, choiceOf, stands, as
     const { reviewing: _, needsProject: __, feature: ___, ...summary } = report ?? { reviewing: [] };
     // Its step from before the new work is over, and is most often the merge.
     if (report && resumedAt !== undefined && report.at < resumedAt) delete (summary as Partial<Report>).now;
-    const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, ...(row.sent ? { sent: row.sent } : {}), agentName: agentNames[row.agent],
+    const drawn: GraphSession = { key, conversation: { agent: row.agent, id: row.id }, title: row.title, ...(row.sent ? { sent: row.sent } : {}), ...(row.sender ? { sender: row.sender } : {}), ...(row.named ? { named: true as const } : {}), agentName: agentNames[row.agent],
       status: row.status, state, since, lastUsedAt: row.lastWriteAt, ...(change ? { stage } : {}), ...(state === "waiting" && waitsFor ? { waitsFor } : {}),
       ...(row.asked ? { asked: row.asked } : {}), ...(row.lastReply ? { lastReply: row.lastReply } : {}), replyRevision: row.replyRevision,
       ...(report ? { report: summary as Omit<Report, "reviewing" | "needsProject" | "feature"> } : {}), ...(place.onDevice ? { onDevice: true as const } : {}) };

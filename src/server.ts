@@ -732,7 +732,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   const reading = createCodingHistory({ sessions: forYou.quietly, hidden: () => graphHidden.certain,
     conversation: async ({ agent, id }) => {
       const found = await agents[agent].words(id, true), name = names.get(agent, id);
-      return found && name ? { ...found, listed: { ...found.listed, title: name } } : found;
+      return found && name ? { ...found, listed: { ...found.listed, title: name, named: true as const } } : found;
     },
     history: ({ agent, id }, before) => agents[agent].history(id, before),
     startGone: async ({ agent, id }) => await agents[agent].startGone?.(id) ?? false,

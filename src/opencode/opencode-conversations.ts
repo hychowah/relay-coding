@@ -87,8 +87,8 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
     return waiting && { queued: waiting.queued.map(({ messageId, from, text }) => ({ requestId: messageId, from, text })), canHold: true,
       ...(waiting.sending ? { sending: waiting.queued[0]!.messageId } : {}), ...(waiting.stopped ? { error: waiting.stopped.reason, stoppedAt: waiting.stopped.at } : {}) };
   }
-  const rowOf = ({ id, title, folder, startedAt, lastWriteAt }: opencode.Session, reply: LatestReply, activity: SessionActivity): Listed =>
-    ({ id, title: oneLine(title || "OpenCode conversation", 200), folder, startedAt, lastWriteAt, ...reply, activity: { ...activity, running: activity.status !== "idle", ...(queue.waiting(id)?.stopped ? { held: true as const } : {}) } });
+  const rowOf = ({ id, title, sent, sender, folder, startedAt, lastWriteAt }: opencode.Session, reply: LatestReply, activity: SessionActivity): Listed =>
+    ({ id, title: oneLine(title || "OpenCode conversation", 200), ...(sent ? { sent } : {}), ...(sender ? { sender } : {}), folder, startedAt, lastWriteAt, ...reply, activity: { ...activity, running: activity.status !== "idle", ...(queue.waiting(id)?.stopped ? { held: true as const } : {}) } });
 
   const replyOf = (entries: opencode.Positioned[]) => {
     const tracker = replyTracker();

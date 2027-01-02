@@ -306,3 +306,11 @@ test("messages for a session that is gone are one matter, which says when the fi
   assert.match((card as { reason: string }).reason, /The first message may have arrived before that\./);
   assert.deepEqual([await forYou.dismiss(card!.id), (await forYou.read()).forYou.count], [{ refused: "gone" }, 1]);
 });
+
+test("two needs of a session in the same words are two decisions, each with a reference of its own", async (t) => {
+  const w = world(t), needs = w.session(), need = (id: string) => ({ kind: "project", session: needs, at: start, ask: { id, rev: 0, why: "Its route must change." } as any }) as GraphWaiting;
+  w.waiting.push(need("one"), need("two"));
+  const refs = (await w.read()).decisions.map(({ ref }) => ref);
+  assert.equal(new Set(refs).size, 2);
+  assert.deepEqual((await w.read()).decisions.map(({ ref }) => ref), refs);
+});

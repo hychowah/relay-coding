@@ -93,7 +93,9 @@ const idOf = ({ agent, id }: Conversation) => `${agent}:${id}`;
 const placeOf = ({ id, kind, at }: Block) => markOf([id, kind, at]);
 const size = (value: unknown) => JSON.stringify(value).length;
 
-const MADE_LINES = ["title", "now", "purpose", "name", "why", "choices", "detail"];
+const MADE_LINES = ["title", "now", "purpose", "why", "choices", "detail"];
+/** What only finds one thing by another: it stays as it came, because cleaned two of them can be the same, and it never goes in an answer. */
+const isId = (name: string) => ["id", "key", "ref", "session", "requestId", "asked", "attachmentId", "waitsFor", "a", "b", "first"].includes(name);
 type Seen = Awaited<ReturnType<Source["sessions"]>>;
 /**
  * The graph with every text cleaned. A project's key holds its folder, also within a decision's id, so first each gets a
@@ -111,28 +113,34 @@ function take({ graph, beside }: Seen): Seen {
     if (Array.isArray(value)) return value.map(numbered);
     return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, part]) => [name, numbered(part)])) : value;
   };
-  // What the app puts on one line or cuts: titles, a session's own lines, choices, and a question at its limit.
-  return { graph: cleaned(numbered(graph) as ScreenGraph, (name, text) => MADE_LINES.includes(name) || text.length >= QUESTION_SHOWN - 20),
+  // What the app puts on one line: titles, a session's own lines and choices. A question at its limit is cut.
+  return { graph: cleaned(numbered(graph) as ScreenGraph, (name, text) => MADE_LINES.includes(name) ? "line" : text.length >= QUESTION_SHOWN - 20 ? "cut" : undefined, isId),
     beside: { ...beside, rest: beside.rest.map((session) => ({ ...session, project: exactly(session.project) })) } };
 }
 
 /** One that the graph does not draw. Its title is known only once it is opened. */
 interface AtRest { sessionId: string; project: string; listed: boolean; of: Conversation; lastWriteAt: number; stage?: string }
-interface ShownSession { sessionId: string; title: string; project: string; orchestrator?: true; session: GraphSession; sent?: string; back: string[] } // as they came, before the cleaning: `sent`, and `back`, what of `sent` and the title is kept back
+interface ShownSession { sessionId: string; title: string; project: string; orchestrator?: true; session: GraphSession; came?: Titled; back: string[] } // before the cleaning: `came`, what its title is made of, and `back`, what of that is kept back
 const UNTITLED = "Untitled session"; // also where the title is kept back
 const OUTSIDE = "Outside the workspaces";
 const UNSHOWN = "Messages with the words of sessions that cannot be shown are left out.";
 const MAY_BE_HIDDEN = "Sessions that may belong to a hidden workspace are left out.";
 /** What may be spoken of: nothing else of the graph is used for an answer. */
-interface Visible { projects: { name: string; sessions: ShownSession[] }[]; sessions: Map<string, ShownSession>; rest: Map<string, AtRest>; of: BesideGraph["of"]; decisions: Decision[]; needsYou?: number; names: Map<string, string>; shortened: Set<string>; hides: boolean;
+interface Visible { projects: { name: string; sessions: ShownSession[] }[]; sessions: Map<string, ShownSession>; rest: Map<string, AtRest>; of: BesideGraph["of"]; decisions: Decision[]; needsYou?: number; names: Map<string, string>; shortened: Set<string>; hides: boolean; isShown(side: string): boolean;
   missing: string[]; incomplete?: true; unsure?: string } // `shortened`: the decisions the app itself had cut; `unsure`: an agent that could not say what runs, also among `missing`
 
-/** Whether a title has words that may not be the user's own, or may be of a session that is not shown: the first message of a
-    session becomes its title, on one line and cut. A name after @ can be a hidden session's title, which the cut may have
-    parted from the line that says so. `sent` (`promptTitle`) has such words when nothing in them says so; a name can still hold their beginning. */
-const namesAnother = (title: string, sent: string | undefined, hides: boolean) => hides
-  ? (!!sent && title.includes(sent.slice(0, 32))) || sessionMessagesIn(title, true) > 0 || PRESSED.test(title) || CANNOT_GO_ON_TITLE.test(title) || /(?<![\p{L}\p{N}])@/u.test(title)
-  : sessionMessagesIn(title) > 0;
+/** A title with what tells whose words it has (`Listed`). `named`: the user gave it in this app. */
+type Titled = Pick<GraphSession, "title" | "sent" | "sender" | "named">;
+/** Whether a title, or a `name` the session had, has words that may not be the user's own, or may be of a session that is not shown. What a session that is
+    not shown began goes by that session alone, because an agent can have put its words in others. The first message of any other
+    becomes its title too, on one line and cut: a name after @ can be a hidden session's title, which the cut may have
+    parted from the line that says so, and `sent` has such words when nothing in them says so. */
+function namesAnother({ title, sent, sender, named }: Titled, hides: boolean, isShown: (side: string) => boolean, name = title) {
+  if (!hides) return sessionMessagesIn(name) > 0;
+  const shownSent = sender !== undefined && isShown(sender);
+  return (sender !== undefined && !shownSent && !(named && name === title)) || (!!sent && !shownSent && name.includes(sent.slice(0, 32)))
+    || sessionMessagesIn(name, true) > 0 || PRESSED.test(name) || CANNOT_GO_ON_TITLE.test(name) || /(?<![\p{L}\p{N}])@/u.test(name);
+}
 
 /**
  * What of the graph, and of what it leaves out, is not hidden. `raw` is the graph as the app gave it, by which that is decided, and `graph` the same
@@ -153,19 +161,21 @@ function visible(raw: ScreenGraph, saved: ReadonlySet<string>, { graph, beside }
   const all = [...graph.projects, ...graph.quiet.map((quiet) => ({ ...quiet, sessions: [] as GraphSession[] }))];
   if (all.some(({ key, orchestrator, sessions }) => isHidden(key) || [...(orchestrator ? [orchestrator] : []), ...sessions].some(({ mayBeHidden }) => mayBeHidden)) || beside.rest.some(({ project, mayBeHidden }) => mayBeHidden || isHidden(project))) missing.push(MAY_BE_HIDDEN);
   const titles = new Map([...raw.projects, ...raw.quiet].flatMap(({ orchestrator, ...rest }) => [...(orchestrator ? [orchestrator] : []), ...("sessions" in rest ? rest.sessions : [])]).map((session) => [idOf(session.conversation), session]));
+  const beyond = beside.rest.filter(({ project, mayBeHidden }) => !mayBeHidden && !isHidden(project));
+  const shownSides = new Set([...all.flatMap(({ key, orchestrator, sessions }) => isHidden(key) ? [] : [...(orchestrator ? [orchestrator] : []), ...sessions].filter(({ mayBeHidden }) => !mayBeHidden)), ...beyond].map(({ conversation }) => idOf(conversation)));
   const projects = all.filter(({ key }) => !isHidden(key)).map(({ key, name, orchestrator, sessions: own }) => {
     // A folder that no workspace lists can have the user's name.
     const project = listed(key) ? oneLine(name, 120) : OUTSIDE;
     names.set(key, project);
     return { name: project, sessions: [...(orchestrator ? [orchestrator] : []), ...own].filter(({ mayBeHidden }) => !mayBeHidden).map((session) => {
       const came = titles.get(idOf(session.conversation));
-      const kept = namesAnother(came?.title ?? "@", came?.sent, hides), title = kept || (!listed(key) && session.title === name) ? "" : oneLine(session.title, 200);
-      const shown = { sessionId: idOf(session.conversation), title: title || UNTITLED, project, ...(session === orchestrator ? { orchestrator: true as const } : {}), session, ...(came?.sent ? { sent: came.sent } : {}), back: [came?.sent, kept && came?.title].filter((words) => !!words) as string[] };
+      const kept = !came || namesAnother(came, hides, (side) => shownSides.has(side)), title = kept || (!listed(key) && session.title === name) ? "" : oneLine(session.title, 200);
+      const shown = { sessionId: idOf(session.conversation), title: title || UNTITLED, project, ...(session === orchestrator ? { orchestrator: true as const } : {}), session, ...(came ? { came } : {}), back: [!(came?.sender && shownSides.has(came.sender)) && came?.sent, kept && came?.title].filter((words) => !!words) as string[] };
       sessions.set(shown.sessionId, shown).set(session.key, shown);
       return shown;
     }) };
   }).filter(({ sessions }) => sessions.length);
-  const rest = new Map(beside.rest.flatMap(({ conversation: of, project, lastWriteAt, stage, mayBeHidden }) => mayBeHidden || isHidden(project) || sessions.has(idOf(of)) ? [] :
+  const rest = new Map(beyond.flatMap(({ conversation: of, project, lastWriteAt, stage }) => sessions.has(idOf(of)) ? [] :
     [[idOf(of), { sessionId: idOf(of), project: listed(project) ? oneLine(spaces.get(project)!.name, 120) : OUTSIDE, listed: listed(project), of, lastWriteAt, ...(stage ? { stage } : {}) }] as const]));
   // Messages for a session that is gone: nobody can say whether it was in a hidden workspace.
   const decisions = graph.forYou.decisions.filter(({ kind, session }) => names.has(session) || sessions.has(session) || (kind === "undelivered" && !hides));
@@ -177,15 +187,17 @@ function visible(raw: ScreenGraph, saved: ReadonlySet<string>, { graph, beside }
   const { count } = graph.forYou;
   // By its length before the cleaning. A cut may also have left a space at the end, which the app takes off.
   const shortened = new Set(raw.forYou.decisions.flatMap((decision) => decision.kind === "question" && decision.text.length > QUESTION_SHOWN - 20 ? [decision.id] : []));
-  return { projects, sessions, rest, of: beside.of, decisions, names, shortened, hides, missing, ...(graph.incomplete ? { incomplete: true as const } : {}), ...(unsure ? { unsure } : {}), ...(count === undefined ? {} : { needsYou: count - left.filter(({ answering }) => !answering).length }) };
+  return { projects, sessions, rest, of: beside.of, decisions, names, shortened, hides, isShown: (side) => shownSides.has(side), missing, ...(graph.incomplete ? { incomplete: true as const } : {}), ...(unsure ? { unsure } : {}), ...(count === undefined ? {} : { needsYou: count - left.filter(({ answering }) => !answering).length }) };
 }
 
 /** What a session asks in its own conversation, whole. Cleaned first, because it is made one line of there; what it does not
     look at stays out of that, because a page can hold long outputs. */
 function asksOf({ listed: { replyRevision, lastEntryAt, activity }, page }: Words, agent: Agent): SessionAsk[] {
   const said = page.blocks.findLast(({ kind }) => kind === "agent");
-  const blocks = page.blocks.filter((block) => block === said || (block.kind === "step" && block.approval?.state === "pending"));
-  return asksIn(cleaned({ listed: { id: "", title: "", folder: "", startedAt: 0, lastWriteAt: 0, lastEntryAt, lastReply: "", replyRevision, activity }, page: { blocks, waits: page.waits } }, (name) => name === "detail"), agentNames[agent]).asks;
+  const pending = page.blocks.filter((block) => block.kind === "step" && block.approval?.state === "pending");
+  // A reply and what an approval asks come whole. Any other text an agent's program may have cut, at a limit of its own.
+  const asked = cleaned({ pending, waits: page.waits }, (name) => name === "detail" ? "line" : ["asks", "input"].includes(name) ? undefined : "cut", isId);
+  return asksIn({ listed: { id: "", title: "", folder: "", startedAt: 0, lastWriteAt: 0, lastEntryAt, lastReply: "", replyRevision, activity }, page: { blocks: [...asked.pending, ...(said ? [cleaned(said, undefined, isId)] : [])], waits: asked.waits } }, agentNames[agent]).asks;
 }
 
 /** Whether a decision's words are only in its session's conversation. */
@@ -231,7 +243,7 @@ interface Message { from: "user" | "agent" | "another agent"; sender?: string; a
 /** A message as it came, for `wordsIn`. `unshown`: it has the words of a session that is not shown, so nothing of it may be said. */
 interface Came { from: Message["from"]; sender?: string; at: number; raw: string; unshown?: true }
 /** A block as a message, or nothing for what is none. */
-function messageOf(block: Block, agent: Agent, { sessions, rest, hides }: Visible): Came | undefined {
+function messageOf(block: Block, agent: Agent, { sessions, rest, hides, isShown }: Visible): Came | undefined {
   if (block.kind !== "user" && block.kind !== "agent") return;
   const message = (from: Message["from"], raw: string, more: Pick<Came, "sender" | "unshown"> = {}): Came | undefined => raw.trim() ? { from, ...(more.sender ? { sender: more.sender } : {}), ...(more.unshown ? { unshown: true } : {}), at: block.at, raw } : undefined;
   if (block.kind === "agent") return message("agent", block.text);
@@ -247,8 +259,10 @@ function messageOf(block: Block, agent: Agent, { sessions, rest, hides }: Visibl
     const shown = sessions.get(side);
     // Of one at rest nobody knows here which words its title is, or keeps back.
     if (!shown) return rest.has(side) ? "a session without its name" : "a session that is not shown";
-    // The line above an ID is often the writer's own, so it goes only with what is kept back in it.
-    const goes = above ? shown.back.some((words) => name.includes(words.slice(0, 32))) : (!shown.sent && shown.title === UNTITLED) || namesAnother(name, shown.sent, hides);
+    // The line above an ID is often the writer's own, so it goes only with what is kept back in it. Nobody knows each title that
+    // a session had which another one began that is not shown, so there any line goes but the name the user gave.
+    const { sender, named, title } = shown.came ?? {}, foreign = hides && sender !== undefined && !isShown(sender);
+    const goes = above ? (foreign && !(named && title && name.includes(title))) || shown.back.some((words) => name.includes(words.slice(0, 32))) : !shown.came || (!shown.came.sent && shown.title === UNTITLED) || namesAnother(shown.came, hides, isShown, name);
     return goes ? "a session without its name" : undefined;
   }), { sender });
 }
@@ -271,10 +285,13 @@ const inTime = (answer: Promise<WorkIn>, until: number): Promise<WorkIn> => {
   return Promise.race([answer.catch(() => none), new Promise<WorkIn>((done) => { timer = setTimeout(done, Math.max(0, until - performance.now()), none); })]).finally(() => clearTimeout(timer));
 };
 
-/** The title of a session that the graph does not draw, by the same rule as the graph's. `folder` is its name's last part. */
-function titleOf({ listed: { title, sent, folder } }: Words, { listed }: AtRest, hides: boolean) {
-  const kept = namesAnother(title, sent, hides) || (!listed && folder.endsWith(`/${title}`));
-  return (kept ? "" : oneLine(cleaned({ title }, () => true).title, 200)) || UNTITLED;
+/** What the title of a session that the graph does not draw is made from, and no more of it: the rest can hold its whole page. */
+type Called = Titled & Pick<Words["listed"], "folder">;
+const calledIn = ({ listed: { title, sent, sender, named, folder } }: Words): Called => ({ title, sent, sender, named, folder });
+/** That title, by the same rule as the graph's. `folder` is its name's last part. */
+function titleOf({ folder, ...of }: Called, { listed }: AtRest, { hides, isShown }: Visible) {
+  const { title } = of, kept = namesAnother(of, hides, isShown) || (!listed && folder.endsWith(`/${title}`));
+  return (kept ? "" : oneLine(cleaned(title, () => "line"), 200)) || UNTITLED;
 }
 
 /** One message of a search, with where it stands: `at` is the position its page was read from. */
@@ -476,7 +493,7 @@ export function createCodingHistory(source: Source): Reading {
     if (place) throw new NoAnswer(`${CHANGED} before.`);
 
     const stage = shown ? shown.session.stage : rest!.stage;
-    const answer = { madeAt: time(Date.now()), complete: true, missing: [...(now.unsure ? [now.unsure] : []), ...(lost ? ["Older messages could not be read."] : [])], sessionId: idOf(of), title: shown?.title ?? titleOf(opened, rest!, now.hides), project: (shown ?? rest!).project,
+    const answer = { madeAt: time(Date.now()), complete: true, missing: [...(now.unsure ? [now.unsure] : []), ...(lost ? ["Older messages could not be read."] : [])], sessionId: idOf(of), title: shown?.title ?? titleOf(calledIn(opened), rest!, now), project: (shown ?? rest!).project,
       state: shown ? stateOf(shown.session) : "at rest", ...(stage ? { stage } : {}), ...(git ? { git: gitOf(git) } : {}), messages: [] as Message[], earlier: undefined as string | undefined };
     let full = false;
     for (const { at, blocks } of pages) for (let index = blocks.length - 1; index >= 0 && !full; index--) {
@@ -521,7 +538,7 @@ export function createCodingHistory(source: Source): Reading {
       .map(([sessionId, { of, at }]) => ({ of, turn: at > started ? { later: true, at: 0, sessionId } : { later: false, at: Math.floor(at), sessionId } }))
       .filter(({ turn }) => !from || turnOrder(turn, from.turn) >= 0).sort((a, b) => turnOrder(a.turn, b.turn));
     type Match = { said: Said; before: string };
-    const found: { of: Conversation; opened: Words; best: Match & { fit: Fit }; newest: Match }[] = [];
+    const found: { of: Conversation; called: Called; best: Match & { fit: Fit }; newest: Match }[] = [];
     let searched = 0, unread = 0, stopped: { index: number; cursor: number } | undefined, unshown = false, lost = false;
     for (const [index, { of, turn }] of sought ? turns.entries() : []) {
       let at: number | null = from && !turnOrder(turn, from.turn) ? from.cursor : 0, opened: Words | undefined, best: (Match & { fit: Fit }) | undefined, newest: Match | undefined;
@@ -560,7 +577,7 @@ export function createCodingHistory(source: Source): Reading {
         take();
       } catch (error) { if (signal.aborted) throw error; opened = undefined; }
       if (opened) searched++; else { unread++; at = null; }
-      if (opened && best && newest) found.push({ of, opened, best, newest });
+      if (opened && best && newest) found.push({ of, called: calledIn(opened), best, newest });
       if (at !== null) { stopped = { index, cursor: at }; break; }
       if (index + 1 < turns.length && performance.now() > until) { stopped = { index: index + 1, cursor: 0 }; break; }
     }
@@ -568,7 +585,7 @@ export function createCodingHistory(source: Source): Reading {
     // Again after the last text was read. A match can rest on the words of a session that was hidden meanwhile, so then nothing of it is said.
     const before = now;
     now = await look();
-    if (now.hides !== before.hides || [...before.sessions.keys(), ...before.rest.keys()].some((side) => !now.sessions.has(side) && !now.rest.has(side))) throw new NoAnswer("What Coding shows changed while it searched. Search again.");
+    if (now.hides !== before.hides || [...[...before.sessions.values()].map(({ sessionId }) => sessionId), ...before.rest.keys()].some((sessionId) => !now.isShown(sessionId))) throw new NoAnswer("What Coding shows changed while it searched. Search again.");
     const next = stopped && tokenOf(started, turns[stopped.index]!.turn, stopped.cursor);
     const answer = { madeAt: time(Date.now()), complete: true, missing: now.missing.filter((what) => what === MAY_BE_HIDDEN || what === now.unsure), searched: { sessions: searched }, matches: [] as object[], next };
     if (!sought) answer.missing.push("The question has only small words, which are not looked for. Ask with the words themselves.");
@@ -582,10 +599,10 @@ export function createCodingHistory(source: Source): Reading {
       return { from: came.from, ...(came.sender ? { sender: came.sender } : {}), ...(when ? { at: when } : {}), excerpt: wellFormed(passageOf(words, sought!, EXCERPT)), before };
     };
     found.sort((a, b) => Number(b.best.fit.phrase) - Number(a.best.fit.phrase) || b.best.fit.share - a.best.fit.share || b.best.said.block.at - a.best.said.block.at);
-    for (const [index, { of, opened, best, newest }] of found.entries()) {
+    for (const [index, { of, called, best, newest }] of found.entries()) {
       const sessionId = idOf(of), shown = now.sessions.get(sessionId), rest = now.rest.get(sessionId), one = passage(best, of), last = newest.said === best.said ? undefined : passage(newest, of);
       if (!one) continue;
-      answer.matches.push({ sessionId, title: shown?.title ?? titleOf(opened, rest!, now.hides), project: (shown ?? rest!).project, ...one, ...(last ? { newest: last } : {}) });
+      answer.matches.push({ sessionId, title: shown?.title ?? titleOf(called, rest!, now), project: (shown ?? rest!).project, ...one, ...(last ? { newest: last } : {}) });
       if (size(answer) > ANSWER - 120) {
         answer.matches.pop();
         answer.missing.push(`${found.length - index} more sessions match. Ask with more words to find the right one.`);

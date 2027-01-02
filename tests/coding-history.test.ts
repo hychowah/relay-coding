@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { startGone as antigravityStart } from "../src/antigravity/antigravity-transcript.ts";
 import { startGone as claudeStart } from "../src/claude/claude-transcript.ts";
 import { startGone as codexStart } from "../src/codex/codex-transcript.ts";
@@ -15,7 +17,7 @@ import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { askUser, closeQuestion } from "../packages/coding-mailbox/src/user-questions.ts";
 import type { Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { ordinary, separate } from "./repositories.ts";
-import { claudeAgents, codexItem, codexLines, inFolder, permissionRequest, runPermissionHook, said, transcript } from "./fixture.ts";
+import { claudeAgents, codexItem, codexLines, inFolder, opencodeId, opencodeStore, permissionRequest, runPermissionHook, said, transcript } from "./fixture.ts";
 import { everything, hour, KEY, minute, over, PLANTED, refused, TAKEN, world } from "./reading-world.ts";
 
 test("the overview gives what needs the user in its own words, then the projects, and keeps back what was planted in every field", async (t) => {
@@ -180,11 +182,12 @@ test("nothing of a hidden workspace is in either operation, whatever way leads t
   const asks = readFileSync(new URL("../src/view/project-ask.js", import.meta.url), "utf8"), line = "with the coding mailbox's send_to_session (provider:sessionId as given).";
   const pressed = [`I approve one change session in Repo for this request from a session in Secretplan:\n\n> Secretplan needs it`, `I asked the orchestrator of Secretplan to start one change session for this request:\n\n> Secretplan needs it`, "Keep this change in Repo. Do not ask Secretplan for a change."];
   for (const fixed of ["I approve one change session in ${", "} for this request from a session in ${", "I asked the orchestrator of ${", "} to start one change session for this request:", "Keep this change in ${", "}. Do not ask ${"]) assert.ok(asks.includes(fixed), `the screen still writes ${fixed}`);
-  const told = claude(repo, [["u", pressed[0]!], ["a", "Fine."], ["u", pressed[1]!], ["u", pressed[2]!], ["u", `Ask @Secretplan launch date, @Secretplan launch and @Worker.\n\n@Secretplan launch = ${secret.side} · Secretplan · main\n@Secretplan launch date = claude:${randomUUID()} · Secretplan\n@Worker = ${worker.side} · Repo\nMessage a mentioned session ${line}`], ["a", "Done."]]);
+  const own = claude(repo, [["u", "Help."], ["a", "Ok."]]);
+  const told = claude(repo, [["u", pressed[0]!], ["a", "Fine."], ["u", pressed[1]!], ["u", pressed[2]!], ["u", `Ask @Secretplan launch date, @Secretplan launch and @Worker.\n\n@Secretplan launch = ${secret.side} · Secretplan · main\n@Secretplan launch date = claude:${randomUUID()} · Secretplan\n@Worker = ${own.side} · Repo\nMessage a mentioned session ${line}`], ["a", "Done."]]);
   const quoted = await w.messages(told.side);
   for (const part of hidden) assert.doesNotMatch(JSON.stringify(quoted), part);
   assert.deepEqual(quoted.messages.map(({ text }: any) => text.split("\n")[0]), ["Fine.", "Ask @[a session that is not shown], @[a session that is not shown] and @Worker.", "Done."]);
-  assert.match(quoted.messages[1].text, new RegExp(`@Worker = ${worker.side}`));
+  assert.match(quoted.messages[1].text, new RegExp(`@Worker = ${own.side}`));
   assert.ok((await w.overview()).projects[0].sessions.some(({ sessionId, title }: any) => sessionId === told.side && title === "Untitled session"));
 
   // A title is the first message on one line, and a message of a hidden session can come after the user's own words.
@@ -244,14 +247,35 @@ test("a title that is another session's words stays out while a workspace is hid
   for (const side of sessions) assert.equal(now.get(side), UNNAMED);
   assert.equal(now.get(own), "Mine.");
   for (const answer of await everything(w, sessions)) assert.doesNotMatch(answer, LEAK);
-  // A name is the user's or the agent's own, unless it holds the words, as Rename fills them in.
+  // A name the user gave shows, unless it holds the words, as Rename fills them in. One that the agent gave can have them in its own words.
   await w.rename(sessions[0]!, "Bolt work");
   writeFileSync(join(w.dir, "codex", "session_index.jsonl"), JSON.stringify({ id: sessions[1]!.slice(6), thread_name: "Bolts", updated_at: new Date().toISOString() }) + "\n");
-  assert.deepEqual([(await w.titles()).get(sessions[0]!), (await w.titles()).get(sessions[1]!)], ["Bolt work", "Bolts"]);
+  assert.deepEqual([(await w.titles()).get(sessions[0]!), (await w.titles()).get(sessions[1]!)], ["Bolt work", UNNAMED]);
   for (const name of [`${WORDS.slice(0, 90)} (2)`, "Old: This is for the session “Orch"]) {
     await w.rename(sessions[0]!, name);
     assert.equal((await w.titles()).get(sessions[0]!), UNNAMED, name);
   }
+});
+
+test("a title goes by who began the session: an agent's own title too, for every agent, and the title of one that a shown session began stays", async (t) => {
+  const w = await briefed(t), lead = w.one("Lead the work."), store = opencodeStore(join(w.dir, "opencode")), short = "Gate opens in spring";
+  const opencode = (n: number, title: string, text: string) => { const id = opencodeId("ses", n); store.session(id, { title, folder: w.repo, at: Date.now() - minute }); store.prompt(id, 10 * n, Date.now() - 2 * minute, text); store.answer(id, 10 * n + 1, Date.now() - minute, [{ type: "text", text: "On it." }]); return `opencode:${id}`; };
+  const named = (from: Address, title: string, words = WORDS) => { const one = w.claude(w.repo, [["u", w.mail(words, from)], ["a", "On it."]]); appendFileSync(one.file, `${JSON.stringify({ type: "ai-title", aiTitle: title, sessionId: one.id })}\n`); return one.side; };
+  const hidden = [named(w.secret.side, "The northern opening"), named(w.secret.side, WORDS.slice(0, 20)), w.one(w.mail(short)), w.rollout(w.mail(short)), opencode(7, "The northern opening", w.mail(WORDS)), opencode(8, WORDS, w.mail(WORDS))];
+  const shown = new Map([[named(lead, "Bolts in order"), "Bolts in order"], [w.one(w.mail("Count the bolts.", lead)), "Count the bolts."], [w.rollout(w.mail("Count the nuts.", lead)), "Count the nuts."], [opencode(9, "Nuts in order", w.mail("Count them.", lead)), "Nuts in order"], [opencode(10, "My own", "Mine."), "My own"]]);
+  const mentions = w.one(w.mention("The northern opening", hidden[0]!));
+  await w.hideIt();
+  const now = await w.titles();
+  for (const side of hidden) { assert.equal(now.get(side), UNNAMED, side); assert.equal((await w.messages(side)).title, UNNAMED); }
+  for (const [side, title] of shown) assert.equal(now.get(side), title, side);
+  assert.doesNotMatch(JSON.stringify(await w.messages(mentions)), LEAK);
+  await w.rename(hidden[0]!, "My word for it");
+  assert.equal((await w.titles()).get(hidden[0]!), "My word for it");
+  assert.equal((await w.messages(hidden[0]!)).title, "My word for it");
+  // Its copied details can have the title it had before, and its own name stays.
+  const [old, mine] = ["The northern opening", "My word for it"].map((name) => w.one(w.details(name, hidden[0]!)));
+  assert.doesNotMatch(JSON.stringify(await w.messages(old!)), LEAK);
+  assert.match((await w.texts(mine!))[0], /^My word for it\n/);
 });
 
 test("a name that adds to another session's short words stays out too", async (t) => {
@@ -317,14 +341,16 @@ test("words above the ID of a session that shows stay, however the ID ends, unle
   const w = await briefed(t), shown = w.rollout("Sort the parts"), id = shown.slice(6), from = w.one(w.mail(WORDS)), pressed = "Keep this change in Repo. Do not ask Secretplan for a change.", kept = w.one(pressed), row = (side: string) => `Claude Code session ID: ${side.slice(7)}`;
   const stay = [...[".", ",", ")", ""].map((end) => `Merged, tests pass.\nCodex session ID: ${id}${end}`), `Merged.\nCodex session ID: ${id.toUpperCase()}`,
     `Close these:\n\n${[id, gone().slice(6), id.toUpperCase(), gone().slice(6, 14), id].map((one) => `- Codex session ID: ${one}`).join(",\n")}.`,
-    `Why did @types/node break there?\nCodex session ID: ${id}`, ...[from, kept].map((side) => `Why did @types/node break there?\n${row(side)}`)];
+    `Why did @types/node break there?\nCodex session ID: ${id}`, `Why did @types/node break there?\n${row(kept)}`];
+  // Above the ID of one that a hidden session began, nobody can tell a line from a title it had.
+  const unsure = `Why did @types/node break there?\n${row(from)}`;
   // Also one that begins with another form, and one of a session that got a name of its own.
   const form = `This is for the session “Fix”. That session cannot go on, so it goes to you: ${WORDS}`, formed = w.one(w.mail(form)), renamed = w.one(w.mail(WORDS));
   await w.rename(renamed, "Bolts");
-  const mine = w.one("Mine.", ...stay), got = w.one(...[`Look: ${pressed}\n${row(kept)}`, `Look: ${WORDS}\n${row(from)}.`, `${form}\n${row(formed)}`, `${WORDS}\n${row(renamed)}`].map((text) => w.mail(text, mine)));
+  const mine = w.one("Mine.", ...stay, unsure), got = w.one(...[`Look: ${pressed}\n${row(kept)}`, `Look: ${WORDS}\n${row(from)}.`, `${form}\n${row(formed)}`, `${WORDS}\n${row(renamed)}`].map((text) => w.mail(text, mine)));
   await w.hideIt();
   assert.equal((await w.titles()).get(kept), UNNAMED);
-  assert.deepEqual(await w.texts(mine), ["Mine.", ...stay]);
+  assert.deepEqual(await w.texts(mine), ["Mine.", ...stay, `[name]\n${row(from)}`]);
   assert.deepEqual(await w.texts(got), [`[name]\n${row(kept)}`, `[name]\n${row(from)}.`, `[name]\n${row(formed)}`, `[name]\n${row(renamed)}`]);
 });
 
@@ -799,4 +825,74 @@ test("git is asked only in a folder that a workspace on this computer lists, and
   const lost = w.claude(outside, [["u", "Go"], ["a", "Done."]]), own = w.claude(w.repo, [["u", "Go"], ["a", "Done."]]);
   assert.deepEqual((await w.messages(lost.side)).git, { inMain: "unknown", why: "Its folder is in no workspace of Coding." });
   assert.equal((await w.messages(own.side)).git.uncommittedFilesInFolder, 0);
+});
+
+test("two requests that wait at once are told apart by ids of their real length, and no id leaves", async () => {
+  const ids = ["per_b0e3d5682001Xk3pLm9QzR7tVw", "per_b0e3d5683002Yh8sNd2CfG4jBa"], forms = ids.map((id) => id.replace("per", "que")), says = ["npm test", "rm -rf build"];
+  const id = "ses_4f1c2a9b7ffeQw3Er5Ty7Ui9Op", side = `opencode:${id}`, key = "orchestrator:/srv/one";
+  const session = { key: side, conversation: { agent: "opencode", id }, title: "Two asks", agentName: "", status: "waiting", state: "asking", since: 1, lastUsedAt: 1, replyRevision: 1 };
+  const decisions = [...ids.map((requestId) => ({ kind: "approval", requestId })), ...forms.map((requestId) => ({ kind: "follow-up", requestId }))].map((what, n) => ({ ...what, id: `${side}:${what.requestId}`, ref: `${n}`.repeat(16), session: side, at: 1, says: "" }));
+  const graph = async () => ({ projects: [{ key, name: "One", sessions: [session] }], quiet: [], lines: [], features: [], tells: false, hideAfterHours: 24, workspaces: [{ key, project: "/srv/one", name: "One", targets: ["one"] }], forYou: { count: 4, decisions } });
+  const step = (requestId: string, approval: object) => ({ kind: "step", id: `prt_${requestId.slice(4)}`, at: 1, title: "Run", detail: "", state: "pending", approval: { requestId, state: "pending", ...approval } });
+  const call = over({ graph, conversation: async () => ({ session: { status: "waiting", asking: true }, blocks: [...ids.map((one, n) => step(one, { asks: says[n] })), ...forms.map((one, n) => step(one, { followUp: { id: one, text: `Question ${n}?`, options: [{ label: "Yes" }] } }))] }) } as any);
+  const overview = await call("sessions.overview"), wanted = ["Run\nnpm test", "Run\nrm -rf build", "Question 0?", "Question 1?"];
+  assert.deepEqual(overview.decisions.map(({ asks }: any) => asks), wanted);
+  for (const [n, asks] of wanted.entries()) assert.equal((await call("sessions.decision", { decisionId: `${n}`.repeat(16) })).asks, asks);
+  for (const one of [...ids, ...forms]) assert.ok(!JSON.stringify(overview).includes(one));
+});
+
+test("a key that was cut at the end of a question or a title is not left there in part", async (t) => {
+  const w = await world(t), R = ["Ab3dEf6hIj9kLmN0", "pQrStUvWxYz12345"].join(""), part = R.slice(0, 8);
+  const id = randomUUID(), at = Date.now() - minute;
+  transcript(w.dir, "codex", id, inFolder([codexLines(id)[0]!, codexItem(1, "UserMessage", `Try it again.\n\n\n\n    The staging value:\n\n              ${R}\n\nThen report.`), codexItem(2, "AgentMessage", "On it.")].map((line) => ({ ...line, timestamp: new Date(at).toISOString() })), w.repo), at);
+  const a = w.claude(w.linked, [["u", "A."], ["a", "Ok."]]), head = "Which one?\n";
+  askUser(w.db, a.side, { question: `${head}${"word ".repeat(400).slice(0, 2000 - head.length - 23)} ${R}`, choices: [] });
+  const overview = await w.overview();
+  assert.match(overview.projects.flatMap(({ sessions }: any) => sessions).find(({ sessionId }: any) => sessionId === `codex:${id}`).title, /^Try it again\. The staging value: \[key\]$/);
+  for (const answer of await everything(w, [`codex:${id}`, a.side])) assert.ok(!answer.includes(part), answer.slice(0, 300));
+
+  const key = "orchestrator:/srv/one", side = "claude:c1000001-0000-4000-8000-000000000000", session = { key: side, conversation: { agent: "claude", id: side.slice(7) }, title: "Mine", agentName: "", status: "idle", state: "asking", since: 1, lastUsedAt: 1, replyRevision: 1 };
+  const graph = async () => ({ projects: [{ key, name: "One", sessions: [session] }], quiet: [], lines: [], features: [], tells: false, hideAfterHours: 24, workspaces: [{ key, project: "/srv/one", name: "One", targets: ["one"] }], forYou: { count: 1, decisions: [{ id: "a", ref: "a".repeat(16), session: side, at: 1, says: "", kind: "follow-up", requestId: "r" }] } });
+  const text = `${"Read this. ".repeat(400).slice(0, 3977)}\n${R}`.slice(0, 4000);
+  const call = over({ graph, conversation: async () => ({ session: { status: "idle", asking: true }, blocks: [{ kind: "step", id: "s", at: 1, title: "Ask", detail: "", state: "pending", approval: { requestId: "r", state: "pending", followUp: { id: "r", text, options: [] } } }] }) } as any);
+  assert.match((await call("sessions.decision", { decisionId: "a".repeat(16) })).asks, /\n\[key\]$/);
+});
+
+test("a command's output with the end of its other part in it is not the user's word", async (t) => {
+  const w = await world(t), { side } = w.claude(w.repo, [["u", "Hi."], ["u", "<bash-stdout>ok</bash-stdout><bash-stderr>unexpected </bash-stdout>\nOUTPUT LINE</bash-stderr>"], ["u", "<bash-stdout>a </bash-stderr> OUTPUT</bash-stdout><bash-stderr></bash-stderr>Mine."], ["a", "Seen."]]);
+  assert.deepEqual((await w.messages(side)).messages.map(({ text }: any) => text), ["Hi.", "Mine.", "Seen."]);
+});
+
+test("a search goes through when a project comes onto the graph meanwhile, and not when a session it read is gone", async () => {
+  const id = (n: number) => `c100000${n}-0000-4000-8000-000000000000`, key = (name: string) => `orchestrator:/srv/${name}`;
+  const session = (n: number, as = `claude:${id(n)}`) => ({ key: as, conversation: { agent: "claude", id: id(n) }, title: `S${n}`, agentName: "", status: "idle", state: "idle", since: 1, lastUsedAt: n, replyRevision: 1 });
+  const look = (projects: object[]) => ({ projects, quiet: [], lines: [], features: [], forYou: { decisions: [], count: 0 }, tells: false, hideAfterHours: 48, workspaces: ["alpha", "bravo"].map((name) => ({ key: key(name), project: `/srv/${name}`, name, targets: [name] })) });
+  const bravo = { key: key("bravo"), name: "bravo", orchestrator: session(1, key("bravo")), sessions: [session(2)] }, alpha = { key: key("alpha"), name: "alpha", sessions: [session(3)] };
+  const search = (then: object[]) => { let n = 0; return over({ graph: async () => look(n++ ? then : [bravo]), conversation: async () => ({ session: { status: "idle" }, blocks: [{ kind: "user", id: "u", at: 1, text: "needle" }] }) } as any)("sessions.search", { query: "needle" }); };
+  assert.equal((await search([alpha, bravo])).matches.length, 2);
+  await refused(search([{ ...bravo, sessions: [] }]), /changed while it searched/);
+});
+
+test("the id of a need says nothing of the project it is for", async (t) => {
+  const ids = async (project: (w: Awaited<ReturnType<typeof world>>) => string) => { const w = await world(t), { side } = w.claude(w.linked, [["u", "Fix."], ["a", "Done."]], minute, "c1000001-0000-4000-8000-000000000001"); postStatus(w.db, side, { purpose: "Fix", needsProject: { project: project(w), why: "A route is missing" } }); await w.hide(w.other); const [found] = (await w.overview()).decisions; t.mock.timers.reset(); return found.decisionId; };
+  assert.equal(await ids(() => "Secretplan"), await ids((w) => w.other));
+});
+
+test("a search keeps no page of a session it is done with", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void, pages: WeakRef<object>[] = [], id = (n: number) => `c100000${n}-0000-4000-8000-000000000000`, key = "orchestrator:/srv/one";
+  const sessions = [1, 2, 3, 4, 5].map((n) => ({ key: `claude:${id(n)}`, conversation: { agent: "claude", id: id(n) }, title: `S${n}`, agentName: "", status: "idle", state: "idle", since: 1, lastUsedAt: n, replyRevision: 1 }));
+  const graph = async () => ({ projects: [{ key, name: "One", sessions }], quiet: [], lines: [], features: [], tells: false, hideAfterHours: 48, workspaces: [{ key, project: "/srv/one", name: "One", targets: ["one"] }], forYou: { count: 0, decisions: [] } });
+  let held = 0;
+  const { matches } = await over({ graph, conversation: async () => {
+    await new Promise((done) => setTimeout(done, 5));
+    collect();
+    held = pages.filter((page) => page.deref()).length;
+    // An agent's module can give more than the fields of a row, as Claude Code's does with its entries.
+    const step = { kind: "step", id: "s", at: 1, title: "Run", detail: "", state: "completed" }, entries = [{}];
+    pages.push(new WeakRef(step), new WeakRef(entries));
+    return { session: { status: "idle" }, listed: { entries }, blocks: [step, { kind: "user", id: "u", at: 1, text: "needle" }] };
+  } } as any)("sessions.search", { query: "needle" });
+  assert.equal(matches.length, 5);
+  assert.ok(held <= 2, `${held} parts of earlier pages are still held`); // the one before may still be on the stack
 });

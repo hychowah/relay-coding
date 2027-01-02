@@ -1,7 +1,7 @@
 // What git shows of a branch's work, over real repositories in temporary folders.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -159,4 +159,61 @@ test("git is asked only where a workspace on this computer has the folder, and a
   assert.deepEqual(roots, [], "nothing was asked for these");
   assert.deepEqual(await ask({}, async () => undefined), ["Its folder is not where the workspace has it.", undefined]);
   assert.deepEqual([(await ask({}))[1], (await ask({}, rootOf, [`${r.side}/far`]))[1], (await ask({}, rootOf, [`${r.side}-other`]))[1]], [0, undefined, 0]);
+});
+
+test("work that main took out again is found in all of the branch's commits: those a rebase made, and more than twenty", async (t) => {
+  const AGAIN = ["unknown", "Its commits are in the main branch, but a file there is again as it was before them."];
+  for (const merge of ["--ff-only", "--no-ff"]) {
+    const r = repository(t);
+    r.commit(r.side, "b.txt", "two\n");
+    r.commit(r.side, "c.txt", "new\n");
+    r.commit(r.repo, "a.txt", "two\n");
+    r.own("rebase", "-q", "main");
+    r.git("merge", "-q", merge, ...(merge === "--no-ff" ? ["-m", "Merge"] : []), "side");
+    assert.equal(await r.in(), "yes", merge);
+    r.git("revert", "--no-edit", r.own("rev-parse", "side~1"));
+    assert.deepEqual(await r.in(), AGAIN, merge);
+  }
+  const r = repository(t);
+  r.commit(r.side, "b.txt", "two\n");
+  for (let n = 0; n < 20; n++) r.commit(r.side, `f${n}.txt`, "x\n");
+  r.git("merge", "-q", "--no-ff", "-m", "Merge", "side");
+  assert.equal(await r.in(), "yes");
+  r.git("revert", "--no-edit", r.own("rev-parse", "side~20"));
+  assert.deepEqual(await r.in(), AGAIN);
+});
+
+test("a repository inside the folder is not one of its files", async (t) => {
+  const r = repository(t);
+  r.git("worktree", "add", "-q", "-b", "inner", join(r.side, "inner"));
+  writeFileSync(join(r.side, "new.txt"), "new\n");
+  assert.equal((await workIn(r.side)).uncommittedFiles, 1);
+});
+
+test("a log too long to read whole proves nothing", async (t) => {
+  const r = repository(t);
+  r.commit(r.side, "b.txt", "two\n");
+  r.git("merge", "-q", "--ff-only", "side");
+  assert.equal(await r.in(), "yes");
+  const log = join(r.repo, ".git", "logs", "refs", "heads", "side"), last = readFileSync(log, "utf8").trimEnd().split("\n").at(-1)!;
+  appendFileSync(log, `${last}\n`.repeat(500));
+  assert.equal((await r.in())[0], "unknown");
+});
+
+test("a rebase counts as the branch's own also when its newest commit was written anew, and when a pull did it", async (t) => {
+  for (const how of ["amend", "squash", "pull"]) {
+    const r = repository(t);
+    r.commit(r.side, "b.txt", "two\n");
+    r.commit(r.side, "c.txt", "new\n");
+    r.commit(r.repo, "a.txt", "two\n");
+    if (how === "pull") { r.own("pull", "-q", "--rebase", r.repo, "main"); r.commit(r.side, "d.txt", "new\n"); }
+    else r.own("rebase", "-q", "main");
+    const first = r.own("rev-parse", how === "pull" ? "side~2" : "side~1");
+    if (how === "amend") r.own("commit", "-q", "--amend", "-m", "Again");
+    if (how === "squash") { r.commit(r.side, "c.txt", "newer\n"); r.own("-c", "sequence.editor=sed -i 2s/pick/fixup/", "rebase", "-q", "-i", "HEAD~2"); }
+    r.git("merge", "-q", "--ff-only", "side");
+    assert.equal(await r.in(), "yes", how);
+    r.git("revert", "--no-edit", first);
+    assert.equal(await r.in().then((said) => said[0]), "unknown", how);
+  }
 });

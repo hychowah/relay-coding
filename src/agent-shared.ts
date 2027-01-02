@@ -110,11 +110,14 @@ const quotesName = (text: string) => text.search(MENTION) >= 0 || text.search(CA
 /** What a prompt calls a conversation that has no name of its own: its words as `cut` bounds them, without the form by which
     another sender names itself. `sent` is that title again when another session wrote a part of the prompt or it quotes a session's name,
     because the title does not say so: such words can be of a hidden workspace, and coding-history.ts keeps them back by it. It
-    must stay beside the title, also once the conversation has a name (`Listed`). Empty for a message without words. */
-export function promptTitle(prompt: string, cut = (words: string) => oneLine(words, 200).trimEnd()): { title: string; sent?: string } {
-  const title = cut((sessionMessage(prompt) ?? peerMessage(prompt) ?? scriptMessage(prompt))?.body ?? prompt);
-  return { title, ...(title && (sessionMessagesIn(prompt) || quotesName(prompt)) ? { sent: title } : {}) };
+    must stay beside the title, also once the conversation has a name (`Listed`). `sender`: the session, as `<agent>:<id>`, when the
+    whole prompt is its one message and quotes no name, or UNKNOWN_SENDER when a session's message is in it in any other way. Empty for a message without words. */
+export function promptTitle(prompt: string, cut = (words: string) => oneLine(words, 200).trimEnd()): { title: string; sent?: string; sender?: string } {
+  const message = sessionMessage(prompt), title = cut((message ?? peerMessage(prompt) ?? scriptMessage(prompt))?.body ?? prompt), forms = sessionMessagesIn(prompt), quotes = quotesName(prompt);
+  return { title, ...(title && (forms || quotes) ? { sent: title } : {}), ...(forms ? { sender: message && forms === 1 && !message.more && !quotes ? message.from : UNKNOWN_SENDER } : {}) };
 }
+/** As a `sender`: a session's message, and nobody can say of which session alone. */
+export const UNKNOWN_SENDER = "unknown";
 /** How many messages of other sessions begin in a text, sent through the mailbox or by Claude Code itself: also after other
     words, as when several prompts came as one, and quoted. In a title (`oneLine`), which is such a text on one line, they can begin
     anywhere. */

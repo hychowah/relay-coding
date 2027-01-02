@@ -103,7 +103,11 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
   const blocking = blockers(graph.projects), isLost = (kind: What["kind"], session: Side) => { const instead = insteadIn(graph.projects, { kind, session }); return !!instead && !instead.to; };
   const found: Decision[] = [];
   const conversations = new Map([...graph.projects, ...graph.quiet].flatMap(({ key, orchestrator }) => orchestrator ? [[key, `${orchestrator.conversation.agent}:${orchestrator.conversation.id}`] as const] : []));
-  const refOf = ({ id, session }: Pick<Decision, "id" | "session">) => createHash("sha256").update(id.startsWith(`${session}:`) ? `${conversations.get(session) ?? session.replace(/^orchestrator:[^]*/, "orchestrator")}${id.slice(session.length)}` : id).digest("hex").slice(0, 16);
+  const sideIn = (session: Side) => conversations.get(session) ?? session.replace(/^orchestrator:[^]*/, "orchestrator");
+  const refOf = ({ id, session, ...of }: Pick<Decision, "id" | "session"> & What) => createHash("sha256")
+    // The id of a need of another project is made with that project's name or folder, and the project can be a hidden one.
+    .update(of.kind === "project" ? JSON.stringify([sideIn(session), of.ask.why, of.ask.rev, waiting.filter((one) => one.kind === "project" && one.session === session && one.ask.why === of.ask.why).findIndex((one) => one.kind === "project" && one.ask.id === of.ask.id)])
+      : id.startsWith(`${session}:`) ? `${sideIn(session)}${id.slice(session.length)}` : id).digest("hex").slice(0, 16);
   const add = (decision: Omit<Decision, "ref"> & What) => {
     const standing = stands(decision.id), instead = insteadIn(graph.projects, decision);
     // A mailbox question says how it stands itself (session-graph.ts).

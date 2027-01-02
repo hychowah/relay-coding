@@ -8,12 +8,12 @@ import { cleaned } from "../src/coding-text.ts";
 const k = (...parts: string[]) => parts.join("");
 
 /** Each text with what of it must be gone, and what must stay. */
-function check(rows: [text: string, gone: string[], stays?: string[]][], isCut?: () => boolean) {
+function check(rows: [text: string, gone: string[], stays?: string[]][], cameAs?: () => "line" | "cut") {
   for (const [text, gone, stays = []] of rows) {
-    const answer = cleaned(text, isCut);
+    const answer = cleaned(text, cameAs);
     for (const part of gone) assert.ok(!answer.toLowerCase().includes(part.toLowerCase()), `${JSON.stringify(text)} still has ${part}: ${JSON.stringify(answer)}`);
     for (const part of stays) assert.ok(answer.includes(part), `${JSON.stringify(text)} lost ${part}: ${JSON.stringify(answer)}`);
-    assert.equal(cleaned(answer, isCut), answer, `cleaning ${JSON.stringify(text)} twice changes it`);
+    assert.equal(cleaned(answer, cameAs), answer, `cleaning ${JSON.stringify(text)} twice changes it`);
   }
 }
 
@@ -167,9 +167,25 @@ test("more secrets with a name, options of commands, and keys by their beginning
   ]);
 });
 
+test("a secret goes with words between its name and its value, set in a shell, and whole with base64's marks", () => {
+  const key = k("Ab3dEf6hIj9kLmN0", "+/", "Ab3dEf6hIj9kLm", "="), hex = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+  check([
+    ...["DB password (staging): hunter2", "**Password** (admin): `hunter2`", "password for staging: hunter2", "password for the staging database = hunter2", "AWS Secret Access Key [None]: hunter2",
+      "set -x API_KEY hunter2", "set -gx OPENAI_API_KEY 'hunter2'", "setx API_TOKEN hunter2", "curl -ubob:hunter2 https://example.com", "curl -s -ubob:hunter2 https://example.com"].map((text): [string, string[]] => [text, ["hunter2"]]),
+    ...[`value ${key} end`, `VALUE=${key}`, `"${key}"`, `sha512-${key}`, k("qQv0w225822YCw5eRc6TjJxi", "/y1fEuPXYFrFbbwjups=")].map((text): [string, string[]] => [text, ["Ab3dEf", "Ij9k", "y1fEu", "="].filter((part) => part !== "=" || !text.startsWith("VALUE"))]),
+    [`key: ${hex}`, [hex]], [`api key ${hex}`, [hex]], [k("ls", "v2_pt_", hex, "_9f8e7d6c5b"), [hex]],
+    ...["src/components/Button2/Index3PageForTwo4Users", "feature/AB12-Fix3Login/Part2OfThe4Changes", "yes/no/maybe+perhaps/orSomethingElse=", "packages/Web2App/src/Main3View/Row4Cell", "Set the API key in the form", "set -e; npm test", "The password for staging is in the vault",
+      "md5 9f8e7d6c5b4a39281706f5e4d3c2b1a0", "run tests (unit): all pass",
+      "if 'password' in data:\n    save(data)", "if 'token' in config:\n    shutil.rmtree(config.root)", "if token in seen: continue", "getToken(id: string): Promise<string>", "verifyToken(req, res): void", "token[i] = next;", "hashPassword(input) === stored",
+      "Unexpected token in config.json:12:5", "Unexpected token at line 5: expected a semicolon", "the token [12]: next", "Unexpected token (12:4): missing brace", "UI/V2/Tab3View/Row4CellView.cs"].map((text): [string, string[], string[]] => [text, [], [text]]),
+  ]);
+});
+
 test("a path in a file's link, with backslashes and as Claude Code names it, and an address in any company", () => check([
   ["file:///home/robin/app/(group)/x.tsx cd ~\\robin $env:HOME\\robin .claude/projects/-data-robin-x/a.jsonl https://example.com/open/%2Fhome%2Frobin%2Facme https://example.com/x%2Fhome%2Frobin", ["robin", "group"], ["https://example.com/open/"]],
   ["_10.9.8.7_ _nas.local_ addr:fd7a:115c::5 ip-10-0-0-5 büro.local", ["10.9", "nas", "fd7a", "10-0", "büro"]],
+  ["fix-box.tail1a2b.ts.net-timeout and fix-nas.local-backup, but localhost-only and config.local.json", ["tail1a2b", "fix-nas"], ["-timeout", "-backup", "localhost-only and config.local.json"]],
+  ["docker-compose.local-dev.yml src/server.internal-routes.ts config.local-example.json", [], ["docker-compose.local-dev.yml src/server.internal-routes.ts config.local-example.json"]],
   ["version 10.0.0 in ./home/x and 192.168.1.x", [], ["version 10.0.0 in ./home/x and 192.168.1.x"]],
 ]));
 
@@ -178,9 +194,18 @@ test("an ordinary sentence keeps its words", () => check(["The cookie = session 
 
 test("in a text that was cut, what is left of a key or an address at its end goes too", () => check([
   [k("the key sk", "-pro"), ["sk-pro"]], [k("the key gh", "p_Ab3…"), ["Ab3"]], [k("key AK", "IAAB"), ["AB"]],
-  ["open 192.168.4", ["192.168"]], ["open http://192.168", ["192.168"]], ["open 10.1.2.", ["10.1"]], ["at box.tail1a2b.ts.n", ["tail1a2b"]], ["at fd7a:115c", ["115c"]], ["password=hun", ["hun"]],
+  ["open 192.168.4", ["192.168"]], ["open http://192.168", ["192.168"]], ["open 10.1.2.", ["10.1"]], ["at box.tail1a2b.ts.n", ["tail1a2b"]], ["at box-x.ta", ["box"]], ["open https://box-x.tail1", ["box"]], [k("eyJhbGciOiJIUzI1NiIsInR5", ".eyJzdWIiOiIxMjM0NTY3ODkw.", "Ab3dEf6hIj9k"), ["Ab3dEf"]], ["at fd7a:115c", ["115c"]], ["password=hun", ["hun"]],
   ["open http://nas.loc", ["nas"]],
-], () => true));
+], () => "line"));
+
+test("what is left of a random key at a cut end goes in a short text and over several lines too, and a name with a number stays", () => {
+  const R = k("Ab3dEf6h", "Ij9kLmN0p", "QrStUv");
+  check([[`The value: ${R}`, [R]], [`Which one?\nThis?\n${R}`, [R]], [`x ${k("Ab3dEf6h", "+/Ij9kLm")}`, ["Ab3dEf6h", "Ij9kLm"]], [`see docs/${R}`, [R], ["see docs/"]],
+    ...["Support iPhone15Pro", "Move to ES2022Modules", "Fix Button2/Index3Page", "Fix PROJ-1234-login-redirect", "Merge Phase2-sidebar-refresh", "Fix A11y-I18n", "Update S3-EC2-sync", "Use Postgres16-with-pgvector", "Release2026Notes", "Web3-Frontend-Monorepo", "Call createSession2ForUsers"].map((text): [string, string[], string[]] => [text, [], [text]])], () => "cut");
+  // Only what was made one line lost the line ends that end a form.
+  const piped = "cat x | grep password | sort -u";
+  assert.equal(cleaned(piped, () => "cut"), piped);
+});
 
 test("every text in a value is cleaned, its other parts are as they were, and control characters go", () => {
   const value = { a: ["/home/robin/x", { b: { c: "10.1.2.3" } }], n: 5, yes: true, none: null, id: "claude:c1000001-0000-4000-8000-000000000001", "new field": "~/x/y" };

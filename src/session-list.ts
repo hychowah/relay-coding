@@ -5,9 +5,9 @@ import type { ConversationNames, ConversationPins, SessionCleanup } from "./stor
 
 const LISTED_SESSIONS = 30;
 const lastName = (path: string) => path.split("/").filter(Boolean).at(-1)?.slice(0, 200) ?? "";
-/** A conversation with its activity and this app's name and pin; `running` is its agent's answer: its row shows as active. */
-type Row = SessionActivity & Pick<Listed, "id" | "folder" | "lastWriteAt" | "replyRevision">
-  & { agent: Agent; running: boolean; title: string; sent?: string; pinned: boolean };
+/** A conversation with its activity and this app's name (`named`: the user gave it here) and pin; `running` is its agent's answer: its row shows as active. */
+type Row = SessionActivity & Pick<Listed, "id" | "sent" | "sender" | "named" | "folder" | "lastWriteAt" | "replyRevision">
+  & { agent: Agent; running: boolean; title: string; pinned: boolean };
 // `onDevice` marks a conversation in a folder on another device, which the coding mailbox cannot reach.
 export const listed = ({ agent, id, title, folder, running, lastWriteAt, status, asking, asked, held, pinned, replyRevision }: Row) => ({
     conversation: { agent, id }, title, folder: lastName(folder), agentName: agentNames[agent], active: running, lastUsedAt: lastWriteAt, status,
@@ -71,8 +71,8 @@ export interface OlderConversation extends Conversation { lastWriteAt: number; c
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement) {
-  const rowOf = (agent: Agent, { id, title, sent, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked, held } }: Listed): Row =>
-    ({ agent, id, title: names.get(agent, id) ?? title, ...(sent ? { sent } : {}), folder, running, lastWriteAt, replyRevision, status, asking, asked, ...(held ? { held } : {}), pinned: pins.has(agent, id) });
+  const rowOf = (agent: Agent, { id, title, sent, sender, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked, held } }: Listed): Row =>
+    ({ agent, id, title: names.get(agent, id) ?? title, ...(sent ? { sent } : {}), ...(sender ? { sender } : {}), ...(names.get(agent, id) ? { named: true as const } : {}), folder, running, lastWriteAt, replyRevision, status, asking, asked, ...(held ? { held } : {}), pinned: pins.has(agent, id) });
   const candidates = (quiet: boolean) => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
     .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates(quiet) })));
   // Listings that overlap share one gathering, the costly part of each, and a quiet one only with its like.

@@ -62,7 +62,7 @@ function activityOf(summary: agy.Summary, file: TranscriptFile, live: Antigravit
 // Its row: agy's title, else its preview, else its first prompt, bounded as every agent's title is. A preview begins as that
 // prompt does, so where that is not all the user's own, the prompt's words go before the preview too, and where
 // it could not be read nobody can say whose words the preview has.
-function titled({ title, isPreview }: agy.Summary, prompt: string): Pick<Listed, "title" | "sent"> {
+function titled({ title, isPreview }: agy.Summary, prompt: string): Pick<Listed, "title" | "sent" | "sender"> {
   const first = promptTitle(prompt), own = isPreview && (!prompt || first.sent || namesSender(prompt)) ? "" : title;
   return { ...first, title: oneLine(own || first.title || "Antigravity conversation", 200) };
 }

@@ -30,6 +30,7 @@ interface Conversation {
   id: string;
   title: string;
   sent?: string;
+  sender?: string;
   folder: string;
   startedAt: number; // ms, or zero
   lastWriteAt: number; // ms
@@ -62,10 +63,10 @@ async function describe(file: TranscriptFile, name: string | undefined) {
 const codexRuns = (file: TranscriptFile, turn?: codexTranscript.Turn) =>
   Date.now() - file.mtime < (turn === "working" ? CODEX_TURN : CODEX_RECENT);
 
-function conversation(file: TranscriptFile, about: { folder: string; title: string; sent?: string; startedAt: number }, reply: LatestReply, turn?: codexTranscript.Turn,
+function conversation(file: TranscriptFile, about: { folder: string; title: string; sent?: string; sender?: string; startedAt: number }, reply: LatestReply, turn?: codexTranscript.Turn,
   followUps?: string[]): Conversation {
   const runs = codexRuns(file, turn);
-  return { id: file.id, title: about.title, ...(about.sent ? { sent: about.sent } : {}), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
+  return { id: file.id, title: about.title, ...(about.sent ? { sent: about.sent } : {}), ...(about.sender ? { sender: about.sender } : {}), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
     running: runs, atRest: turn === "idle", busy: runs && turn === "working", asking: typeof turn === "object",
     ...(typeof turn === "object" ? { question: turn.question } : {}), ...(followUps?.length ? { followUps } : {}) };
 }
@@ -153,8 +154,8 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
   // A conversation this app's connection follows shows as active however long its rollout has been quiet.
   const rowOf = (conversation: Conversation, { followed, ...now } = activityOf(conversation)): Listed => {
-    const { id, title, sent, folder, startedAt, lastWriteAt, reply } = conversation;
-    return { id, title, ...(sent ? { sent } : {}), folder, startedAt, lastWriteAt, ...reply, activity: { ...now, running: conversation.running || followed } };
+    const { id, title, sent, sender, folder, startedAt, lastWriteAt, reply } = conversation;
+    return { id, title, ...(sent ? { sent } : {}), ...(sender ? { sender } : {}), folder, startedAt, lastWriteAt, ...reply, activity: { ...now, running: conversation.running || followed } };
   };
 
   // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection

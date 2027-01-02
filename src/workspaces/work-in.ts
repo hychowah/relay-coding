@@ -43,7 +43,8 @@ export async function workIn(folder: string): Promise<WorkIn> {
     ask("status", "--porcelain", "--no-renames", "--untracked-files=all", "-z").catch(() => undefined),
     branchIn(ask).catch((): WorkIn => unknown("Git could not answer this now.")),
   ]);
-  return { ...found, ...(status === undefined ? {} : { uncommittedFiles: status.split("\0").filter(Boolean).length }) };
+  // A folder among the single files is another repository, or a worktree of one.
+  return { ...found, ...(status === undefined ? {} : { uncommittedFiles: status.split("\0").filter((line) => line && !(line.startsWith("?? ") && line.endsWith("/"))).length }) };
 }
 
 type Ask = (...args: string[]) => Promise<string>;
@@ -60,9 +61,10 @@ async function branchIn(ask: Ask): Promise<WorkIn> {
   const names = async (from: string, to: string) => new Set(lines(await ask("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", from, to, "--"), "\0"));
   if (!lines(await ask("rev-list", "--max-count=1", own, `^${main}`)).length) {
     const made = await ownCommitsIn(ask, own, main);
-    if (!made.length) return not("The branch has no commits of its own.");
+    if (!made) return not("The branch has no commits of its own.");
+    if (made === "too many") return not("The branch moved too often for git to show here which commits are its own.");
     // A later revert leaves the commits in main and takes the work out.
-    const before = `${made.at(-1)}^`, [changed, since] = await Promise.all([names(before, made[0]!), names(before, main)]);
+    const { before } = made, [changed, since] = await Promise.all([names(before, made.newest), names(before, main)]);
     if ([...changed].some((file) => !since.has(file))) return not("Its commits are in the main branch, but a file there is again as it was before them.");
     return { ...about, inMain: "yes" };
   }
@@ -90,18 +92,28 @@ async function mainIn(ask: Ask) {
   for (const name of [remote, "main", "master"]) if (name && await ask("show-ref", "--verify", `refs/heads/${name}`).then(() => true, () => false)) return name;
 }
 
-/** The newest commits made on the branch that are in main. All of the branch is there, and so is a new branch, or one that was only
-    moved along with main: only the branch's own log tells these apart. */
-async function ownCommitsIn(ask: Ask, own: string, main: string) {
-  const made = lines(await ask("log", "-g", `--max-count=${REFLOG}`, "--format=%H %gs", own, "--")).flatMap((line) => {
+/** What was made on the branch and is in main: its newest commit, and the one that all of it came after. All of the branch is there, and so is
+    a new branch, or one that was only moved along with main: only the branch's own log tells these apart. */
+async function ownCommitsIn(ask: Ask, own: string, main: string): Promise<{ newest: string; before: string } | "too many" | undefined> {
+  const log = lines(await ask("log", "-g", `--max-count=${REFLOG}`, "--format=%H %gs", own, "--"));
+  const starts: string[] = [], made = log.flatMap((line) => {
     const [, commit, what] = /^(\w+) (.*)$/.exec(line) ?? [];
     if (!commit || !what) return [];
     if (/^(?:commit(?: \([^)]*\))?|cherry-pick|revert): /.test(what)) return [commit];
-    // A rebase that left no commit of its own ends at the commit it went onto.
-    const onto = /^rebase (?:\([^)]*\) ?)*\(?finish\)?: \S+ onto (\w+)$/.exec(what)?.[1];
-    return onto && onto !== commit ? [commit] : [];
+    // A rebase made all commits since the one it went onto, also when its newest was written anew later. One that left no commit of its own ends there.
+    const onto = /^(?:rebase|pull)\b.*?\bfinish(?:ed)?\)?: \S+ onto (\w+)$/.exec(what)?.[1];
+    if (!onto || onto === commit) return [];
+    starts.push(onto);
+    return [commit];
   });
-  if (!made.length) return [];
-  const outside = new Set(lines(await ask("rev-list", ...new Set(made), `^${main}`)));
-  return [...new Set(made)].filter((commit) => !outside.has(commit)).slice(0, 20);
+  if (!made.length) return;
+  const outside = async (commits: string[], of: string) => new Set(commits.length ? lines(await ask("rev-list", ...new Set(commits), `^${of}`)) : []);
+  const unmerged = await outside(made, main), inside = made.filter((commit) => !unmerged.has(commit)), newest = inside[0];
+  if (!newest) return;
+  // Its oldest commits are not in what was read.
+  if (log.length >= REFLOG) return "too many";
+  const elsewhere = await outside(starts, newest), from = [`${inside.at(-1)}^`, ...new Set(starts.filter((start) => !elsewhere.has(start)))];
+  // The one that comes before all the others.
+  const before = (await ask("merge-base", "--octopus", newest, ...from)).trim();
+  return before ? { newest, before } : undefined;
 }

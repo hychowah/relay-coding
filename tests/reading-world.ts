@@ -29,8 +29,8 @@ export function over({ graph, beside, hidden = () => [], conversation = async ()
     async conversation(of) {
       const found = await conversation(of);
       if (!found) return;
-      const { status, asking, asked, held, replyRevision = 0, title = "", sent, folder = "", ...waits } = found.session;
-      return { listed: { id: of.id, title, sent, folder, startedAt: 0, lastWriteAt: 0, lastEntryAt: 0, lastReply: "", replyRevision, activity: { status, asking, asked, held, running: false } }, before: found.before ?? null, page: { blocks: found.blocks, waits } };
+      const { status, asking, asked, held, replyRevision = 0, title = "", sent, sender, named, folder = "", ...waits } = found.session;
+      return { listed: { ...found.listed, id: of.id, title, sent, sender, named, folder, startedAt: 0, lastWriteAt: 0, lastEntryAt: 0, lastReply: "", replyRevision, activity: { status, asking, asked, held, running: false } }, before: found.before ?? null, page: { blocks: found.blocks, waits } };
     } });
   return async (operation, args = {}) => {
     const answer = await reading.call(operation, args, signal);

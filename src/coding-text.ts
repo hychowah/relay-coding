@@ -7,7 +7,7 @@
 // only characters that show nothing do, and what a terminal never shows, such as a colour code or a whole window title.
 // Texts must come here whole,
 // because a key that was shortened in the middle, or whose marks were removed, has no form left to recognise. One that the
-// app cut at its end (`isCut`) still counts by its beginning.
+// app or an agent's program may have cut at its end (`cameAs`) still counts by its beginning.
 
 const PATH = "[path]", ADDRESS = "[address]", KEY = "[key]";
 type Rule = [form: RegExp, instead: string | ((...match: string[]) => string)] | ((text: string) => string);
@@ -28,6 +28,9 @@ const MORE = "s?(?:[_-]\\w{1,40}|key|value|\\d{1,3})?";
 // What stands between a name and its value: a mark or several, a type, a YAML or XML form, with Markdown's marks around.
 const TYPE = "(?:str|string|bytes|text|any|&str|SecretStr|Optional\\[str\\])(?:\\s?\\|\\s?None)?", MARKS = `[*_\`\\\\"'${B}]{0,12}`;
 const IS = `${MARKS}\\]?[ \\t]{0,20}(?:,?\\s{0,20}["']?value["']?\\s{0,4}[:=]|\\??:\\s{0,4}${TYPE}\\s{0,4}=|:=|=>|={1,3}|:)[*_${B}]*\\s{0,20}(?:(?:\\$|[a-z]{1,2})(?=\\\\*["']))?(?=\\S)`;
+// What may say more of the secret before that, with its value on the same line: words in brackets after a space, or after "for".
+// A call, an index and a comparison in code are none of these.
+const ABOUT = `(?:${MARKS}[ \\t]{1,3}(?:\\((?![\\d:]*\\))[^()\\n]{1,60}\\)|\\[(?![\\d:]*\\])[^\\[\\]\\n]{1,60}\\]|for(?:[ \\t]+[\\w.-]{1,30}){1,3})(?=[ \\t]{0,3}[*_]{0,3}[:=](?!=)[ \\t*_]*\\S))`;
 // In quotes up to the same one, but not over an empty line; without the second one, to the end of the line.
 const QUOTED_VALUE = `"""[^]*?(?:"""|$)|'''[^]*?(?:'''|$)|(?<slashes>\\\\+)(?<mark>["'])(?:(?!(?<!\\\\)\\k<slashes>\\k<mark>|\\n\\n)[^]){0,5000}(?:\\k<slashes>\\k<mark>|$)|${["\"", "'", "`"].map((mark) => `${mark}(?:\\\\[^]|(?!\\n\\n)[^${mark}\\\\]){0,5000}${mark}|${mark}[^${mark}\\n]*`).join("|")}`;
 const VALUE = `\\[[^\\]\\[]{1,2000}(?:\\]|$)|${QUOTED_VALUE}|(?:&(?![\\w.-]+=)|[^\\s"'\`&<])+`;
@@ -42,7 +45,15 @@ const hide = (name: string, value: string) => {
   return isSecret(name, value.slice(quote.length, value.length - end.length)) ? quote + KEY + end : value;
 };
 /** A long word as nobody writes one: capitals, small letters and digits in turn, and no part that could be a word. */
-const isRandom = (word: string): boolean => word.split(/[_-]/).some((part) => part !== word && part.length >= 20 && isRandom(part)) || /(?:[A-Z][^A-Z]*){3}/.test(word) && /(?:[a-z][^a-z]*){3}/.test(word) && (word.match(/\d+/g)?.length ?? 0) > 1 && !/[a-z]{7}/.test(word);
+const isRandom = (word: string): boolean => word.split(/[_-]/).some((part) => part !== word && part.length >= 24 && isRandom(part)) || /(?:[A-Z][^A-Z]*){3}/.test(word) && /(?:[a-z][^a-z]*){3}/.test(word) && (word.match(/\d+/g)?.length ?? 0) > 1 && !/[a-z]{7}/.test(word);
+
+const isWord = (part: string) => /^[A-Z]?[a-z]{3,}\d*(?:[_-][A-Za-z]?[a-z]*\d*)*$/.test(part);
+/** The same of a text with the marks of base64. A path, and words with slashes between them, have a part that is a word, and
+    no long one that is random. */
+const isBase64 = (text: string) => {
+  const parts = text.split(/[+/=]+/);
+  return /[+/=]/.test(text) && (parts.some((part) => part.length >= 24 && isRandom(part)) || (!parts.some(isWord) && isRandom(parts.join(""))));
+};
 
 const named = new RegExp(`^[*_\`"' ]*(?:[\\w.-]+[ _-]){0,3}?${NAME}s?\\d{0,3}[*_\`"':]*\\s*$`, "i");
 /** A Markdown table, by its cells: what stands beside the name of a secret, or under it. */
@@ -62,14 +73,17 @@ const KEYS = both((end) => [
   // Without its last line, as far as it looks like key data: in an ordinary sentence nothing does.
   [new RegExp(`(?i:-----BEGIN ${KEY_BLOCK})(?:(?:(?!-----BEGIN )[^])*?(?i:-----END ${KEY_BLOCK})|(?:[\\s>]+(?:[A-Za-z]{1,20}-[A-Za-z]{1,20}: [^\\n]*|(?=[A-Za-z]+[A-Z\\d+/=]|[\\d+/])[A-Za-z\\d+/=]{4,}(?![\\w:.,?!'-])))*)`, "g"), KEY],
   // By their beginnings. Shorter ones count only at a cut text's end.
-  [new RegExp(`(?<![A-Za-z0-9])(?:sk-|pk-lf-|[sr]k_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|xox[a-z]-|xapp-|tskey-|hf_|npm_|pypi-|gl(?:pat|rt|dt|ptt)-|do[por]_v1_|shp(?:at|ss|ca)_|sbp_|sb_secret_|ya29\\.|SG\\.|GOCSPX-|gsk_|xai-|hv[sb]\\.|figd_|lin_api_|ntn_|ATATT3x|nvapi-|PMAK-|pplx-|sntrys_|ph[cx]_|dapi(?=[\\da-f]{12}))(?:[\\w.${B}-]{12,}|[\\w.${B}-]*${end})`, "g"), KEY],
+  [new RegExp(`(?<![A-Za-z0-9])(?:sk-|pk-lf-|[sr]k_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|xox[a-z]-|xapp-|tskey-|hf_|npm_|pypi-|gl(?:pat|rt|dt|ptt)-|do[por]_v1_|shp(?:at|ss|ca)_|sbp_|sb_secret_|ya29\\.|SG\\.|GOCSPX-|gsk_|lsv2_|xai-|hv[sb]\\.|figd_|lin_api_|ntn_|ATATT3x|nvapi-|PMAK-|pplx-|sntrys_|ph[cx]_|dapi(?=[\\da-f]{12}))(?:[\\w.${B}-]{12,}|[\\w.${B}-]*${end})`, "g"), KEY],
   [new RegExp(`(?<![A-Za-z0-9])(?:AKIA|ASIA)(?:[A-Z0-9${B}]{12,}|[A-Z0-9]*${end})`, "g"), KEY],
   [new RegExp(`(?<![A-Za-z0-9])(?:AIza|eyJ)(?:[\\w${B}-]{16,}(?:\\.[\\w${B}-]*)*|[\\w-]*${end})`, "g"), KEY],
   [/AGE-SECRET-KEY-1\w*/gi, KEY],
   // A link that lets its holder post.
   [/(hooks\.slack\.com\/(?:services|workflows|triggers)\/|discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/)(?!\[key\])[^\s"'`<>)\]}]+/gi, `$1${KEY}`],
-  // By how it looks, for the beginnings that are not above. An OpenCode session's id looks like one.
+  // By how it looks, for the beginnings that are not above. An OpenCode session's id looks like one. One with the marks of
+  // base64 first, so that no part of it stays.
+  [new RegExp(`(?<![A-Za-z0-9_+/.-])([A-Za-z0-9_+/${B}-]{24,}={0,2})(\\.[A-Za-z]\\w{0,5}(?!\\w))?`, "g"), (all, word, file) => !file && isBase64(word!) ? KEY : all!],
   [new RegExp(`(?<![A-Za-z0-9_-])(?!ses_|msg_)[A-Za-z0-9_${B}-]{24,}`, "g"), (word) => isRandom(word!) ? KEY : word!],
+  [/(?<![A-Za-z0-9])((?:api[ _-]?)?key["'`*_]{0,4}(?:\s{0,4}[:=][*_]*\s{0,4}|\s{1,4})["'`]?)[\da-f]{32,}(?![\w-])/gi, `$1${KEY}`],
   // A header's value: a cookie's are pairs, and a sign-in has a scheme or is one word.
   [new RegExp(`((?:set-)?cookies?${MARKS}\\]?\\s{0,4}[:=][*_]*\\s{0,4}\\\\*["']?)${COOKIE}(?:;[ \\t]*(?:${COOKIE}|[\\w-]{1,40}))*`, "gi"), `$1${KEY}`],
   [new RegExp(`(authorization${MARKS}\\]?\\s{0,4}[:=,][*_]*[\\s${B}]{0,4}\\\\*["'\`]?)(?:(?:Digest|AWS4[\\w-]*)\\s+[\\w-]+=(?:"[^"\\n]*"|[^\\s,"']+)(?:,?\\s*[\\w-]+=(?:"[^"\\n]*"|[^\\s,"']+))*|(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey|Key)[\\s${B}]+(?!\\[key\\])[^\\s"'\`\\\\]+|(?!\\[key\\]|\\\$)[^\\s"'\`\\\\]+(?=\\\\*["'\`]|[ \\t]*(?:[\\r\\n]|$)))`, "gi"), `$1${KEY}`],
@@ -77,7 +91,9 @@ const KEYS = both((end) => [
   // Options of commands.
   [new RegExp(`(?<![\\w-])(--(?:[\\w-]{1,40}-)?(?:${NAME}|auth|pass)(?:\\s+|\\\\*["'],\\s*|,\\s+))(?:(\\\\*["'])(?!\\[key\\])(?:(?!\\2)[^\\n])+(\\2)?|(?!-|\\[key\\])[^\\s"'\`]+)`, "gi"), (_, option, quote = "", end = "") => `${option}${quote}${KEY}${end}`],
   [/(?<![^\s"'`])(-u|--user|--proxy-user)(\s+|=)(\\*["']?)(?!\d+:\d+(?!\S))[^\s:"'`/]{1,100}:[^\s"'`\\]+/g, `$1$2$3${KEY}`],
-  [/(?<![\w-])(sshpass\s+-p\s*|(?:docker|podman|helm)\s[^\n|;&]{0,200}?login\s[^\n|;&]{0,200}?-p\s+|redis-cli\s[^\n|;&]{0,200}?-a\s+|mysql\w*\s[^\n|;&]{0,200}?(?<![\w-])-p(?=\S))(?:"[^"\n]*"|'[^'\n]*'|[^\s"']+)/g, `$1${KEY}`],
+  [/(?<![\w-])(sshpass\s+-p\s*|curl\s(?:[^\n|;&]{0,200}?\s)?-u[^\s:"'`/]{1,100}:|(?:docker|podman|helm)\s[^\n|;&]{0,200}?login\s[^\n|;&]{0,200}?-p\s+|redis-cli\s[^\n|;&]{0,200}?-a\s+|mysql\w*\s[^\n|;&]{0,200}?(?<![\w-])-p(?=\S))(?:"[^"\n]*"|'[^'\n]*'|[^\s"']+)/g, `$1${KEY}`],
+  // A shell's way to set a variable.
+  [new RegExp(`(?<![\\w-])((?:set[ \\t]+(?:-{1,2}[a-z]+[ \\t]+){1,4}|setx[ \\t]+(?:/[a-z][ \\t]+)?)\\w{0,60}?${NAME}${MORE}[ \\t]+)((?:"[^"\\n]*"|'[^'\\n]*'|[^\\s"';|&]+))`, "gi"), (_, set, value) => set + hide("password", value!)],
   // A signed link's.
   [/(?<![\w-])(sig|X-Amz-(?:Signature|Credential|Security-Token)|X-Goog-(?:Signature|Credential))=[^\s&"'`<>]+/gi, `$1=${KEY}`],
   [/(?:^[ \t]{0,20}\|[^\n]*(?:\n|$))+/gm, (block) => table(block!)],
@@ -86,7 +102,7 @@ const KEYS = both((end) => [
   [new RegExp(`(<[\\w:.-]{0,40}${NAME}${MORE}(?:\\s[^<>]{0,200})?>)([^<\\n]+)(?=</)`, "gi"), (_, tag, value) => tag + hide("password", value!)],
   secrets,
 ]);
-const SECRET = new RegExp(`(${NAME})(${MORE})(${IS})(${VALUE})`, "gi");
+const SECRET = new RegExp(`(${NAME})(${MORE})(${ABOUT}?${IS})(${VALUE})`, "gi");
 /** What is named a secret, with its value. A quote mark right after `token:` closes, when the same one opened before the
     name, as in "the `token:` field": then what follows is no value. */
 function secrets(text: string): string {
@@ -117,7 +133,7 @@ const PRIVATE_V6 = "(?:::ffff:[\\da-f.:]+|::1(?![\\w:])|(?:f[cd][\\da-f]{2}|fe[8
 const PRIVATE_NAME = "(?:localhost|local|lan|internal|home\\.arpa|ts\\.net)";
 const privateHost = new RegExp(`^(?:${PRIVATE_V4}|${CUT_V4}|(?:127|10)\\.[\\d.]*|(?:192|169|172|100)\\.?|[^.]*|(?:.*[^\\d])?${PRIVATE_V4}(?:[^\\d].*)?|.*\\.${PRIVATE_NAME}\\.?|.*\\.tail[\\da-f]{3,}(?:\\..*)?)$`, "i");
 // A private name that was cut at its end.
-const cutHost = /\.(?:loca?|lan?|inte?r?n?a?|home\.ar?p?|ts\.ne?)$/i;
+const cutHost = /\.(?:ta(?:il?[\da-f]*)?|loca?|lan?|inte?r?n?a?|home\.ar?p?|ts\.ne?)$/i;
 // Letters that could make what follows the rest of a word. Scripts written without spaces are not among them.
 const WORD = "A-Za-z0-9\\u00c0-\\u024f\\u0370-\\u052f";
 // The first letters of a host's name: as many as a name can have, so that a long text takes no long time.
@@ -129,9 +145,11 @@ const ADDRESSES = both((end) => [
   [new RegExp(`(?<![A-Za-z0-9.])${PRIVATE_V4}(?![\\d]|\\.\\d)${PORT}${REST}`, "g"), ADDRESS],
   [new RegExp(`(?<![A-Za-z0-9.])${CUT_V4}${end}`, "g"), ADDRESS],
   [/(?<![\w.-])ip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)[\w.-]{0,200}/gi, ADDRESS],
-  // A file such as `config.local.json` is no host, nor is `.env.local`.
-  [new RegExp(`(?<![${WORD}_.@-])(?:[\\w.+-]{1,64}@)?(?:localhost|${HOST}\\.${PRIVATE_NAME})(?![A-Za-z0-9-]|\\.\\w)${PORT}${REST}`, "gi"), ADDRESS],
-  [new RegExp(`(?<![\\w.-])[\\w-][\\w.-]{0,252}(?:\\.ts\\.ne?|\\.tail[\\da-f]{3,20}[\\w.]{0,20})${end}`, "gi"), ADDRESS],
+  // Nobody gives a file this ending.
+  [new RegExp(`(?<![${WORD}_.@-])${HOST}\\.ts\\.net(?![A-Za-z0-9])${PORT}${REST}`, "gi"), ADDRESS],
+  // A file such as `config.local.json` or `compose.local-dev.yml` is no host, nor is `.env.local`.
+  [new RegExp(`(?<![${WORD}_.@-])(?:[\\w.+-]{1,64}@)?(?:localhost(?!-)|${HOST}\\.${PRIVATE_NAME})(?![A-Za-z0-9]|\\.\\w|-[\\w-]{0,60}\\.\\w)${PORT}${REST}`, "gi"), ADDRESS],
+  [new RegExp(`(?<![\\w.-])[\\w-][\\w.-]{0,252}(?:\\.ts\\.ne?|\\.ta(?:il?)?|\\.tail[\\da-f]{1,20}[\\w.]{0,20})${end}`, "gi"), ADDRESS],
   // A sign-in on another machine: with a path there, for a program that signs in, or on a name without a dot, which no
   // e-mail address has. One at a public code host, as in `git@example.com:org/repo`, names no machine of the user's, and
   // `name@latest` is a package.
@@ -365,22 +383,29 @@ const JOINED: [RegExp, string][] = [
   [new RegExp(`(\\|[^|]*${NAME}[^|]*\\|)(?=.*[^\\s|:-]).*$`, "i"), `$1 ${KEY}`],
   [/(authorization["'*_`]*\s{0,4}[:=]\s{0,4}["'*_`]*)(?!\[key\]|(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey|Key|AWS4[\w-]*)\s+\[key\])[^\s"'`]+/gi, `$1${KEY}`],
 ];
-/** What the app made one line of, and may have cut, before it came here. Takes more than the rules for a whole text: the
-    rest of the line after such a form, and the beginning of a random word at the end. */
-function joined(clean: string, came: string) {
-  if (/[\r\n]/.test(came.trim())) return clean;
-  const line = JOINED.reduce((text, [form, instead]) => text.replace(form, instead), clean);
-  return came.length < 75 ? line : line.replace(/(?<![\w-])(?=[\w-]*\d)(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[\w-]{8,}(?=…?\s*$)/, KEY);
-}
+const joined = (clean: string) => JOINED.reduce((text, [form, instead]) => text.replace(form, instead), clean);
+const LAST_WORD = /(?<![\w+/-])[\w+/-]{8,}(?=…?\s*$)/;
+/** What a cut can leave of a random word, where that is too little for `isRandom`. A name with a number in it is none. */
+const isBeginning = (part: string) => {
+  const count = (form: RegExp) => part.match(form)?.length ?? 0, digits = count(/\d+/g), capitals = count(/[A-Z]/g);
+  return part.length >= 8 && !/[a-z]{5}/.test(part) && count(/[a-z]/g) > 1 && ((digits > 1 && capitals > 1) || (part.length >= 16 && digits > 0 && capitals > 2));
+};
+const unfinished = (clean: string) => clean.replace(LAST_WORD, (all) => {
+  const from = all.split(/[+/]/).some(isWord) ? all.lastIndexOf("/") + 1 : 0, word = all.slice(from);
+  return word.split(/[_-]/).some((part) => isBeginning(part.replace(/[+/]/g, ""))) ? all.slice(0, from) + KEY : all;
+});
 
-/** The same value with every text in it cleaned, whatever its field is called. `isCut`: whether the app may have made
-    one line of a text or cut it at its end, by the name of its field. */
-export function cleaned<T>(value: T, isCut: (name: string, text: string) => boolean = () => false, name = ""): T {
+/** The same value with every text in it cleaned, whatever its field is called. `cameAs`: by the name of its field, whether the
+    app or an agent's program made one `line` of a text, and maybe cut it, or may only have `cut` it at its end. Such a text
+    loses more: the rest of a line after a form whose line ends are gone, and the beginning of a random word at the end.
+    `isId`: the fields that stay as they came. */
+export function cleaned<T>(value: T, cameAs: (name: string, text: string) => "line" | "cut" | undefined = () => undefined, isId: (name: string) => boolean = () => false, name = ""): T {
   if (typeof value === "string") {
-    const made = isCut(name, value);
-    return (made ? joined(whole(value, true), value) : whole(value, /…\s*$/.test(value))) as T;
+    if (isId(name)) return value;
+    const came = cameAs(name, value), clean = whole(value, !!came || /…\s*$/.test(value));
+    return (came ? unfinished(came === "line" && !/[\r\n]/.test(value.trim()) ? joined(clean) : clean) : clean) as T;
   }
-  if (Array.isArray(value)) return value.map((part) => cleaned(part, isCut, name)) as T;
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([field, part]) => [field, cleaned(part, isCut, field)])) as T;
+  if (Array.isArray(value)) return value.map((part) => cleaned(part, cameAs, isId, name)) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([field, part]) => [field, cleaned(part, cameAs, isId, field)])) as T;
   return value;
 }

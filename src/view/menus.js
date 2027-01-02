@@ -10,30 +10,44 @@ export const touch = matchMedia('(pointer: coarse)').matches;
 const EDGE = 8, GAP = 6; // px kept to the window's edge and to the button
 export const Chevron = () => html`<svg class="menu-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5L6 8l3.5-3.5" /></svg>`;
 
-/** What both menus do: opening, the highlighted row, the keys and giving the keyboard back. `options`: how many rows, `choose(index)`. */
-function useMenu({ first, count, choose }) {
-  const [open, setOpen] = useState(false), [at, setAt] = useState(0), box = useRef(null), button = useRef(null);
-  const close = () => { setOpen(false); button.current.focus({ preventScroll: true }); };
-  usePressOutside(open, box, () => setOpen(false));
+/** The highlighted row of an open list in `box` with `count` rows. It stays on what `keyOf(index)` names when rows come or go, and is
+ * the first when that is gone or after `setAt()`: `keys` takes the arrows, which wrap, and Enter, which calls
+ * `choose(index)`, and `option(index)` is what a row needs for the pointer. `at` is -1 without rows. */
+export function useListbox({ box, count, choose, keyOf = (index) => index }) {
+  const [key, setKey] = useState(), found = Array.from({ length: count }, (_, index) => keyOf(index)).indexOf(key);
+  const at = Math.min(Math.max(found, 0), count - 1), setAt = (index) => setKey(index === undefined ? undefined : keyOf(index));
   const to = (index) => {
     setAt(index);
     box.current.querySelectorAll('[role=option]')[index]?.scrollIntoView({ block: 'nearest' });
   };
+  return { at, setAt,
+    keys(event) {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (event.key === 'Enter' || (event.key === ' ' && event.target.tagName !== 'INPUT')) { event.preventDefault(); if (count) choose(at); }
+      else if (step && count) { event.preventDefault(); to((at + step + count) % count); }
+    },
+    option: (index) => ({ onPointerMove: () => { if (index !== at) setAt(index); }, onClick: () => choose(index) }) };
+}
+
+/** What both menus do: opening, the rows and giving the keyboard back. `first`: the chosen row, `choose(index)`. */
+function useMenu({ first, count, choose }) {
+  const [open, setOpen] = useState(false), box = useRef(null), button = useRef(null);
+  const close = () => { setOpen(false); button.current.focus({ preventScroll: true }); };
+  const rows = useListbox({ box, count, choose: (index) => { close(); choose(index); } }), { at, setAt } = rows;
+  usePressOutside(open, box, () => setOpen(false));
   const keys = (event) => {
     if (event.isComposing || event.keyCode === 229) return; // the input method's own keys
-    const { key } = event, step = { ArrowDown: 1, ArrowUp: -1 }[key];
+    const { key } = event;
     if (!open) {
-      if (step) { event.preventDefault(); setAt(first); setOpen(true); }
+      if (key === 'ArrowDown' || key === 'ArrowUp') { event.preventDefault(); setAt(first); setOpen(true); }
       return;
     }
     if (key === 'Tab') { button.current.focus({ preventScroll: true }); setOpen(false); return; } // and on from the button
-    if (key === 'Escape') { event.preventDefault(); close(); }
-    else if (key === 'Enter' || (key === ' ' && event.target.tagName !== 'INPUT')) { event.preventDefault(); if (count) { close(); choose(Math.min(at, count - 1)); } }
-    else if (step && count) { event.preventDefault(); to((Math.min(at, count - 1) + step + count) % count); }
+    if (key === 'Escape') { event.preventDefault(); close(); } else rows.keys(event);
   };
-  return { open, at: Math.min(at, count - 1), setAt, close, box, keys,
+  return { open, at, setAt, close, box, keys,
     button: { ref: button, type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': open, onClick: () => { setAt(first); setOpen(!open); } },
-    pick: (index) => ({ 'aria-selected': index === first, onPointerMove: () => { if (index !== at) setAt(index); }, onClick: () => { close(); choose(index); } }) };
+    pick: (index) => ({ 'aria-selected': index === first, ...rows.option(index) }) };
 }
 
 /** The open menu, under its button or over it, wherever it has room. */

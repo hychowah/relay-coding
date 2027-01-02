@@ -87,8 +87,8 @@ export function createMotion(root, view) {
       if (!element) continue;
       if (old?.leaving) old.element.remove();
       wanted.add(line.key);
-      // One whose ends changed places keeps its way.
-      const goes = old?.tracks && (old.from === line.from ? old.tracks : [...old.tracks].reverse());
+      // One whose ends changed places keeps its way. Only one between projects has any, and it can come into one project.
+      const goes = line.tracks && old?.tracks && (old.from === line.from ? old.tracks : [...old.tracks].reverse());
       lines.set(line.key, { ...line, tracks: goes ?? line.tracks, toTracks: line.tracks, element, s: old?.s ?? (next.now ? 1 : 0), paths: element.querySelectorAll('path'), gradient: element.querySelector('linearGradient') });
     }
     for (const [key, line] of lines) if (!wanted.has(key) && !line.leaving) { line.leaving = true; if (!line.element.isConnected) goneLines.append(line.element); }

@@ -112,10 +112,12 @@ const out = (place) => place.queued ? place.side : -place.side;
 
 // Lines between projects run side by side, this far apart: px at 100% on the map, px on a phone.
 const APART = 12, LANES_APART = 8;
+// The way of a line that none was chosen for: it was within a project, and fades while one of its ends moves to another.
+const UNCHOSEN = [0, 0, 0];
 /** The corners of a line between two projects on the map: along a column that is free between the names and the queue, and over your
  * head to the other side. `tracks`: which way it goes among the others, `[run, aside, run]`, each in steps of APART: how far
  * below its first place it runs, how far outside the first column and bridge, and how far below its last place. */
-function mapCorners(a, b, { you, zoom, tracks: [first, aside, last] }) {
+function mapCorners(a, b, { you, zoom, tracks: [first, aside, last] = UNCHOSEN }) {
   const scale = Math.max(.5, zoom), step = APART * scale, y1 = a.y + first * step, y2 = b.y + last * step;
   const column = ({ side }) => you.x + side * (QUEUE_SIDE * zoom + 44 + aside * step), high = Math.min(y1, y2);
   const top = high < you.y - 66 * scale ? high : you.y - 84 * scale - aside * step; // one that is high enough goes straight across
@@ -123,7 +125,7 @@ function mapCorners(a, b, { you, zoom, tracks: [first, aside, last] }) {
   return [{ x: a.x, y: y1 }, ...middle, { x: b.x, y: y2 }];
 }
 /** The same in a phone's lanes: down a lane at the left. */
-function laneCorners(a, b, { tracks: [first, aside, last] }) {
+function laneCorners(a, b, { tracks: [first, aside, last] = UNCHOSEN }) {
   const x = LANE.others - aside * LANES_APART, y1 = a.y + first * LANES_APART, y2 = b.y + last * LANES_APART;
   return [{ x: a.x, y: y1 }, { x, y: y1 }, { x, y: y2 }, { x: b.x, y: y2 }];
 }
@@ -151,10 +153,11 @@ export function laneTracks(at, lines) {
 const RUNS = [0, 1, -1, 2, -2, 3, -3, 4, -4]; // how far aside a line may run at its ends, in steps
 // What a way costs: most for lying on another line, then for running through a ring or its name, then for crossing a line. A turn with little
 // room costs less, each step aside 1, and each step up or down half of that, so that no line goes aside only to be shorter.
-const ON_ANOTHER = 200, THROUGH = 150, CROSSES = 12, TIGHT = 4;
+const ON_ANOTHER = 200, THROUGH = 150, CROSSES = 12, TIGHT = 4, MANY = 12;
 /**
  * The `tracks` of each line between two projects, for the least cost of all together. One after the other takes the way that costs least beside those of the
- * others, and then again until none has a better one. Who comes first matters, so it is done in a few orders and the best result counts.
+ * others, and then each once more. Who comes first matters, so it is done in a few orders and the best result counts; with more than MANY lines
+ * in one, because the time grows faster than their number.
  * `corners` are those of a line on given tracks, `columns` how many there are room for, `fixed` the corners of lines that stay,
  * and `boxes` what to keep clear of; the one of a `ring` stands in no way of its own lines.
  */
@@ -174,7 +177,7 @@ function keptApart(at, lines, { corners, step, columns, fixed, boxes }) {
   for (const order of [(a, b) => a.long - b.long, (a, b) => b.long - a.long, (a, b) => a.top - b.top, (a, b) => b.top - a.top]) {
     const found = settled([...ways].sort(order), step);
     if (found.cost < best.cost) best = found;
-    if (ways.length < 2) break;
+    if (ways.length < 2 || ways.length > MANY) break;
   }
   return new Map(ways.map((way) => { const { tracks } = best.taken.get(way); return [way.key, way.turned ? [...tracks].reverse() : tracks]; }));
 }
@@ -182,15 +185,12 @@ function keptApart(at, lines, { corners, step, columns, fixed, boxes }) {
 function settled(ways, step) {
   const taken = new Map();
   const beside = (way, choice, least = Infinity) => { let cost = choice.cost; for (const [other, { runs }] of taken) { if (cost >= least) break; if (other !== way) cost += clash(choice.runs, runs, step); } return cost; };
-  for (let round = 0, better = true; better && round < 8; round++) {
-    better = false;
-    for (const way of ways) {
-      let least = taken.has(way) ? beside(way, taken.get(way)) : Infinity;
-      for (const choice of way.choices) {
-        if (choice.cost >= least) break;
-        const cost = beside(way, choice, least);
-        if (cost < least) { least = cost; taken.set(way, choice); better = true; }
-      }
+  for (const way of [...ways, ...ways]) {
+    let least = taken.has(way) ? beside(way, taken.get(way)) : Infinity;
+    for (const choice of way.choices) {
+      if (choice.cost >= least) break;
+      const cost = beside(way, choice, least);
+      if (cost < least) { least = cost; taken.set(way, choice); }
     }
   }
   // Each clash is between two, so each of them bears half.

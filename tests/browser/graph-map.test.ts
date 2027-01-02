@@ -392,6 +392,34 @@ for (const [size, options, stays] of [['a computer', undefined, 2], ['a phone', 
     assert.deepEqual(s.failures, []);
   });
 
+for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as const)
+  test(`on ${size} a line stays when its session comes into the project at its other end or leaves it, and an old one goes`, { timeout: 60_000 }, async (t) => {
+    const s = await mapScene(t, options), { page } = s, [repo, ledger] = ['Repo', 'ledger'].map((name) => s.answer.projects.find((project: any) => project.name === name));
+    const works = s.session(WORKS), key = [works.key, ledger.key].sort().join('|'), [a, b] = key.split('|'), own = s.answer.lines[0], drawn = page.locator(`.graph-canvas > svg:not(.leaving) [data-line="${key}"]`);
+    const written = (minutes: number) => { s.answer.lines = [{ ...own, a, b, newest: { ...own.newest, from: works.key, to: ledger.key, at: Date.now() - minutes * 60_000, delivery: 'delivered' }, due: undefined }]; };
+    const move = (from: any, to: any) => { from.sessions = from.sessions.filter((one: any) => one !== works); to.sessions.push(works); };
+    const places = await page.locator('.graph .node').count();
+    const shows = async (kind: 'crossing' | 'settled') => {
+      await drawn.and(page.locator(`.${kind}`)).waitFor();
+      assert.match((await drawn.locator('.stroke').getAttribute('d'))!, /^M [-\d. CL]+$/);
+      assert.equal(await page.locator('.graph .node').count(), places);
+      assert.deepEqual(s.failures, []);
+    };
+    await s.settled(() => s.change(() => written(1)));
+    await shows('crossing');
+    await s.settled(() => s.change(() => move(repo, ledger)));
+    await shows('settled');
+    await s.settled(() => s.change(() => move(ledger, repo)));
+    await shows('crossing');
+    // Within a project an old line stays, dim. Between two it goes, here while its session is on the way.
+    await s.settled(() => s.change(() => { move(repo, ledger); written(60); }));
+    await shows('settled');
+    await s.settled(() => s.change(() => move(ledger, repo)));
+    await page.locator(`[data-line="${key}"]`).waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.graph .node').count(), places);
+    assert.deepEqual(s.failures, []);
+  });
+
 test('the code behind the graph is not read again and draws nothing, and Workspace reads it at once', { timeout: 60_000 }, async (t) => {
   const s = await mapScene(t), { page } = s, code = /\/worktrees\/changes\?|\/browser\/designs\?/, repo = join(s.dir, 'repo');
   const asked: string[] = [], readings: string[] = [];

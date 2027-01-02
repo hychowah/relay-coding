@@ -287,7 +287,9 @@ function useDrawing({ graph, names, sessions, picked, panel, app, opened }, at, 
   const asks = [...new Set([...queue, ...waitingKeys(graph, sessions, 'asking')])];
   for (const key of asks) lines.push({ key: `${key}|${YOU}`, from: key, to: YOU, colour: 'asking', moves: true, strength: [.04, .35, .95],
     dim: panel && !ends.includes(key) });
-  const tracks = useMemo(() => tracksOf(at, lines), [at, lines.map(({ from, to }) => `${from} ${to}`).join()]);
+  // Each reading makes the places and lines anew, mostly the same as before, so they count by what they hold.
+  const same = [...at, ...lines.map(({ from, to }) => [from, to])].map((one) => JSON.stringify(one)).sort().join();
+  const tracks = useMemo(() => tracksOf(at, lines), [same]);
   return { lines: lines.map((line) => ({ ...line, tracks: tracks.get(line.key) })), ends, beside, asks };
 }
 

@@ -144,6 +144,9 @@ test("a line keeps its way when its newest message goes the other way, and a lin
     assert.equal(tracks.size, lines.length);
     for (const [key, track] of tracks) assert.deepEqual(turned.get(key), [...track].reverse(), key);
     assert.deepEqual(tracksOf(places, named([["p2", "p0"]])).get("p0|p2"), [0, 0, 0]);
+    // Also with more lines than there is room for.
+    const many = tracksOf(places, named(pairs(busy.projects.slice(0, 6)).map(([a, b]) => [a.key, b.key])));
+    assert.ok(many.size === 15 && [...many.values()].every((track: number[]) => track.length === 3));
     assert.equal(tracksOf(places, [{ key: "thread", from: "p2s0", to: "p2" }, { key: "p2|you", from: "p2", to: YOU }]).size, 0);
   }
 });

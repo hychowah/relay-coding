@@ -25,7 +25,7 @@ export class Refused extends Error {}
 /** An answer's `data`, after what holds for every one: with its links it stays within its size, and each link is a session or decision that the data names. */
 function dataOf({ data, links }: { data: any; links?: Link[] }) {
   assert.ok(JSON.stringify({ data, links }).length <= 12_000, `${JSON.stringify({ data, links }).length} characters`);
-  const named = new Set([...JSON.stringify(data).matchAll(/"(?:sessionId|decisionId)":"([^"]+)"/g)].map(([, id]) => id));
+  const named = new Set([...JSON.stringify(data).matchAll(/"(?:sessionId|decisionId|sender|waitsFor)":"([\w:-]+)"/g)].map(([, id]) => id));
   assert.deepEqual(new Set(links?.map(({ id }) => id)), named);
   assert.ok(links === undefined || (links.length === named.size && links.length > 0), "each once, and no empty list");
   return data;

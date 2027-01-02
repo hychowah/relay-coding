@@ -278,7 +278,7 @@ export function Deck({ items, sessions, takeovers, app, stamp, see, below, first
   if (returned !== seen.current && cards.some(({ item }) => matterOf(item) === returned.id)) { seen.current = returned; current.current = returned.id; }
   const open = cards.find(({ item }) => matterOf(item) === current.current) ?? (only ? cards.find(({ item }) => item.ref === only.ref) : cards.find(({ item }) => !item.answering) ?? cards[0]);
   current.current = open ? matterOf(open.item) : null;
-  useLayoutEffect(() => { opens?.(open?.item); }, [open?.item.id]);
+  useLayoutEffect(() => { opens?.(open?.item); }, [open?.item.id, only]);
   const box = useSettling(!!only), picked = useRef(false), pick = (item) => { current.current = matterOf(item); picked.current = true; draw((count) => count + 1); };
   // The picked one opens at the top of the list, which may be out of sight above the line that was pressed.
   useLayoutEffect(() => { if (picked.current) box.current?.querySelector('.decision > header')?.scrollIntoView({ block: 'nearest' }); picked.current = false; });

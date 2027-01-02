@@ -179,7 +179,7 @@ export function Graph({ app, phone, panel, open, finished, leaving, snapshot, ch
       ${ready && (phone ? html`<${Lanes} ...${drawing} bar=${bar} />` : html`<${Desk} ...${drawing} bar=${bar} />`)}
     </div>
     ${phone && graph && size && html`<${You} graph=${graph} app=${app} phone inert=${!!panel || !!children} />`}
-    ${panel && graph && html`<${Overlay} panel=${panel} read=${stamp > asked.current.stamp} opens=${setOpened} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} moveProject=${moveProject} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
+    ${panel && graph && html`<${Overlay} panel=${panel} read=${stamp > asked.current.stamp} answered=${!!panel.decision && !!read?.forYou.decisions.some(({ ref }) => ref === panel.decision.ref)} opens=${setOpened} open=${open} graph=${graph} names=${names} sessions=${sessions} found=${found} startIn=${startIn} moveProject=${moveProject} stamp=${stamp} snapshot=${snapshot} chat=${chat} write=${write} app=${app}
       style=${phone ? undefined : { width: `${PANEL}px` }} />`}
     ${children}
     <div class="graph-dock">${moved && html`<div class="finished-notes"><div class="finished-note" role=${moved.failed ? 'alert' : 'status'}><span>${moved.says}</span>

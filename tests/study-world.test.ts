@@ -79,3 +79,16 @@ test("the made-up world never takes the running app's port", async (t) => {
   const { ready, said } = await start(file, dir);
   assert.ok(!ready && /port of its own/.test(said()), said());
 });
+
+test("the made-up world leaves nothing behind when it is stopped while it starts, or its terminal closes", { timeout: 60_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "study-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const signal of ["SIGHUP", "SIGTERM"] as const) {
+    const child = spawn(process.execPath, [new URL("../tools/study-world.ts", import.meta.url).pathname], { env: { ...process.env, TMPDIR: dir }, stdio: "ignore" });
+    const ended = once(child, "exit");
+    while (!readdirSync(dir).length && child.exitCode === null) await new Promise((done) => setTimeout(done, 5));
+    await new Promise((done) => setTimeout(done, 50));
+    child.kill(signal);
+    assert.deepEqual([await ended, readdirSync(dir)], [[0, null], []], signal);
+  }
+});

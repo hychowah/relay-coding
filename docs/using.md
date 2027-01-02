@@ -255,7 +255,7 @@ after the other. Otherwise a bar in that place says how many are for you and whi
 Turn the card off with **Show new decisions on the graph** in **You**, under the cards.
 
 **A link to a decision in Relay** opens the graph with that decision open here. Opening it answers nothing. When it is no longer
-open, a line says so above the list, and you choose what to open next.
+open, or you have just answered it, a line says so above the list, and you choose what to open next.
 
 While a decision is open in **For you**, the sessions it is about stay bright on the graph and the rest is dimmed.
 

@@ -16,10 +16,11 @@ Only the user can start a session. No operation starts one, and presenting a dra
 Never say a session has started unless sessions.status reports status "started" for that draftId.
 Explanations are not supported.`;
 
-/** What else Relay's agent may ask, beside the drafts (coding-history.ts). `call` gets the name of one of its `operations` and arguments
-    it checks itself. `refused` is a whole sentence for the user that holds nothing of what was read; a throw says nothing at all. */
 /** A place in this app, as Relay's `links` have it: `view` is what the screen's `present` takes, and `id` the same in every answer. */
 export interface Link { id: string; view: { viewId: "conversation" | "decision"; state: Record<string, string> } }
+
+/** What else Relay's agent may ask, beside the drafts (coding-history.ts). `call` gets the name of one of its `operations` and arguments
+    it checks itself. `refused` is a whole sentence for the user that holds nothing of what was read; a throw says nothing at all. */
 export interface Reading {
   operations: { name: string; description: string; inputSchema: object }[];
   instructions: string;

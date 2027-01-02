@@ -140,6 +140,20 @@ for (const [size, options, width] of [['a computer', undefined, 1300], ['a phone
     await card.getByRole('heading', { name: 'Which coast first?' }).waitFor();
     assert.equal(await panel.locator('.waiting-list').evaluate((list: any) => list.style.pointerEvents), 'none');
 
+    // The same link once more, over the card it opened, and then an answer: the next one opens, and nothing says that this one is gone.
+    assert.deepEqual(await present(link), link);
+    await card.getByRole('button', { name: 'North' }).click();
+    await context('home');
+    await card.waitFor();
+    assert.equal(await gone.count(), 0, 'who answered it here is not told so');
+    // Within the seconds of Undo the link still leads here, and says why no card shows.
+    assert.deepEqual(await present(link), link);
+    await panel.getByText('You have just answered this decision.').waitFor();
+    assert.deepEqual([await card.count(), await gone.count()], [0, 0]);
+    await frame.getByRole('button', { name: 'Undo' }).first().click();
+    await card.getByRole('heading', { name: 'Which coast first?' }).waitFor();
+    await page.waitForTimeout(700); // a card that just came takes no press
+
     // It goes while it shows, as after an answer elsewhere: the view goes on as For you does.
     await card.getByRole('button', { name: 'Dismiss' }).click();
     await context('home');

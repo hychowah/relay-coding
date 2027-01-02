@@ -216,6 +216,9 @@ export async function api(path, body, signal, onChunk) {
   }
 }
 
+/** What the page and Relay say of a linked decision that is not there. `unread`: the mailbox could not be read, so it may be. */
+export const goneWords = (unread) => unread ? 'This decision could not be read just now.' : 'This decision is no longer open.';
+
 const MARKS = { claude: '✱', codex: '>_', antigravity: '▲', opencode: '◧' };
 // A folder on another device is `<device>:<path>` (devices.ts, docs/api.md); one on this computer is an absolute path.
 export const onDevice = (folder) => !!folder && !folder.startsWith('/');

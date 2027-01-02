@@ -916,3 +916,13 @@ test("an answer links each session and decision it names to the view that opens 
   // As Relay takes them, else it refuses the whole answer.
   for (const { id } of all) assert.match(id, /^[A-Za-z0-9:._~-]{1,200}$/);
 });
+
+test("a decision that many sessions with long titles wait for stays within its size, and says that some are not listed", async () => {
+  const side = (n: number) => `claude:${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`, key = "orchestrator:/srv/one", ref = "0123456789abcdef", wide = '"'.repeat(300);
+  const session = (n: number) => ({ key: side(n), conversation: { agent: "claude", id: side(n).slice(7) }, title: wide, state: "waiting", since: 1, replyRevision: 1, ...(n ? { waitsFor: side(0) } : {}) });
+  const decisions = [{ id: "q", ref, session: side(0), at: 1, kind: "question", text: '"'.repeat(4_000), choices: Array(10).fill(wide), laterMessages: 0 }];
+  const of = (count: number) => over({ graph: async () => ({ projects: [{ key, name: "One", sessions: Array.from({ length: count + 1 }, (_, n) => session(n)) }], quiet: [], lines: [], features: [], forYou: { decisions, count: 1 }, tells: false, hideAfterHours: 48, workspaces: [{ key, project: "/srv/one", name: "One", targets: ["one"] }] }) })("sessions.decision", { decisionId: ref });
+  const many = await of(10), few = await of(1); // `over` checks the size
+  assert.ok(many.waitedForBy.length > 2 && many.waitedForBy.length < 10, `${many.waitedForBy.length}`);
+  assert.deepEqual([many.missing, few.missing, few.waitedForBy.length], [["Some sessions that wait for it are not listed."], [], 1]);
+});

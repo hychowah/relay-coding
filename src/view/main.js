@@ -3,7 +3,7 @@
 // stream says it changed. Context: home reports its workspace's target id (none while the
 // graph shows with no session open in its panel), a conversation its agent and id, a draft
 // its id; never paths, titles or messages.
-import { AGENT_NAMES, api, html, lazy, oneAtATime, pathOf, render, useRef, useState } from './ui.js';
+import { AGENT_NAMES, api, goneWords, html, lazy, oneAtATime, pathOf, render, useRef, useState } from './ui.js';
 import { useErrorBoundary } from './preact.js';
 import { useCodeBrowser } from './code-browser.js';
 import { ResizeHandle, Workbench } from './workbench.js';
@@ -642,7 +642,7 @@ if (embedded) {
         signal.throwIfAborted();
         if (ok && !body.decisions.some(({ ref }) => ref === id)) {
           recordActivity('view.present', { phase: 'failed', target: 'decision', code: 'decision-gone' });
-          throw new Error(body.count === undefined ? 'This decision could not be read just now.' : 'This decision is no longer open.');
+          throw new Error(goneWords(body.count === undefined));
         }
       } else {
         const id = intent.state?.draftId;

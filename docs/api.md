@@ -134,8 +134,8 @@ Reading starts, sends and saves nothing, and does not count as a visit.
 
 Times are local, to the minute and with the distance from UTC (`2027-01-02T09:38+08:00`).
 
-Beside `data`, a result has `links` when its data names a session or a decision: `{id, view}` once for each `sessionId` and
-`decisionId` there, with that id and the view that opens it, as `present` takes it. Relay turns each into a link that its agent can
+Beside `data`, a result has `links` when its data names a session or a decision by id: `{id, view}` once for each, also for one in
+`sender` or `waitsFor`, with that id and the view that opens it, as `present` takes it. Relay turns each into a link that its agent can
 cite. An answer and its links together are at most 12,000 characters.
 
 **Overview.** `needsYou` is For you's number, absent while nobody can say, and `decisions` are For you's, in its order, without
@@ -152,7 +152,7 @@ orchestrator?, state, since?, stage?, inMain?, says?, latestReply?, mayNeedYou?,
   and the questions among the decisions. It may be open or not.
 
 **Decision.** With `stands` true, the same fields as in the overview without `blocksOtherWork`, and `waitedForBy?`, the shown
-sessions that wait for it as `{sessionId, title}`, and `answerOnItsWay?`. One that is settled, hidden or unknown answers
+sessions that wait for it as `{sessionId, title}` (ten at most; `missing` says when there are more), and `answerOnItsWay?`. One that is settled, hidden or unknown answers
 `stands: false` and the same `why`. While the mailbox cannot be read, the operation refuses, whatever the id.
 
 **Messages.** Also of a session at rest, whose `state` is `at rest`. `git` is `{branch?, mainBranch?, inMain, why?,

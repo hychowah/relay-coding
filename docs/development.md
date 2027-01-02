@@ -145,7 +145,7 @@ Run it only when the 1-minute load is below about 8.
 ## Made-up sessions for Relay's model checks
 
 Relay checks with a real model whether its agent answers well from the reading operations. For that,
-`node tools/study-world.ts [study.json]` serves this app's own manifest, operations and calls over about 30 invented
+`node tools/study-world.ts [study.json]`, after `npm run build`, serves this app's own manifest, operations and calls over about 30 invented
 sessions in three projects, on the tests' stand-ins. It answers at `serverUrl` of `tools/study.json` until Ctrl+C, and stops
 at once when that port is taken or is the running app's. Its clock stands still, so two equal calls get equal answers. It reads
 no real session, and its temporary folder goes when it ends.

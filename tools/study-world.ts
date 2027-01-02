@@ -13,6 +13,10 @@ import { serve } from '@hono/node-server';
 const temp = mkdtempSync(join(tmpdir(), 'coding-study-'));
 process.env.TMPDIR = temp;
 process.on('exit', () => rmSync(temp, { recursive: true, force: true }));
+// From here on, because the imports below take a while. What can be ended in order is ended so once it is there.
+let end = (code: number): unknown => process.exit(code);
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => void end(0));
+process.on('uncaughtException', (error) => { console.error(error); process.exit(1); });
 const { base } = await import('../tests/fixture.ts'), { studySessions } = await import('./study-sessions.ts');
 
 const PATHS = ['/_relay/manifest', '/_relay/operations', '/_relay/call'];
@@ -23,10 +27,9 @@ if (hostname !== '127.0.0.1' || !port || port === new URL(base).port) stop('The 
 
 const cleanup: (() => unknown)[] = [];
 let ending: Promise<void> | undefined;
-const end = (code: number) => ending ??= (async () => { for (const fn of cleanup.reverse()) await fn(); process.exit(code); })();
+end = (code) => ending ??= (async () => { for (const fn of cleanup.reverse()) await fn(); process.exit(code); })();
 // Only `Date` stands still: what waits or gives up after a time does so as ever.
 mock.timers.enable({ apis: ['Date'], now: Math.floor(Date.now() / 60_000) * 60_000 });
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void end(0));
 try {
   const { app } = await studySessions({ after: (fn) => { cleanup.push(fn); } });
   const server = serve({ hostname, port: Number(port), fetch: (request) => {

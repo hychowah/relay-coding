@@ -51,6 +51,9 @@ export interface AgentConversations {
   /** The page before `before` (a position from `read` or `history`) as blocks; undefined when nothing is there. Throws
       `Unreadable` as `read` does. */
   history(id: string, before: number): Promise<{ blocks: Block[]; before: number | null } | undefined>;
+  /** Whether the record itself shows that its beginning is gone. False also when that cannot be told; absent for an agent
+      whose record never shows it. */
+  startGone?(id: string): Promise<boolean>;
   /** Calls `onChange` once it watches and whenever what `read` answers may have changed, until the stop. */
   watch(id: string, onChange: () => void): Promise<() => void>;
 }

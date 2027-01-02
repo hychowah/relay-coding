@@ -12,32 +12,51 @@ const FENCE = /^\s*(`{3,}|~{3,})([^]*)/, LIST_MARKS = /^\s*(?:(?:[-*+]|\d+[.)])\
 const CLOSING = new Set("*_~\"'”’»“‘)]}"); // Markdown's emphasis, quotes and closing brackets; not `, which ends code
 const LINE_END = 1000; // characters of the last line looked at: a reply is untrusted, and only its end counts
 
+/** Each line of a reply: whether it is fenced code or the fence itself, and whether it is an item of a list. */
+function linesOf(text: string): { line: string; code: boolean; item: boolean }[] {
+  let fence = "";
+  return text.trimEnd().split(/\r?\n/).map((line) => {
+    const item = LIST_ITEM.test(line), inside = !!fence;
+    // A fence can open on a list item's own line, but not close there.
+    const [, marks = "", rest = ""] = FENCE.exec(fence || !item ? line : line.replace(LIST_MARKS, "")) ?? [];
+    if (!fence) { if (marks && !(marks[0] === "`" && rest.includes("`"))) fence = marks; }
+    else if (marks[0] === fence[0] && marks.length >= fence.length && !rest.trim()) fence = "";
+    return { line, code: inside || !!fence, item: !inside && item };
+  });
+}
+// A link ends with its address, so it counts as its words.
+const withoutLinks = (line: string) => line.replace(/\[([^\][]*)\]\([^()\s]*\)/g, "$1");
+const isQuoted = (line: string) => /^\s*>/.test(line);
+
+/**
+ * The lines of a reply that ask something, in order, each without Markdown's marks around it: a sentence of at least three
+ * words that ends with a question mark, also with more after it. Code, quoted lines and headings ask nothing.
+ */
+export function questionsIn(text: string): string[] {
+  if (!/[?？؟]/.test(text)) return [];
+  let list = false;
+  return linesOf(text).flatMap(({ line, code, item }) => {
+    list ||= item;
+    if (code || isQuoted(line) || /^\s*#/.test(line) || (!list && INDENTED.test(line)) || !/[?？؟]/.test(line)) return [];
+    const plain = withoutLinks(line).replace(LIST_MARKS, "").replace(/`[^`]*`/g, (quoted) => quoted.replace(/[?？؟]/g, " ")).replace(/[*_~]{2,}/g, "").trim();
+    const asks = plain.split(/(?<=[.!。！])\s+/).some((sentence) => sentence.search(/[？؟]/) >= 3
+      || sentence.split(/\s+/).some((word, index) => index >= 2 && !word.includes("://") && /\?["'”’»)\]*_.,;:]*$/.test(word)));
+    return asks ? [plain] : [];
+  });
+}
+
 /**
  * Whether a reply's closing paragraph ends with a question mark, once emphasis, quotes and closing brackets are taken
  * off. One in the middle, in code or in a quoted line does not count.
  */
 export function endsWithQuestion(text: string): boolean {
   if (!/[?？؟]/.test(text)) return false;
-  const lines = text.trimEnd().split(/\r?\n/), last = lines.length - 1;
-  let fence = "", list = false;
-  for (const [index, line] of lines.entries()) {
-    const item = LIST_ITEM.test(line);
-    // A fence can open on a list item's own line, but not close there.
-    const [, marks = "", rest = ""] = FENCE.exec(fence || !item ? line : line.replace(LIST_MARKS, "")) ?? [];
-    if (!fence) list ||= item;
-    if (fence) {
-      if (marks[0] === fence[0] && marks.length >= fence.length && !rest.trim()) {
-        if (index === last) return false;
-        fence = "";
-      }
-    } else if (marks && !(marks[0] === "`" && rest.includes("`"))) fence = marks;
-  }
-  if (fence || /^\s*>/.test(lines[last]!)) return false;
+  const lines = linesOf(text), last = lines.at(-1)!;
+  if (last.code || isQuoted(last.line)) return false;
   // An indented block after a blank line is code, except inside a list, where it goes on with an item.
-  const start = lines.findLastIndex((line) => !line.trim()) + 1;
-  if (!list && INDENTED.test(lines[start]!)) return false;
-  // A link ends with its address, so it counts as its words.
-  const line = lines[last]!.slice(-LINE_END).replace(/\[([^\][]*)\]\([^()\s]*\)/g, "$1");
+  const start = lines.findLastIndex(({ line }) => !line.trim()) + 1;
+  if (!lines.some(({ item }) => item) && INDENTED.test(lines[start]!.line)) return false;
+  const line = withoutLinks(last.line.slice(-LINE_END));
   let end = line.length;
   while (end && (CLOSING.has(line[end - 1]!) || !line[end - 1]!.trim())) end--;
   return /[?？؟]!*$/.test(line.slice(Math.max(0, end - 10), end));

@@ -309,6 +309,8 @@ export class GraphHidden {
     if (this.last?.list !== list) this.last = { list, projects: new Set(list) };
     return this.last.projects;
   }
+  /** The same for what must not show a hidden one. Throws while the file is damaged, when nobody knows which those are. */
+  get certain(): ReadonlySet<string> { return new Set(this.record.value); }
 
   /** Throws, with nothing changed, when it cannot be saved. */
   set(project: string, hidden: boolean) {

@@ -222,14 +222,14 @@ hosts). The coding mailbox follows its own guide.
   the report and reopen. It starts no OpenCode session while those take no
   files, and says why.
 - Relay's agent may read the user's sessions only through the reading operations, all decided in
-  `src/coding-history.ts`, and only to answer what the user asks it. A result may carry session ids,
-  titles, states, times, what a session says it does now, project and worktree names, what waits for the user in its own words, the
+  `src/coding-history.ts`, and only to answer what the user asks it. A result may carry session and decision ids,
+  titles, states, times, what a session says it does now, project, worktree and branch names, whether git shows a branch's work
+  in the main branch, how many files in its folder are uncommitted, what waits for the user in its own words, the
   user's and other agents' messages, and replies. It never carries anything of a hidden workspace,
   tool output, a folder path, a private address or a recognisable key. What is hidden is decided on the text as it came;
   then one cleaning step takes the last three, with a mark in their place, before a text is cut or answered. It can
   miss some (docs/api.md). Reading starts, sends and changes nothing, and
-  keeps no copy on disk. Until the user decides after the trial, only the trial's copy of this app
-  serves these operations. Every other operation and its result carries no session data: no
+  keeps no copy on disk. Every other operation and its result carries no session data: no
   conversation id, title or folder. Outside the report form above, the view context carries only a
   workspace id, a draft id or an opened conversation's agent and id, never paths, titles or
   messages.
@@ -269,7 +269,7 @@ hosts). The coding mailbox follows its own guide.
   argument list; and `agy acp` (`src/antigravity/AGENTS.md`), this app's `opencode serve` (`src/opencode/AGENTS.md`), a device's `ssh` connections to its executor and a device's
   private `codex app-server` (`src/codex/AGENTS.md`), each spawned with an argument list because a
   long-lived stream cannot go through `execFile`, which buffers its output, or,
-  for `opencode serve`, because it must outlive this app; and, for the trial only, the reading copy's own server (`src/reading-copy.ts`), which must outlive the command that starts it.
+  for `opencode serve`, because it must outlive this app.
   A command that may start an agent's daemon (Claude Code's `--bg`, with `stop`
   through the same runner, Codex's `daemon start` and `opencode serve`) goes through `inOwnScope`
   (`src/config.ts`): in a

@@ -14,7 +14,16 @@ const instructions = `Hands a written request to a ${agentList} session in a con
 3. Present the returned presentation with app_present. The user reads the request on this app's screen, may edit it, and presses Start or Discard.
 Only the user can start a session. No operation starts one, and presenting a draft does not start it.
 Never say a session has started unless sessions.status reports status "started" for that draftId.
-No operation reads session transcripts or results. Explanations are not supported.`;
+Explanations are not supported.`;
+
+/** What else Relay's agent may ask, beside the drafts (coding-history.ts). `call` gets the name of one of its `operations` and arguments
+    it checks itself. `refused` is a whole sentence for the user that holds nothing of what was read; a throw says nothing at all. */
+export interface Reading {
+  operations: { name: string; description: string; inputSchema: object }[];
+  instructions: string;
+  call(operation: string, args: Record<string, unknown>, signal: AbortSignal): Promise<{ data: object } | { refused: string }>;
+}
+const PROGRESS = 10_000; // ms between signs of life: Relay waits 10 s for the headers and 60 s for the next event
 
 const text = { type: "string" };
 const operations = [
@@ -54,16 +63,16 @@ export function draftSummary(draft: Draft, targetName: string | undefined) {
 
 type RelayTarget = Pick<Target, "id" | "name" | "description" | "agents">;
 
-export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pick<DraftStore, "create" | "get">) {
+export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pick<DraftStore, "create" | "get">, reading: Reading) {
   const app = new Hono();
   const targets = configuredTargets.map(({ id, name, description, agents }) => ({ id, name, description, agents }));
 
   app.get("/manifest", (c) => c.json({
     version: 2, id: "coding", name: "Coding sessions",
-    description: `Prepare a request for a ${agentList} session in a configured repository; the user reviews and starts it.`,
-    instructions, view: { path: "/_relay/view" },
+    description: `Prepare a request for a ${agentList} session in a configured repository; the user reviews and starts it. Or read the user's coding sessions: what needs the user, what each does and what was said.`,
+    instructions: `${instructions}\n\n${reading.instructions}`, view: { path: "/_relay/view" },
   }));
-  app.get("/operations", (c) => c.json({ operations }));
+  app.get("/operations", (c) => c.json({ operations: [...operations, ...reading.operations] }));
 
   // Read-only or draft-only. Starting and discarding are not reachable from here.
   function run(operation: unknown, args: Record<string, unknown>) {
@@ -94,9 +103,34 @@ export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pi
     throw new InputError("Unknown operation. See the published operations.");
   }
 
+  /** The reading's answer as a stream: a sign of life at once and while it reads, then the one result. Ends the reading when Relay leaves. */
+  function streamed(c: Context, operation: string, args: Record<string, unknown>) {
+    const stop = new AbortController(), encoder = new TextEncoder();
+    c.req.raw.signal.addEventListener("abort", () => stop.abort());
+    let beat: NodeJS.Timeout | undefined;
+    return c.body(new ReadableStream({
+      async start(stream) {
+        const say = (event: object) => { if (!stop.signal.aborted) stream.enqueue(encoder.encode(JSON.stringify(event) + "\n")); };
+        const progress = () => say({ type: "progress", message: "Reading the coding sessions" });
+        progress();
+        beat = setInterval(progress, PROGRESS);
+        // Nothing of an error's own words goes out or into a log: it can hold what was read.
+        const answer = await reading.call(operation, args, stop.signal).catch(() => ({ refused: "Coding could not answer this now. Try again in a moment." }));
+        clearInterval(beat);
+        say("refused" in answer ? { type: "error", message: answer.refused } : { type: "result", result: { data: answer.data } });
+        if (!stop.signal.aborted) stream.close();
+      },
+      cancel() { clearInterval(beat); stop.abort(); },
+    }), 200, { "Content-Type": "application/x-ndjson" });
+  }
+
   const ndjson = (c: Context, event: unknown) =>
     c.body(JSON.stringify(event) + "\n", 200, { "Content-Type": "application/x-ndjson" });
-  app.post("/call", bodyLimit({ maxSize: 256 * 1024,
+  app.post("/call", async (c, next) => {
+    // A browser says which page asks, or how the request relates to it. Relay's server says neither, and no page may read here.
+    if (c.req.header("Origin") !== undefined || c.req.header("Sec-Fetch-Site") !== undefined) return c.json({ error: "Only Relay's server can use this." }, 403);
+    await next();
+  }, bodyLimit({ maxSize: 256 * 1024,
     onError: (c) => ndjson(c, { type: "error", message: "The call is too large." }) }), async (c) => {
     // A simple cross-site request cannot send JSON, so other websites cannot add drafts.
     if (c.req.header("Content-Type")?.split(";")[0] !== "application/json")
@@ -104,7 +138,9 @@ export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pi
     const body = await c.req.json().catch(() => null);
     try {
       if (!isObject(body) || !isObject(body.arguments)) throw new InputError("Expected {operation, arguments}.");
-      return ndjson(c, { type: "result", result: { data: run(body.operation, body.arguments) } });
+      const { operation, arguments: args } = body;
+      if (typeof operation === "string" && reading.operations.some(({ name }) => name === operation)) return streamed(c, operation, args);
+      return ndjson(c, { type: "result", result: { data: run(operation, args) } });
     } catch (error) {
       if (error instanceof InputError) return ndjson(c, { type: "error", message: error.message });
       if (error instanceof UnreadableRecord) return ndjson(c, { type: "error", message: `${error.message}.` });

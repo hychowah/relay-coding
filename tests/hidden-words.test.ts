@@ -10,8 +10,8 @@ import type { Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { oneLine } from "../src/agent-shared.ts";
 import { describe as claudeTitle } from "../src/claude/claude-transcript.ts";
 import { describe as codexTitle } from "../src/codex/codex-transcript.ts";
-import { createCodingHistory, type Source } from "../src/coding-history.ts";
 import { codexItem, codexLines, said } from "./fixture.ts";
+import { over } from "./reading-world.ts";
 
 const LINE = "Message a mentioned session with the coding mailbox's send_to_session (provider:sessionId as given).";
 // Only the secret words have these characters, so six of them in a row are words that came out.
@@ -64,10 +64,10 @@ test("no words of a hidden workspace's session come out through a name that the 
     const text = Buffer.from(wrapped(Array.from({ length: 1 + below(2) }, () => form(...pick(named))).join("\n\n"))).toString(), got = await session("Mine."), started = await session(text);
     const sessions = [peer, briefed, quoting, got, started], told = new Map([...sessions.map(({ key, first }) => [key, first] as const), [got.key, text]]);
     const graph = { projects: [{ key: "orchestrator:/srv/one", name: "one", sessions }], quiet: [], workspaces: [space("one", false), space("far", true)], lines: [], features: [], forYou: { decisions: [], count: 0 }, tells: false, hideAfterHours: 24 };
-    const history = createCodingHistory({ graph: async () => structuredClone(graph), hidden: () => ["/srv/far"], history: async () => undefined,
-      conversation: async ({ agent, id }: { agent: string; id: string }) => ({ session: { status: "idle", replyRevision: 0 }, before: null, blocks: [{ id: "u", kind: "user", at: Date.parse(now), text: told.get(`${agent}:${id}` as Address) }] }) } as unknown as Source);
-    const overview = await history.call("sessions.overview", {}) as any;
+    const call = over({ graph: async () => structuredClone(graph), hidden: () => ["/srv/far"],
+      conversation: async ({ agent, id }) => ({ session: { status: "idle", replyRevision: 0 }, blocks: [{ id: "u", kind: "user", at: Date.parse(now), text: told.get(`${agent}:${id}` as Address) }] }) });
+    const overview = await call("sessions.overview");
     for (const { title } of overview.projects[0].sessions) assert.doesNotMatch(title, OUT, `turn ${turn}, a title of:\n${JSON.stringify(sessions, null, 1)}`);
-    for (const { key } of sessions) for (const message of (await history.call("sessions.messages", { sessionId: key }) as any).messages) assert.doesNotMatch(message.text, OUT, `turn ${turn}, from:\n${told.get(key)}\nwith:\n${JSON.stringify(named, null, 1)}`);
+    for (const { key } of sessions) for (const message of (await call("sessions.messages", { sessionId: key })).messages) assert.doesNotMatch(message.text, OUT, `turn ${turn}, from:\n${told.get(key)}\nwith:\n${JSON.stringify(named, null, 1)}`);
   }
 });

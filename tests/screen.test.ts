@@ -32,7 +32,7 @@ test("publishes the v2 manifest, operations and view described by the integratio
   assert.deepEqual([manifest.version, manifest.id, manifest.view], [2, "coding", { path: "/_relay/view" }]);
   assert.match(manifest.instructions, /Only the user can start a session/);
   const { operations } = await (await request("/_relay/operations")).json();
-  assert.deepEqual(operations.map((op: { name: string }) => op.name), ["sessions.targets", "sessions.draft", "sessions.status"]);
+  assert.deepEqual(operations.map((op: { name: string }) => op.name), ["sessions.targets", "sessions.draft", "sessions.status", "sessions.overview", "sessions.decision", "sessions.messages"]);
   for (const op of operations) assert.equal(op.inputSchema.type, "object");
   assert.equal((await call("sessions.start", { draftId: "x" })).type, "error");
   assert.match((await call("sessions.targets", { extra: 1 })).message, /Unknown arguments/);
@@ -57,13 +57,17 @@ test("publishes the v2 manifest, operations and view described by the integratio
 test("Relay's operations take exactly these inputs", async (t) => {
   const { request } = await setup(t);
   const text = { type: "string" };
-  assert.deepEqual((await (await request("/_relay/operations")).json()).operations.map(({ name, inputSchema }: any) => ({ name, inputSchema })), [
+  const inputs = (await (await request("/_relay/operations")).json()).operations.map(({ name, inputSchema: { properties, ...rest } }: any) => ({ name, inputSchema: { ...rest, properties: Object.fromEntries(Object.entries(properties).map(([key, { description, ...value }]: any) => [key, name === "sessions.draft" && description ? { ...value, description } : value])) } }));
+  assert.deepEqual(inputs, [
     { name: "sessions.targets", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     { name: "sessions.draft", inputSchema: { type: "object", properties: { targetId: text,
       agent: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Defaults to the target's first agent." },
       request: { type: "string", minLength: 1, maxLength: 20_000 }, title: { type: "string", maxLength: 120 } },
     required: ["targetId", "request"], additionalProperties: false } },
     { name: "sessions.status", inputSchema: { type: "object", properties: { draftId: text }, required: ["draftId"], additionalProperties: false } },
+    { name: "sessions.overview", inputSchema: { type: "object", properties: { page: text }, additionalProperties: false } },
+    { name: "sessions.decision", inputSchema: { type: "object", properties: { decisionId: text }, required: ["decisionId"], additionalProperties: false } },
+    { name: "sessions.messages", inputSchema: { type: "object", properties: { sessionId: text, before: text }, required: ["sessionId"], additionalProperties: false } },
   ]);
 });
 
@@ -186,7 +190,7 @@ test("only this app's own host names are served", async (t) => {
   assert.deepEqual(codex.calls, []);
 });
 
-test("the home screen lists recent sessions by project and last use, with only the fields it shows, and the agent never sees them", async (t) => {
+test("the home screen lists recent sessions by project and last use, with only the fields it shows, and the drafts' operations never say them", async (t) => {
   const { request, call, draft, status, action, dir } = await setup(t);
   // Claude Code's list is asked again after 5 s; earlier tests may have read it.
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 });
@@ -237,7 +241,7 @@ test("the home screen lists recent sessions by project and last use, with only t
   const rebound = await list({}, "http://rebound.test:3263");
   assert.deepEqual([rebound.status, await rebound.text()], [421, "Unknown host."]);
 
-  // The agent-facing protocol carries no conversation id, title or folder.
+  // What the protocol says of itself and of drafts carries no conversation id, title or folder. Reading has its own tests (coding-history.test.ts).
   const agentFacing = [
     await (await request("/_relay/manifest")).text(),
     await (await request("/_relay/operations")).text(),
@@ -247,7 +251,7 @@ test("the home screen lists recent sessions by project and last use, with only t
   await action(draftId, "start", { text: "x" });
   agentFacing.push(JSON.stringify(await status(draftId)));
   for (const text of agentFacing)
-    for (const leak of [repo[34], asking, "019f0000-0000-7000-8000-00000000c0de", "Session 34", "repo-1", "fix-x", "Only a prompt", "sessionId"])
+    for (const leak of [repo[34], asking, "019f0000-0000-7000-8000-00000000c0de", "Session 34", "repo-1", "fix-x", "Only a prompt"])
       assert.ok(!text.includes(leak), `agent-facing text includes ${leak}`);
 });
 

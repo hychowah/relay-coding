@@ -266,12 +266,12 @@ not read from real records. The tag that Claude Code 2.1.358 puts around the wor
 kind of message only, a subagent's report.
 
 Reading for Relay's agent is verified only against stand-ins: the cleaning in `tests/coding-text.test.ts` (that no
-word goes without a mark, over many made-up texts), the two
-operations in `tests/coding-history.test.ts` (over the app's own routes, synthetic Claude Code and Codex transcripts and a
-synthetic mailbox, and, for the kinds of decision, over made-up snapshots), and the copy's server, start and stop in
-`tests/reading-copy.test.ts`. Which repository a folder is in is tested in `tests/own-repository.test.ts` over real Git
-repositories made for it, and a device's only by its paths. In the copy's tests, a round of both operations leaves the data folder, the mailbox and the agents' files
-as they were once the app has read the same state. Not verified: Relay itself calling the copy, real transcripts, and how
+word goes without a mark, over many made-up texts), the
+operations in `tests/coding-history.test.ts` (over the app's own `/_relay/call`, synthetic Claude Code and Codex transcripts and a
+synthetic mailbox, and, for the kinds of decision, over made-up snapshots), and the stream and who may call in
+`tests/relay-reading.test.ts`. There, a round of the operations leaves the data folder, the mailbox and the agents' files
+as they were. Which repository a folder is in is tested in `tests/own-repository.test.ts` over real Git
+repositories made for it, and a device's only by its paths. Not verified: Relay itself calling this app, and how
 long a real overview takes. How Claude Code writes a message from another of its own sessions, and the output of a command
 typed in its terminal, was not read from a real transcript of its newest version.
 

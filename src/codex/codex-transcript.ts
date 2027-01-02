@@ -105,6 +105,12 @@ export async function describe(path: string, size: number, name: string | undefi
   return folder ? { folder, startedAt, ...prompt, title: name || prompt.title || basename(folder), onDevice, byScript } : undefined;
 }
 
+/** Whether a rollout does not begin with its `session_meta`, which Codex writes first. */
+export async function startGone(path: string, size: number) {
+  for await (const record of openingRecords(path, size)) return record?.type !== "session_meta";
+  return false;
+}
+
 /**
  * Which of this app's private app-servers a rollout, a subagent's included (Codex gives a subagent its parent's
  * originator), records as its originator, if any.

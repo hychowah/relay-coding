@@ -145,6 +145,12 @@ function displayed(root: string, text: string) {
   return id ? { text: end < 0 ? "" : text.slice(end + 2), attachment: { id, filenames } } : { text };
 }
 
+/** Whether a transcript begins after step 0, which agy writes first. */
+export async function startGone(path: string, size: number) {
+  const [first] = await lines(path, 0, Math.min(size, WINDOW));
+  return Number(parse(first?.text ?? "")?.step_index) > 0;
+}
+
 /** A conversation's start and first prompt, from the first window of its transcript. */
 export async function describe(path: string, size: number, attachmentRoot: string) {
   let startedAt = 0, prompt = "";

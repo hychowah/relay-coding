@@ -56,6 +56,12 @@ export async function describe(path: string, size: number) {
   return folder ? { folder, startedAt, ...prompt, title: title || prompt.title || "Claude conversation" } : undefined;
 }
 
+/** Whether the first message of a transcript follows one that is not in it. */
+export async function startGone(path: string, size: number) {
+  const first = (await lines(path, 0, Math.min(size, WINDOW))).map(({ text }) => parse(text)).find((record) => typeof record?.uuid === "string");
+  return typeof first?.parentUuid === "string";
+}
+
 /** An entry with its line's uuid and kind: text a person typed, the agent's line, or another (results, injected text). `effort`:
     the thinking effort the agent's line says it ran with (a top-level field, observed in lines of Claude Code 2.1.358). */
 export interface ClaudeEntry extends Entry { uuid: string; line: "user" | "assistant" | "other"; effort?: string }

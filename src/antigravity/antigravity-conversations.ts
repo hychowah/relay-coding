@@ -177,6 +177,11 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
       return { blocks: pageBlocks(entries, found.summary.folder).blocks, before: earlier };
     },
 
+    async startGone(id) {
+      const found = await find(id);
+      return !!found && agy.startGone(found.file.path, found.file.size);
+    },
+
     // What this app's process holds, then agy's list: agy writes the end of a turn only to its list, so the list's
     // database and its log are watched as well, before the transcript, whose watch's first call also covers a change
     // made meanwhile.

@@ -118,25 +118,47 @@ on this computer can also use them, from its server
 
 ## Reading operations
 
-Only the trial's reading copy ([setup.md](setup.md#reading-copy-for-relays-trial)) serves these. The app's own manifest and
-operations are as above.
+`/_relay/call` also answers these. It streams `progress` events, one at once and then every 10 seconds, and ends with one
+`result` or `error`. It refuses a request with an `Origin` or `Sec-Fetch-Site` header (403), since only a browser sends those.
+Reading starts, sends and saves nothing, and does not count as a visit.
 
 | Operation | Input | Result `data` |
 | --- | --- | --- |
-| `sessions.overview` | `{page?}` | `{madeAt, complete, missing, needsYou?, decisions, projects, next?}` |
-| `sessions.messages` | `{sessionId, before?}` | `{madeAt, complete, missing, sessionId, title, project, state, messages, earlier?}` |
+| `sessions.overview` | `{page?}` | `{madeAt, complete, missing, needsYou?, sessions, decisions, projects, next?}` |
+| `sessions.decision` | `{decisionId}` | `{madeAt, complete, missing, stands, …}` |
+| `sessions.messages` | `{sessionId, before?}` | `{madeAt, complete, missing, sessionId, title, project, state, stage?, git?, messages, earlier?}` |
 
-A decision is `{sessionId?, title?, project?, kind, asks, choices?, since?, blocksOtherWork?, putOff?, answerOnItsWay?, cut?}`, in
-For you's order, and `needsYou` is For you's number, absent while nobody can say. A project is `{name, sessions}`, each
-session `{sessionId, title, agent, orchestrator?, state, since?, stage?, now?, waitsFor?}`; `state` is the graph's, with
-`stopped` for `halted`. A message is `{from, sender?, at?, text, cut?}`, where `from` is `user`, `agent` or `another agent`.
+Times are local, to the minute and with the distance from UTC (`2027-01-02T09:38+08:00`).
+
+**Overview.** `needsYou` is For you's number, absent while nobody can say, and `decisions` are For you's, in its order, without
+those whose answer is on its way. `sessions` is `{onGraph, atRest}`: how many the graph draws, and how many it leaves out.
+A decision is `{decisionId, sessionId?, title?, project?, kind, asks, choices?, since?, blocksOtherWork?, putOff?, cut?}`.
+`decisionId` is the `ref` of the graph's decision. A project is `{name, sessions}`, each session `{sessionId, title, agent,
+orchestrator?, state, since?, stage?, inMain?, says?, latestReply?, mayNeedYou?, waitsFor?}`; `state` is the graph's, with `stopped` for
+`halted`. `inMain` (`yes`, `no` or `unknown`) stands where `stage` is `merged`, which sessions only report. The three texts are `{at?, text, cut?}`:
+
+- `says`: what the session last said it does, left out once a newer message was sent to the session.
+- `latestReply`: the last 300 characters of its latest reply; none for a merged, closed or sleeping session.
+- `mayNeedYou`: the newest line in its replies since the user last wrote that asks something, other than the closing question
+  and the questions among the decisions. It may be open or not.
+
+**Decision.** With `stands` true, the same fields as in the overview without `blocksOtherWork`, and `waitedForBy?`, the shown
+sessions that wait for it as `{sessionId, title}`, and `answerOnItsWay?`. One that is settled, hidden or unknown answers
+`stands: false` and the same `why`. While the mailbox cannot be read, the operation refuses, whatever the id.
+
+**Messages.** Also of a session at rest, whose `state` is `at rest`. `git` is `{branch?, mainBranch?, inMain, why?,
+uncommittedFilesInFolder?}`, about the branch that the session's folder has now (`src/workspaces/work-in.ts`). `inMain` is `yes`
+when git shows the branch's own commits, their changes one by one, or every file it changed in the main branch; `no` when the
+main branch still has a file as it was before; else `unknown`, with the reason in `why`. Git fetches and writes nothing, and a
+device is not asked. `missing` says when the agent's record itself shows that its beginning is gone; an OpenCode record never
+shows that. A message is `{from, sender?, at?, text, cut?}`, where `from` is `user`, `agent` or `another agent`.
 Messages come oldest first, the newest page by default. Steps, tool output, thinking and notes are not messages.
 
 An answer has at most 12,000 characters. `next` or `earlier` asks for the following page as `page` or `before`; after a
 change in between, the call is refused and says to ask again without it. `complete` is false when a page follows, when a
-text was cut (`cut`, a decision at 2,000 characters and a message at 4,000, in its middle) or when `missing` says what
-could not be read or was left out. Sessions long at rest are not in the overview and have no messages here, as they are
-not on the graph.
+decision or a message was cut (`cut`: a decision at 2,000 characters in the overview and 9,000 alone, a message at 4,000, in
+its middle) or when `missing` says what could not be read or was left out. In the overview it covers the sessions on the
+graph, not those at rest, and a shortened `says`, `latestReply` or `mayNeedYou` does not change it.
 
 Folder paths, private addresses and recognisable keys become `[path]`, `[address]` and `[key]`. Text that is JSON as a
 whole, as most approvals' input is, is cleaned value by value, and the rest of it stays as written. Characters that show

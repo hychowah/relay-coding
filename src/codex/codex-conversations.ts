@@ -263,6 +263,11 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
       return { blocks: pageBlocks(entries, about.folder).blocks, before: earlier };
     },
 
+    async startGone(id) {
+      const file = await find(id);
+      return !!file && codexTranscript.startGone(file.path, file.size);
+    },
+
     // Codex's status, approvals and saved title on this app's connection, then the rollout.
     watch: (id, onChange) => watchAll([() => codex.watch(id, onChange), () => watchTranscript(async () => (await find(id))?.path, onChange)]),
 

@@ -164,8 +164,8 @@ export interface Graph {
 }
 
 /** A session that the graph does not draw, of any age, also one that is finished or in a hidden project. `project` is the key
-    it has there. */
-export interface RestingSession { conversation: GraphSession["conversation"]; project: Side; lastWriteAt: number; mayBeHidden?: true }
+    it has there, and `stage` its change's, as long as nothing came after it. */
+export interface RestingSession { conversation: GraphSession["conversation"]; project: Side; lastWriteAt: number; stage?: Stage; mayBeHidden?: true }
 /** What only the reading for Relay's agent (coding-history.ts) gets beside the graph, and no screen. `of` has each drawn
     session by its conversation: its folder, and when the mailbox last brought it something or moved its stage (ms, or zero). */
 export interface BesideGraph { rest: RestingSession[]; of: ReadonlyMap<Side, { folder: string; toldAt: number }> }
@@ -552,8 +552,9 @@ function besideOf(facts: GraphFacts, { projects, quiet }: Pick<Graph, "projects"
   }
   const rest = new Map<Side, RestingSession>();
   for (const { agent, id, folder, lastWriteAt } of [...rows, ...older]) {
-    const side = sideOf({ agent, id }), project = projectOf(folder, roleOf.get(side), recordOf(side), places);
-    if (!drawn.has(side)) rest.set(side, { conversation: { agent, id }, project: roleSide(project), lastWriteAt, ...(isOwn(folder, project) ? {} : { mayBeHidden: true as const }) });
+    const side = sideOf({ agent, id }), record = recordOf(side), project = projectOf(folder, roleOf.get(side), record, places);
+    const stage = roleOf.has(side) || record?.led || resumedOf(record) !== undefined ? undefined : record?.stage;
+    if (!drawn.has(side)) rest.set(side, { conversation: { agent, id }, project: roleSide(project), lastWriteAt, ...(stage ? { stage } : {}), ...(isOwn(folder, project) ? {} : { mayBeHidden: true as const }) });
   }
   return { rest: [...rest.values()], of: new Map(rows.flatMap(({ agent, id, folder }) => {
     const side = sideOf({ agent, id }), session = drawn.get(side);

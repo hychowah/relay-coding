@@ -335,6 +335,11 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       return { blocks: pageBlocks(entries, about.folder).blocks, before: earlier };
     },
 
+    async startGone(id) {
+      const file = await claudeTranscript.newest(id);
+      return !!file && claudeTranscript.startGone(file.path, file.size);
+    },
+
     // Claude Code saves a job's choices only while it runs in the background, so a terminal session's job stays quiet.
     // The saved settings' watch starts first, then the watch of the tool permission request held for the screen, so
     // the transcript watch's first call also covers a change made meanwhile.

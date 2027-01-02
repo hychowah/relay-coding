@@ -1,24 +1,27 @@
-// The two reading operations over the app's own routes, its stand-in agents and a synthetic mailbox. Every name, path,
+// The reading operations as Relay's server calls them, over the app, its stand-in agents and a synthetic mailbox. Every name, path,
 // address and key is invented.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startGone as antigravityStart } from "../src/antigravity/antigravity-transcript.ts";
+import { startGone as claudeStart } from "../src/claude/claude-transcript.ts";
+import { startGone as codexStart } from "../src/codex/codex-transcript.ts";
 import { test } from "node:test";
 import { postStatus, record } from "../packages/coding-mailbox/src/message-log.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { askUser, closeQuestion } from "../packages/coding-mailbox/src/user-questions.ts";
 import type { Address } from "../packages/coding-mailbox/src/message-log.ts";
-import { createCodingHistory, NoAnswer, type Source } from "../src/coding-history.ts";
 import { ordinary, separate } from "./repositories.ts";
 import { claudeAgents, codexItem, codexLines, inFolder, permissionRequest, runPermissionHook, said, transcript } from "./fixture.ts";
-import { everything, hour, KEY, minute, PLANTED, refused, TAKEN, world } from "./reading-world.ts";
+import { everything, hour, KEY, minute, over, PLANTED, refused, TAKEN, world } from "./reading-world.ts";
 
 test("the overview gives what needs the user in its own words, then the projects, and keeps back what was planted in every field", async (t) => {
   const w = await world(t), { db, dir, repo, linked, claude } = w;
-  const lead = claude(repo, [["u", "Lead."], ["a", "Ready."]], hour), worker = claude(linked, [["u", `Fix it, ${PLANTED}`], ["a", "Done."]]);
-  const asks = claude(linked, [["u", "Tidy."], ["a", `All tidy. Shall I remove ${PLANTED}?`]]), held = claude(repo, [["u", "Run it."], ["a", "Running."]]), codexId = randomUUID();
+  const lead = claude(repo, [["u", "Lead."], ["a", "Ready."]], hour), worker = claude(linked, [["u", `Fix it, ${PLANTED}`], ["a", `Done, ${PLANTED}`]]);
+  const asks = claude(linked, [["u", "Tidy."], ["a", `May it go on so? It is at ${PLANTED}\n\nI go on.`], ["a", `All tidy. Shall I remove ${PLANTED}?`]]), held = claude(repo, [["u", "Run it."], ["a", "Running."]]), codexId = randomUUID();
   transcript(dir, "codex", codexId, inFolder(codexLines(codexId), join(dir, "secretplan")), Date.now() - minute);
   w.lead(repo, lead.side);
   record(db, { id: randomUUID(), from: lead.side, to: worker.side, kind: "brief", body: "Go" });
@@ -43,19 +46,22 @@ test("the overview gives what needs the user in its own words, then the projects
   assert.equal(of("approval").cut, true);
   assert.match(of("project").asks, /^It needs a change in Secretplan: Needs a route/);
   const repoProject = answer.projects.find(({ name }: any) => name === "Repo"), line = (id: string) => repoProject.sessions.find(({ sessionId }: any) => sessionId === id);
-  assert.match(line(worker.side).now, /^Testing see \[path\]/);
+  assert.match(line(worker.side).says.text, /^Testing see \[path\]/);
+  assert.match(line(worker.side).latestReply.text, /^Done, see \[path\]/);
+  assert.match(line(asks.side).mayNeedYou.text, /^May it go on so\? It is at see \[path\]/);
   assert.match(line(lead.side).title, /^Lead see \[path\]/);
   assert.deepEqual([line(lead.side).orchestrator, line(held.side).state, line(worker.side).agent], [true, "asking", "Claude Code"]);
   assert.ok(answer.projects.some(({ name, sessions }: any) => name === "Secretplan" && sessions[0].sessionId === `codex:${codexId}`));
   assert.equal(answer.complete, false, "something was cut");
-  for (const field of ["folder", "lastReply", "features", "lines", "says", "workspaces", "waitsForName"]) assert.ok(!text.includes(`"${field}"`), field);
+  for (const field of ["folder", "lastReply", "features", "lines", "workspaces", "waitsForName", "ref", "toldAt"]) assert.ok(!text.includes(`"${field}"`), field);
 });
 
 test("a short overview is complete, an agent that fails is named, and the rest stays readable", async (t) => {
   const w = await world(t), { side } = w.claude(w.repo, [["u", "Do it."], ["a", "Done."]], hour);
   const whole = await w.overview();
   assert.deepEqual([whole.complete, whole.missing, whole.needsYou, whole.next, whole.projects], [true, [], 0, undefined,
-    [{ name: "Repo", sessions: [{ sessionId: side, title: "Do it.", agent: "Claude Code", state: "idle", since: whole.projects[0].sessions[0].since }] }]]);
+    [{ name: "Repo", sessions: [{ sessionId: side, title: "Do it.", agent: "Claude Code", state: "idle", since: whole.projects[0].sessions[0].since, latestReply: { at: whole.projects[0].sessions[0].since, text: "Done." } }] }]]);
+  assert.deepEqual(whole.sessions, { onGraph: 1, atRest: 0 });
   writeFileSync(claudeAgents.list, "not a list");
   t.mock.timers.tick(minute);
   const part = await w.overview();
@@ -118,12 +124,12 @@ test("a session's messages say who wrote each and when, leave out steps, and kee
   assert.doesNotMatch(JSON.stringify(codex), TAKEN);
   assert.match(codex.messages.at(-1).text, /^Codex says see/);
   for (const gone of [`claude:${randomUUID()}`, "claude:x", `orchestrator:${repo}`, "", `nobody:${id}`]) await refused(w.messages(gone), /^This session is not shown in Coding now\.$/);
-  await refused(w.history().call("sessions.messages", {}), /not shown/);
-  await refused(w.history().call("sessions.messages", { sessionId: side, folder: "x" }), /^Unknown argument/);
-  await refused(w.history().call("sessions.start", {}), /^Unknown operation/);
+  await refused(w.call("sessions.messages", {}), /not shown/);
+  await refused(w.call("sessions.messages", { sessionId: side, folder: "x" }), /^Unknown argument/);
+  await refused(w.call("sessions.start", {}), /^Unknown operation/);
   await refused(w.messages(side, "abc"), /Ask again without before/);
   await refused(w.messages(side, "0.0123456789abcdef"), /Ask again without before/);
-  await refused(w.history({ conversation: async () => { throw new Error("/home/robin"); } }).call("sessions.messages", { sessionId: side }), /^Coding could not read this session's messages now\.$/);
+  await refused(w.call("sessions.messages", { sessionId: 5 }), /^Unknown argument/);
   assert.equal(db.isOpen, true);
 });
 
@@ -357,27 +363,29 @@ test("a name of a session's own is shown, also one that begins as the brief it g
 
 test("a workspace hidden while an answer is made is not in it, and a list nobody can be sure of answers nothing", async (t) => {
   const w = await world(t), { other, repo, dir } = w, secret = w.claude(other, [["u", "Secretplan"], ["a", "Shall I?"]]), own = w.claude(repo, [["u", "Mine"], ["a", "Shall I?"]]);
-  const late: Partial<Source> = { conversation: async (of) => { const found = await w.source.conversation(of); await w.hide(other); return found; } };
-  await refused(w.history(late).call("sessions.messages", { sessionId: secret.side }), /not shown/);
-  await w.hide(other, false);
-  const answer = JSON.stringify(await w.history(late).call("sessions.overview", {}));
-  assert.doesNotMatch(answer, /secretplan/i);
-  assert.match(answer, new RegExp(own.id));
+  // The press comes while the session's words are read.
+  const drawn = (await w.overview()).projects.map(({ name, sessions }: any) => ({ key: `orchestrator:/srv/${name}`, name, sessions: sessions.map(({ sessionId, title }: any) => ({ key: sessionId, conversation: { agent: "claude", id: sessionId.slice(7) }, title, state: "idle", since: 1, replyRevision: 1 })) }));
+  const hidden = new Set<string>(), spaces = () => drawn.map(({ key, name }: any) => ({ key, name, project: key.slice(13), targets: [name], ...(hidden.has(key.slice(13)) ? { hidden: true } : {}) }));
+  const late = over({ graph: async () => ({ projects: drawn.filter(({ key }: any) => !hidden.has(key.slice(13))), quiet: [], workspaces: spaces(), forYou: { decisions: [], count: 0 } }), hidden: () => [...hidden],
+    conversation: async ({ id }) => { hidden.add("/srv/Secretplan"); return { session: { status: "idle", title: id }, blocks: [{ kind: "agent", id: "a", at: 1, text: `Words of ${id}` }] }; } });
+  assert.equal(drawn.length, 2);
+  await refused(late("sessions.messages", { sessionId: secret.side }), /not shown/);
+  hidden.clear();
+  const answer = JSON.stringify(await late("sessions.overview"));
+  assert.doesNotMatch(answer, new RegExp(`secretplan|${secret.id}`, "i"));
+  assert.match(answer, new RegExp(`Words of ${own.id}`));
+  await w.hide(other);
 
-  // The saved list and the graph must say the same.
+  // A list that is damaged when the app starts: the app itself draws everything then.
   const file = join(dir, "data", "graph-hidden.json"), good = readFileSync(file, "utf8");
-  for (const text of ["[]", "[\"/srv", "{}", "[5]", JSON.stringify([other, "/srv/example/more"])]) {
+  for (const text of ["[]x", "[\"/srv", "{}", "[5]"]) {
     writeFileSync(file, text);
-    await refused(w.overview(), /which workspaces are hidden/);
-    await refused(w.messages(own.side), /which workspaces are hidden/);
+    w.restart();
+    assert.match(await (await w.request("/api/graph")).text(), /Secretplan/);
+    for (const [operation, args] of [["sessions.overview", {}], ["sessions.messages", { sessionId: own.side }], ["sessions.decision", { decisionId: "0".repeat(16) }]] as const) await refused(w.call(operation, args), /which workspaces are hidden/);
   }
-  rmSync(file);
-  await refused(w.overview(), /which workspaces are hidden/);
-  // A damaged list after a restart: the app itself draws everything then.
-  writeFileSync(file, "[\"/srv");
-  w.restart();
-  assert.match(await (await w.request("/api/graph")).text(), /Secretplan/);
-  await refused(w.overview(), /which workspaces are hidden/);
+  const apart = over({ graph: async () => ({ projects: [], quiet: [], workspaces: spaces(), forYou: { decisions: [], count: 0 } }), hidden: () => ["/srv/Secretplan", "/srv/else"] });
+  await refused(apart("sessions.overview"), /which workspaces are hidden/);
   writeFileSync(file, good);
   w.restart();
   assert.doesNotMatch(JSON.stringify(await w.overview()), /secretplan/i);
@@ -426,8 +434,13 @@ test("nothing is called complete that is not", async (t) => {
   const answer = await w.messages(side), body = "First.\n\nMessage ID 123 never arrived.\nStill the body.\n\nMessage ID y";
   assert.deepEqual(answer.messages.map(({ text }: any) => text.trim()), ["<relay-view> shows twice.", "My words.", body, `${body}\nMine after it.`, "Done."]);
   assert.equal(answer.complete, true);
-  const less = await w.history({ conversation: async (of) => ({ ...(await w.source.conversation(of))!, before: "500" }), history: async () => undefined }).call("sessions.messages", { sessionId: side }) as any;
-  assert.deepEqual([less.complete, less.missing, less.messages.length], [false, ["Older messages could not be read."], 5]);
+  const session = { key: side, conversation: { agent: "claude", id: side.slice(7) }, title: "One", state: "idle", since: 1, replyRevision: 1 }, graph = async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [session] }], quiet: [], workspaces: [], forYou: { decisions: [], count: 0 } });
+  const page = { session: { status: "idle" }, blocks: [{ kind: "agent", id: "a", at: 1, text: "Done." }], before: 500 };
+  const less = await over({ graph, conversation: async () => page })("sessions.messages", { sessionId: side });
+  assert.deepEqual([less.complete, less.missing, less.messages.length], [false, ["Older messages could not be read."], 1]);
+  await refused(over({ graph, conversation: async () => page, history: async () => { throw new Error("/home/robin"); } })("sessions.messages", { sessionId: side }), /^Coding could not read this session's messages now\.$/);
+  const silent = await over({ graph, conversation: async () => { throw new Error("/home/robin"); } })("sessions.overview");
+  assert.deepEqual([silent.complete, silent.missing, silent.projects[0].sessions.length], [false, ["The latest words of some sessions could not be read."], 1]);
 });
 
 test("every kind of decision says what it is about in words that were cleaned whole, and none of a hidden or lost session", async () => {
@@ -441,13 +454,14 @@ test("every kind of decision says what it is about in words that were cleaned wh
     [id(2)]: { session: { status: "waiting", asking: true, replyRevision: 1, prompt: { reason: "Pick", group: { id: "g", questions: [follow(`Red? ${PLANTED}`), follow("Blue?")] } } }, blocks: [] },
     [id(3)]: { session: { status: "idle", asking: true, replyRevision: 1 }, blocks: [{ kind: "step", id: "s", at, title: "Ask", detail: "", state: "pending", approval: { requestId: "r", state: "pending", followUp: follow(`Green? ${PLANTED}`) } }] },
     [id(4)]: { session: { status: "idle", asking: true, asked: "q", replyRevision: 1 }, blocks: [{ kind: "agent", id: "b", at, text: `Done.\n**Push with \`${KEY}\` to [it](/home/robin/x)?**` }] },
-    [id(5)]: { session: { status: "blocked", replyRevision: 1, prompt: { reason: `Trust ${PLANTED}` } }, blocks: [] } };
+    [id(5)]: { session: { status: "blocked", replyRevision: 1, prompt: { reason: `Trust ${PLANTED}` } }, blocks: [] }, [id(6)]: { session: { status: "idle" }, blocks: [] } };
   const decisions = [{ ...base(1, "approval"), requestId: "a", blocks: true }, { ...base(2, "form"), requestId: "g" }, { ...base(3, "follow-up"), requestId: "r" }, { ...base(4, "reply"), asked: "q" }, { ...base(5, "prompt"), requestId: "p" },
     { ...base(4, "question"), text: "Mailbox?", choices: [], laterMessages: 0, also: broken, later: true }, { ...base(6, "held"), requestId: "h" }, { ...base(6, "stopped"), replyRevision: 1 }, { ...base(6, "project"), ask: { why: PLANTED, named: "/srv/robin/far", project: { key: far, name: "Far" } }, answering: true },
     { id: "t:1", session: key, at, kind: "handover", says: broken }, { id: "u", session: `opencode:ses_gone`, at, kind: "undelivered", says: broken, name: "Gone words", reason: "", queued: [{ requestId: "x", sender: "Gone words", text: "Gone words" }] }];
   const graph = { projects: [{ key, name: "One", sessions: [1, 2, 3, 4, 5, 6].map((n) => session(n)) }], quiet: [], lines: [], features: [], forYou: { decisions, count: 10 }, tells: false, hideAfterHours: 48,
     workspaces: [{ key, project: "/srv/robin/one", name: "One", targets: ["one"] }, { key: far, project: "/srv/robin/far", name: "Far", targets: ["far"] }] as any[] };
-  const answered = async (hidden: string[]) => await createCodingHistory({ graph: async () => graph as any, hidden: () => hidden, conversation: async ({ id }) => snapshots[id], history: async () => undefined }).call("sessions.overview", {}) as any;
+  decisions.forEach((decision: any, index) => { decision.ref = `${index}`.repeat(16).slice(0, 16); });
+  const asked = (hidden: string[]) => over({ graph: async () => graph, hidden: () => hidden, conversation: async ({ id }) => snapshots[id] }), answered = (hidden: string[]) => asked(hidden)("sessions.overview");
   const answer = await answered([]), words = (kind: string) => answer.decisions.find((one: any) => one.kind === kind).asks;
   for (const taken of [TAKEN, new RegExp(broken), /Gone words/, /orchestrator:/]) assert.doesNotMatch(JSON.stringify(answer), taken);
   assert.match(words("approval"), /^Edit files\nsee \[path\][^]*\n\[path\]$/);
@@ -457,17 +471,25 @@ test("every kind of decision says what it is about in words that were cleaned wh
   assert.equal(words("reply"), "Push with [key] to it?");
   assert.match(words("prompt"), /^Trust see/);
   assert.equal(words("question"), "Mailbox?\n\nIts latest reply also asks: Push with [key] to it?");
-  assert.match(words("project"), /^It needs a change in another project: see/);
-  assert.deepEqual(answer.decisions.map(({ blocksOtherWork, putOff, answerOnItsWay }: any) => [blocksOtherWork, putOff, answerOnItsWay].findIndex(Boolean)), [0, -1, -1, -1, -1, 1, -1, -1, 2, -1, -1]);
+  // One whose answer is on its way is not listed, and says so when it is asked for.
+  const project = await asked([])("sessions.decision", { decisionId: "8".repeat(16) });
+  assert.match(project.asks, /^It needs a change in another project: see/);
+  assert.deepEqual([project.stands, project.answerOnItsWay, answer.decisions.some(({ kind }: any) => kind === "project")], [true, true, false]);
+  for (const line of answer.decisions) {
+    const { madeAt: _, complete: __, missing: ___, stands, ...one } = await asked([])("sessions.decision", { decisionId: line.decisionId }), { blocksOtherWork: ____, ...same } = line;
+    assert.deepEqual([stands, one], [true, same], "the same as in the overview");
+  }
+  assert.deepEqual(answer.decisions.map(({ blocksOtherWork, putOff }: any) => [blocksOtherWork, putOff].findIndex(Boolean)), [0, -1, -1, -1, -1, 1, -1, -1, -1, -1]);
   assert.deepEqual([answer.decisions.at(-2).project, answer.decisions.at(-1).project, answer.needsYou, answer.missing], ["One", undefined, 10, []]);
   // Nobody can say whether a session that is gone was in a hidden workspace.
   graph.workspaces[1] = { ...graph.workspaces[1], hidden: true };
   const less = await answered(["/srv/robin/far"]);
   assert.deepEqual([less.decisions.some(({ kind }: any) => kind === "undelivered"), less.needsYou, less.missing.length], [false, 9, 1]);
+  assert.equal((await asked(["/srv/robin/far"])("sessions.decision", { decisionId: "1".repeat(16) })).stands, true);
   // One that cannot be read says so, and the others stay.
   delete snapshots[id(1)];
   const unread = await answered(["/srv/robin/far"]);
-  assert.deepEqual([unread.decisions[0].asks, unread.decisions.length, unread.complete], ["What it asks could not be read.", 10, false]);
+  assert.deepEqual([unread.decisions[0].asks, unread.decisions.length, unread.complete], ["What it asks could not be read.", 9, false]);
 });
 
 test("a folder that no workspace lists gives no name of its own", async (t) => {
@@ -493,8 +515,8 @@ test("what is hidden is decided before the cleaning, whatever name the session t
     const session = { key: `claude:${id(1)}`, conversation: { agent: "claude", id: id(1) }, title, agentName: "", status: "idle", state: "idle", since: at, lastUsedAt: at, replyRevision: 1, ...more };
     const graph = { projects: [{ key: own, name: "One", sessions: [session] }], quiet: [], lines: [], features: [], forYou: { decisions: [], count: 0 }, tells: false, hideAfterHours: 48, workspaces: [{ key: own, project: "/srv/one", name: "One", targets: ["one"] }, { key: far, project: "/srv/far", name: "Far", targets: ["far"], hidden: true }] };
     const blocks = texts.map((text, index) => ({ kind: "user", id: `u${index}`, at, text }));
-    const history = createCodingHistory({ graph: async () => graph, hidden: () => ["/srv/far"], conversation: async () => ({ session: { status: "idle", asking: false, replyRevision: 1 }, blocks, before: null }), history: async () => undefined } as unknown as Source);
-    return { shown: (await history.call("sessions.overview", {}) as any).projects[0].sessions[0], read: await history.call("sessions.messages", { sessionId: session.key }) as any };
+    const call = over({ graph: async () => graph, hidden: () => ["/srv/far"], conversation: async () => ({ session: { status: "idle", asking: false, replyRevision: 1 }, blocks }) });
+    return { shown: (await call("sessions.overview")).projects[0].sessions[0], read: await call("sessions.messages", { sessionId: session.key }) };
   };
   // Names that the cleaning would change, or take the rest of their line with.
   for (const name of ["Launch", "Fix refresh token", "Rotate the API key", "Reset password", "Authorization", "Cookie", "Token: launch", "Move /home/robin/x", "Use \\e]0; launch", "$deliver-change launch", "Launch = now", "Costs $& more"]) {
@@ -514,4 +536,124 @@ test("what is hidden is decided before the cleaning, whatever name the session t
   assert.doesNotMatch(JSON.stringify(shown), /Secretplan/);
   // A tag of Claude Code that nothing closes is the user's own word.
   assert.deepEqual((await ask("Mine", ["<system-reminder> shows up. Why?", "<bash-stdout>x</bash-stdout>Mine"])).read.messages.map(({ text }: any) => text), ["<system-reminder> shows up. Why?", "Mine"]);
+});
+
+test("a decision that is gone, hidden, answered or never was gets one and the same answer", async (t) => {
+  const w = await world(t), { repo, other } = w;
+  const own = w.claude(repo, [["u", "Go"], ["a", "Shall I go on?"]]), secret = w.claude(other, [["u", "Go"], ["a", "Shall I go on too?"]]);
+  const open = (await w.overview()).decisions, ref = (side: string) => open.find(({ sessionId }: any) => sessionId === side).decisionId;
+  const ask = async (decisionId: unknown) => { const { madeAt: _, ...rest } = await w.call("sessions.decision", { decisionId }); return rest; };
+  const shown = await ask(ref(own.side)), closed = await ask("0".repeat(16));
+  assert.deepEqual([shown.stands, shown.complete, shown.asks, shown.sessionId, shown.project], [true, true, "Shall I go on?", own.side, "Repo"]);
+  assert.deepEqual(closed, { complete: true, missing: [], stands: false, why: "Coding has no open decision under this id. It may be settled, or have a new id since Coding restarted: ask for the overview again." });
+  assert.equal((await ask(ref(secret.side))).stands, true);
+  await w.hide(other);
+  // An answer the session took: its words moved on.
+  w.claude(repo, [["u", "Go"], ["a", "Shall I go on?"], ["u", "Yes."], ["a", "Done."]], 1, own.id);
+  for (const id of [ref(secret.side), ref(own.side), "", "x", "../..", `claude:${secret.id}`]) assert.deepEqual(await ask(id), closed, id);
+  await refused(w.call("sessions.decision", { decisionId: 5 }), /^Unknown argument/);
+  await refused(w.call("sessions.decision", { decisionId: "x", what: "y" }), /^Unknown argument/);
+});
+
+test("a decision names the shown sessions that wait for it, and nothing says that a hidden one does", async () => {
+  const session = (key: string, title: string, waitsFor?: string) => ({ key, conversation: { agent: "claude", id: key.slice(7) }, title, state: waitsFor ? "waiting" : "asking", since: 1, replyRevision: 1, ...(waitsFor ? { waitsFor } : {}) });
+  const side = (n: number) => `claude:0000000${n}-0000-4000-8000-000000000000`, spaces = [{ key: "orchestrator:/srv/far", name: "Far", project: "/srv/far", targets: ["far"], hidden: true }, { key: "orchestrator:/srv/one", name: "One", project: "/srv/one", targets: ["one"] }];
+  const decision = { id: "question:1", ref: "a".repeat(16), session: side(1), kind: "question", at: 1, text: "Which port?", choices: [], blocks: 2 };
+  const graph = (over: object = {}) => async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [session(side(1), "Asks"), session(side(2), "Waits", side(1)), session(side(3), "Other")] }], quiet: [], workspaces: spaces, forYou: { decisions: [decision], count: 1 }, ...over });
+  const args = { decisionId: "a".repeat(16) }, hidden = () => ["/srv/far"], answer = await over({ graph: graph(), hidden })("sessions.decision", args);
+  assert.deepEqual(answer.waitedForBy, [{ sessionId: side(2), title: "Waits" }]);
+  // While the mailbox cannot be read, the answer does not depend on the id.
+  for (const decisionId of ["a".repeat(16), "b".repeat(16), "x"]) await refused(over({ graph: graph({ incomplete: true }), hidden })("sessions.decision", { decisionId }), /^Coding cannot read the coding mailbox now/);
+});
+
+test("what a decision asks is given whole up to the size of an answer, also in signs that need more room", async () => {
+  const side = "claude:00000001-0000-4000-8000-000000000000", decision = (why: string) => ({ id: "project:1", ref: "a".repeat(16), session: side, kind: "project", at: 1, says: "Cut.", ask: { why } });
+  const ask = (text: string) => over({ graph: async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [{ key: side, conversation: { agent: "claude", id: side.slice(7) }, title: "One", state: "asking", since: 1, replyRevision: 1 }] }], quiet: [], workspaces: [], forYou: { decisions: [decision(text)], count: 1 } }) })("sessions.decision", { decisionId: "a".repeat(16) });
+  const whole = "Which of these? ".repeat(200).trim();
+  assert.deepEqual(await ask(whole).then(({ asks, cut, complete }) => [asks, cut, complete]), [`It needs a change in another project: ${whole}`, undefined, true]);
+  for (const text of ["word ".repeat(4_000) + "so?", "\"\n".repeat(9_000) + "so?", "要".repeat(20_000) + "？"]) {
+    const answer = await ask(text);
+    assert.deepEqual([answer.cut, answer.complete, JSON.stringify(answer).length <= 12_000], [true, false, true]);
+  }
+});
+
+test("a status that is older than the last message sent to its session is not given as what it does now", async () => {
+  const side = "claude:00000001-0000-4000-8000-000000000000", at = Date.parse("2027-01-02T01:00:00Z");
+  const graph = async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [{ key: side, conversation: { agent: "claude", id: side.slice(7) }, title: "One", state: "idle", since: 1, replyRevision: 1, report: { now: "Testing", at } }] }], quiet: [], workspaces: [], forYou: { decisions: [], count: 0 } });
+  const line = async (toldAt: number, userAt: number) => (await over({ graph, beside: { of: new Map([[side, { folder: "/srv/one", toldAt }]]) }, conversation: async () => ({ session: { status: "idle" }, blocks: [{ id: "u", kind: "user", at: userAt, text: "Go" }, { id: "a", kind: "agent", at: at + 9, text: `${"Long ago. ".repeat(60)}The end.` }] }) })("sessions.overview")).projects[0].sessions[0];
+  const given = await line(at - 1, at - 1);
+  assert.equal(given.says.text, "Testing");
+  assert.match(given.says.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d[+-]\d\d:\d\d$/);
+  assert.equal(Date.parse(given.says.at), at, "the same moment, by the user's clock");
+  assert.ok(given.latestReply.cut && given.latestReply.text.startsWith("…") && given.latestReply.text.endsWith("The end.") && given.latestReply.text.length <= 301);
+  assert.deepEqual([(await line(at + 1, 1)).says, (await line(0, at + 1)).says], [undefined, undefined]);
+});
+
+test("a question inside an earlier passage may need the user until they write again, and never twice", async () => {
+  const side = "claude:00000001-0000-4000-8000-000000000000", words = "May the old address go? I kept it.";
+  const line = async (blocks: [string, string][], decisions: object[] = []) => (await over({ graph: async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [{ key: side, conversation: { agent: "claude", id: side.slice(7) }, title: "One", state: "idle", since: 1, replyRevision: 1 }] }], quiet: [], workspaces: [], forYou: { decisions, count: decisions.length } }),
+    conversation: async () => ({ session: { status: "idle" }, blocks: blocks.map(([kind, text], index) => ({ id: `${index}`, kind, at: index + 1, text })) }) })("sessions.overview")).projects[0].sessions[0].mayNeedYou?.text;
+  assert.equal(await line([["user", "Go"], ["agent", words], ["agent", "All done."]]), words);
+  assert.equal(await line([["user", "Go"], ["agent", words], ["user", "Yes."], ["agent", "All done."]]), undefined, "answered");
+  assert.equal(await line([["user", "Go"], ["agent", "All done.\n\nShall I go on?"]]), undefined, "the closing question is a decision, or was set aside");
+  assert.equal(await line([["user", "Go"], ["agent", words]], [{ id: "question:1", ref: "a".repeat(16), session: side, kind: "question", at: 1, text: "May the old address go?", choices: [] }]), undefined, "asked in the mailbox already");
+});
+
+test("the messages of a session at rest are read, with git's word on its work, and a hidden one stays as gone", async (t) => {
+  const w = await world(t), { repo, linked, other } = w, git = (folder: string, ...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args]);
+  const old = w.claude(repo, [["u", `Fix it, ${PLANTED}`], ["a", "Done."]], 60 * 24 * hour), work = w.claude(linked, [["u", "Build it"], ["a", "Done. All of it is merged."]], 60 * 24 * hour), secret = w.claude(other, [["u", "Plan it"], ["a", "Done."]], 60 * 24 * hour);
+  for (let n = 0; n < 5; n++) w.claude(repo, [["u", `Newer ${n}`], ["a", "Done."]], 59 * 24 * hour);
+  const counts = async () => { const { sessions } = await w.overview(); return [sessions.onGraph + sessions.atRest, (await w.overview()).projects.some(({ sessions }: any) => sessions.some(({ sessionId }: any) => [old.side, secret.side].includes(sessionId)))]; };
+  assert.deepEqual(await counts(), [8, false]);
+  writeFileSync(join(linked, "new.txt"), "x");
+  git(linked, "add", "new.txt"); git(linked, "commit", "-q", "-m", "Work");
+  writeFileSync(join(linked, "more.txt"), "x");
+  const answer = await w.messages(old.side);
+  assert.deepEqual([answer.state, answer.project, answer.messages.length, answer.complete, answer.missing], ["at rest", "Repo", 2, true, []]);
+  assert.match(answer.title, /^Fix it, see \[path\]/);
+  assert.doesNotMatch(JSON.stringify(answer), TAKEN);
+  const branch = execFileSync("git", ["-C", linked, "branch", "--show-current"], { encoding: "utf8" }).trim();
+  assert.deepEqual(answer.git, { branch: "main", mainBranch: "main", inMain: "unknown", why: "Its folder is on the main branch itself, so git cannot tell its work from other work there.", uncommittedFilesInFolder: 0 });
+  assert.deepEqual((await w.messages(work.side)).git, { branch, mainBranch: "main", inMain: "no", uncommittedFilesInFolder: 1 }, "whatever the session says of it");
+  git(repo, "merge", "-q", "--no-edit", branch);
+  assert.equal((await w.messages(work.side)).git.inMain, "yes");
+
+  assert.equal((await w.messages(secret.side)).project, "Secretplan");
+  await w.hide(other);
+  const say = async (side: string) => w.messages(side).then(() => assert.fail(), (error) => error.message);
+  assert.equal(await say(secret.side), await say("claude:00000009-0000-4000-8000-000000000000"));
+  assert.deepEqual(await counts(), [7, false]);
+  // Of one at rest the title is checked as on the graph.
+  const told = w.claude(repo, [["u", `Another Claude session sent a message:\n${envelope(secret.side, "Secret brief", { messageId: randomUUID(), kind: "brief" })}`], ["a", "Done."]], 61 * 24 * hour);
+  assert.doesNotMatch(JSON.stringify(await w.messages(told.side)), new RegExp(`Secret brief|${secret.id}`));
+});
+
+test("git's word is in the overview only where a merge was reported, and nothing it cannot show reads as merged", async () => {
+  const side = (n: number) => `claude:0000000${n}-0000-4000-8000-000000000000`, session = (n: number, stage?: string) => ({ key: side(n), conversation: { agent: "claude", id: side(n).slice(7) }, title: `S${n}`, state: stage === "merged" ? "merged" : "idle", since: 1, replyRevision: 1, ...(stage ? { stage } : {}) });
+  const asked: string[] = [], words: Record<string, any> = { "/srv/1": { inMain: "no", branch: `fix-${KEY}` }, "/srv/2": { inMain: "yes" } };
+  const call = over({ graph: async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [session(1, "merged"), session(2, "merged"), session(3, "merged"), session(4, "building")] }], quiet: [], workspaces: [], forYou: { decisions: [], count: 0 } }),
+    beside: { of: new Map([1, 2, 3, 4].map((n) => [side(n), { folder: `/srv/${n}`, toldAt: 0 }])) }, conversation: async ({ id }) => ({ session: { status: "idle", folder: `/srv/${id[7]}` }, blocks: [{ id: "a", kind: "agent", at: 1, text: "Merged." }] }),
+    git: async (folder) => { asked.push(folder); if (!words[folder]) throw new Error("/home/robin"); return words[folder]; } });
+  assert.deepEqual((await call("sessions.overview")).projects[0].sessions.map(({ stage, inMain }: any) => [stage, inMain]), [["merged", "no"], ["merged", "yes"], ["merged", "unknown"], ["building", undefined]]);
+  assert.deepEqual(asked.sort(), ["/srv/1", "/srv/2", "/srv/3"]);
+  const one = await call("sessions.messages", { sessionId: side(1) }), failed = await call("sessions.messages", { sessionId: side(3) });
+  assert.deepEqual([one.stage, one.git.inMain], ["merged", "no"]);
+  assert.match(one.git.branch, /\[key\]/);
+  assert.deepEqual(failed.git, { inMain: "unknown", why: "Git could not answer this now." });
+});
+
+test("a record that shows its beginning is gone is said to, for each agent that shows it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "start-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const file = (name: string, lines: object[]) => { const path = join(dir, name); writeFileSync(path, lines.map((line) => JSON.stringify(line) + "\n").join("")); return [path, statSync(path).size] as const; };
+  for (const [read, whole, cut] of [
+    [claudeStart, [{ type: "summary" }, { type: "user", uuid: "a", parentUuid: null }, { type: "user", uuid: "b", parentUuid: "a" }], [{ type: "summary" }, { type: "user", uuid: "b", parentUuid: "a" }]],
+    [codexStart, [{ type: "session_meta", payload: {} }, { type: "event_msg" }], [{ type: "event_msg" }]],
+    [antigravityStart, [{ step_index: 0 }, { step_index: 1 }], [{ step_index: 7 }]],
+  ] as const) assert.deepEqual([await read(...file("whole", [...whole])), await read(...file("cut", [...cut])), await read(...file("empty", []))], [false, true, false]);
+
+  const side = "claude:00000001-0000-4000-8000-000000000000";
+  const answer = await over({ graph: async () => ({ projects: [{ key: "orchestrator:/srv/one", name: "One", sessions: [{ key: side, conversation: { agent: "claude", id: side.slice(7) }, title: "One", state: "idle", since: 1, replyRevision: 1 }] }], quiet: [], workspaces: [], forYou: { decisions: [], count: 0 } }),
+    conversation: async () => ({ session: { status: "idle" }, blocks: [{ id: "a", kind: "agent", at: 1, text: "Done." }] }), startGone: async () => true })("sessions.messages", { sessionId: side });
+  assert.deepEqual([answer.complete, answer.missing], [false, ["The beginning of this conversation is gone from the agent's record."]]);
 });

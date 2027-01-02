@@ -246,7 +246,7 @@ test("the quiet reading draws the same graph, saves nothing and says what the gr
   assert.deepEqual([...beside.of], [[lead, { folder: project, toldAt: at - 2 * hour }], [drawn, { folder: linked, toldAt: at - 2 * hour }]], "a message that never arrived told nothing");
   // No folder here exists, so beside a hidden project nobody can say of any that it is its project's.
   const mayBeHidden = true, rested = beside.rest.map(({ conversation: { id }, project, lastWriteAt, ...rest }) => [`claude:${id}`, project, at - lastWriteAt, rest]);
-  assert.deepEqual(rested, [[hidden, `orchestrator:${away}`, 0, { mayBeHidden }], ["claude:old", role, 90 * hour, { mayBeHidden }], ["claude:cleaned", "orchestrator:/srv/else", 90 * hour, { mayBeHidden }], ["claude:worker", role, 90 * hour, { mayBeHidden }]]);
+  assert.deepEqual(rested, [[hidden, `orchestrator:${away}`, 0, { mayBeHidden }], ["claude:old", role, 90 * hour, { mayBeHidden }], ["claude:cleaned", "orchestrator:/srv/else", 90 * hour, { mayBeHidden }], ["claude:worker", role, 90 * hour, { stage: "building", mayBeHidden }]]);
 });
 
 /** One session in each state at rest, the last message of each `age` ago, in a project that a working session keeps. */

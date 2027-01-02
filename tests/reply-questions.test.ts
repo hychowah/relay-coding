@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import type { Agent as AnyAgent } from "../src/config.ts";
 
 type Agent = Exclude<AnyAgent, "opencode">; // tests/opencode.test.ts has its own
-import { createReplyQuestions, endsWithQuestion, replyQuestion } from "../src/reply-questions.ts";
+import { createReplyQuestions, endsWithQuestion, questionsIn, replyQuestion } from "../src/reply-questions.ts";
 import { createCodexConversations } from "../src/codex/codex-conversations.ts";
 import type { Codex } from "../src/codex/codex.ts";
 import { ClaudeAsked, CodexTitles, DismissedFollowUps, DismissedQuestions, SessionCleanup } from "../src/store.ts";
@@ -113,6 +113,18 @@ for (const agent of AGENTS) test(`a question ${agent} left open asks without a p
   assert.deepEqual([(await w.look(agent, id)).asking, (await w.look(agent, id)).finished], [false, true]);
   await w.act(agent, id, "finish", { finished: false, lastUsedAt: last.lastUsedAt });
   assert.deepEqual([(await w.look(agent, id)).asked, (await w.look(agent, id)).finished], [last.asked, false]);
+});
+
+test("the lines of a reply that ask are found wherever they stand, without code, quotes and headings", () => {
+  for (const [text, found] of [
+    ["Done.\n\nShould the old address keep working? I left it on.\n\nAll tests pass.", ["Should the old address keep working? I left it on."]],
+    ["- **Shall I remove it?** It is old.\n1. Which port should it use? 8080 or 9090", ["Shall I remove it? It is old.", "Which port should it use? 8080 or 9090"]],
+    ["See [the plan](/srv/a?b): is it right?", ["See the plan: is it right?"]], ["要不要删除旧地址？我先保留。", ["要不要删除旧地址？我先保留。"]], ["Kept both (or is one enough?).", ["Kept both (or is one enough?)."]],
+    ["## What changed here now?\n\nWhy? Because.\n\n> Do you want it?", []], ["```\nis this a code question?\n```\nRun `is it a ? b : c` now.", []], ["Look:\n\n    is this code too?", []], ["It is at https://example.com/a?b=1 now.", []], ["No question.", []],
+  ] as [string, string[]][]) assert.deepEqual(questionsIn(text), found, text);
+  const began = performance.now();
+  for (const text of ["a ".repeat(200_000) + "?", "a".repeat(400_000) + "?", "[".repeat(400_000) + "?", "`".repeat(400_001) + "?", "？".repeat(200_000), "*".repeat(400_000) + "?"]) questionsIn(text);
+  assert.ok(performance.now() - began < 2_000, "a long line is read once");
 });
 
 test("a question counts beyond the listed rows, and in the graph", async (t) => {

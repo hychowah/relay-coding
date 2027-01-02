@@ -36,6 +36,7 @@ import { listenForClaudePermissions, type ClaudePermissions } from "./claude/cla
 import { createFollow } from "./conversation-follow.ts";
 import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
+import { createCodingHistory } from "./coding-history.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
 import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, GraphPlaces, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
@@ -56,6 +57,7 @@ import { asksIn } from "./session-asks.ts";
 import { damageNote } from "./saved-record.ts";
 import { canFinish, createSessionList, listed } from "./session-list.ts";
 import { groupOf, namesOf, placeIn } from "./workspaces/places.ts";
+import { unknown, workIn } from "./workspaces/work-in.ts";
 import { createWorkspaces } from "./workspaces/workspaces.ts";
 import { projectIn, treeOf, type Change, type Worktree } from "./workspaces/worktrees.ts";
 import { localHost } from "./workspace-host.ts";
@@ -164,9 +166,6 @@ export function createCodingApp({ hosts, targets, parentOrigins, store, folders,
     // cache may still store, so it is replaced too.
     if (!/\bimmutable\b/.test(c.res.headers.get("Cache-Control") ?? "")) c.header("Cache-Control", "no-store");
   });
-
-  // A workspace on another device with no agent allowed is only browsed, so the Relay agent is not offered it.
-  app.route("/_relay", relayRoutes(targets.filter((target) => target.agents.length), store));
 
   // Only the Relay route may let a checked parent frame the screen.
   function screenPage(c: Context, parent?: string) {
@@ -729,6 +728,24 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
       queued: (await senders.signQueue(queued.map(({ messageId, from, text }) => ({ requestId: messageId, from, text })))).map(({ requestId, sender, text }) => ({ requestId, sender, text })) }))),
     notWaiting: setNotWaiting, answered: setAsideAfter,
     dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss") });
+  // What Relay's agent may ask. Reading goes past every route, so it is no visit, starts nothing and saves nothing it saw.
+  const reading = createCodingHistory({ sessions: forYou.quietly, hidden: () => graphHidden.certain,
+    conversation: async ({ agent, id }) => {
+      const found = await agents[agent].words(id, true), name = names.get(agent, id);
+      return found && name ? { ...found, listed: { ...found.listed, title: name } } : found;
+    },
+    history: ({ agent, id }, before) => agents[agent].history(id, before),
+    startGone: async ({ agent, id }) => await agents[agent].startGone?.(id) ?? false,
+    git: async (folder) => {
+      const place = placeIn(await workspaces.listed(), folder);
+      if (!place) return unknown("Its folder is in no workspace of Coding.");
+      if (place.target.device) return unknown("Its folder is on another device, which Coding does not ask for this.");
+      if (!place.hasGit) return unknown("Its folder has no Git repository that Coding lists.");
+      const checked = await worktreeRoot(place.target, place.worktree);
+      return "refused" in checked ? unknown("Its folder is not where the workspace has it.") : workIn(checked.root);
+    } });
+  // A workspace on another device with no agent allowed is only browsed, so the Relay agent is not offered it.
+  app.route("/_relay", relayRoutes(targets.filter((target) => target.agents.length), store, reading));
   // Whether the user is here, by the update streams that visible pages hold open, and what they missed (visits.ts).
   const visits = createVisits({ store: new VisitStore(dataDir), look: ({ agent, id }) => agents[agent].now(id), happened: graph.happened });
   app.get("/api/graph", async (c) => {

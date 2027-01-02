@@ -33,10 +33,10 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await press(box(page, 'atlas'));
     await hub(page, 'atlas').waitFor({ state: 'detached' });
     assert.equal(await list(page).isVisible(), true, 'the list stays open');
-    await label.getByText(options ? '2' : '2 waiting', { exact: true }).waitFor();
+    await label.getByText(options ? '1' : '1 waiting', { exact: true }).waitFor();
     assert.equal(await top(), before, 'and moves nothing');
-    assert.equal(await words(), options ? '2 hidden, 2 waiting, Hide after 24 h' : '2 hidden, 2 waiting');
-    assert.match(await list(page).locator('label', { hasText: 'Repo' }).innerText(), /2 waiting/);
+    assert.equal(await words(), options ? '2 hidden, 1 waiting, Hide after 24 h' : '2 hidden, 1 waiting');
+    assert.match(await list(page).locator('label', { hasText: 'Repo' }).innerText(), /1 waiting/, 'the question, and not the session that is only quiet');
     assert.equal(await s.node('Read the new export format').count(), 0);
     assert.equal(await page.locator('.link.crossing').count(), 0);
     assert.deepEqual(await (await s.request('/api/graph/waiting')).json(), { decisions: [], count: 0 });
@@ -45,7 +45,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     await list(page).waitFor({ state: 'detached' });
     assert.equal(await focused(label), true);
     await page.reload();
-    await label.getByText(options ? '2' : '2 waiting', { exact: true }).waitFor();
+    await label.getByText(options ? '1' : '1 waiting', { exact: true }).waitFor();
     // Back at once.
     await page.getByRole('button', { name: /^You/ }).click();
     await overlay(page).getByText('Nothing needs you in the workspaces that show').waitFor();

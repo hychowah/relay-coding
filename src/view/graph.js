@@ -5,7 +5,7 @@
 import { api, html, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { useMemo } from './preact.js';
 import { showStatus } from './drafts.js';
-import { arrange, crosses, homeOf, lanesOf, YOU } from './graph-layout.js';
+import { arrange, crosses, homeOf, laneTracks, lanesOf, mapTracks, YOU } from './graph-layout.js';
 import { GraphMap } from './graph-map.js';
 import { Ghost } from './graph-carry.js';
 import { Bar, waitingFor } from './graph-bar.js';
@@ -222,7 +222,7 @@ function Desk(props) {
     arranged = { ...arrange(graph.projects, queue, arranged, drops), queue, led };
     return { at: arranged.at, queue, asked, drops };
   }, [graph]);
-  const { lines, ends, beside, asks } = drawingOf(props, at, queue);
+  const { lines, ends, beside, asks } = useDrawing(props, at, queue, mapTracks);
   const asking = asks.map((key) => ({ key, name: sessions.get(key)?.name ?? graph.projects.find((project) => project.key === key)?.name }));
   const clear = !panel ? [] : panel.kind === 'you' ? [YOU, ...ends] : panel.kind === 'project' ? [panel.key] : panel.kind === 'pair' ? ends : [picked, ...ends].filter(Boolean);
   const carry = { graph, foot, set: setCarried, drop: (drop) => moveProject(drop.key, drop.up ? 'up' : 'down', drop),
@@ -249,7 +249,7 @@ function Lanes(props) {
     if (!graph.incomplete) laned = layout;
     return layout;
   }, [graph, size, foot]);
-  const { lines, ends, beside, asks } = drawingOf(props, at, []);
+  const { lines, ends, beside, asks } = useDrawing(props, at, [], laneTracks);
   return html`<${GraphLanes} at=${at} width=${width} height=${height} lines=${lines} target=${target} sure=${surely(graph)}>
     <${Places} ...${props} at=${at} queue=${[]} ends=${ends} beside=${beside} upright />
     ${!graph.projects.length && html`<p class="graph-empty quiet">No session to show.</p>`}
@@ -270,24 +270,25 @@ function messageLines(graph, at) {
   }).filter(({ left }) => left > 0);
 }
 
-/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, or what the decision that is open in You is about, and `beside` what a line joins to it. */
-function drawingOf({ graph, names, sessions, picked, panel, app, opened }, at, queue) {
+/** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, or what the decision that is open in You is about, and `beside` what a line joins to it.
+ * `tracksOf`: the layout's own, for which way a line between projects goes. */
+function useDrawing({ graph, names, sessions, picked, panel, app, opened }, at, queue, tracksOf) {
   const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? opened ? [opened.session] : waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
   const touches = (a, b) => ['pair', 'feature'].includes(panel?.kind) ? ends.includes(a) && ends.includes(b) : ends.includes(a) || ends.includes(b);
   const lines = graph.projects.flatMap((project) => project.sessions.map(({ key }) => ({ key: `thread|${key}`, from: key, to: project.key, thread: true })));
   for (const key of queue) if (at.has(homeOf(key))) lines.push({ key: `thread|${homeOf(key)}`, from: homeOf(key), to: at.get(key).project, thread: true });
-  let lane = 0;
   const messages = messageLines(graph, at), beside = new Set(messages.flatMap(({ a, b }) => [...ends.includes(a) ? [b] : [], ...ends.includes(b) ? [a] : []]));
   for (const { a, b, newest, due, crossing, failed, left } of messages) {
     const { from, to } = due ?? newest;
-    lines.push({ key: `${a}|${b}`, from, to, lane: crossing ? lane++ : 0, colour: failed ? 'failed' : crossing ? 'crossing' : due ? 'due' : 'settled', moves: !!due,
+    lines.push({ key: `${a}|${b}`, from, to, colour: failed ? 'failed' : crossing ? 'crossing' : due ? 'due' : 'settled', moves: !!due,
       strength: failed ? [.9, .35, .1] : crossing ? [.3 * left, .45 * left, .9 * left] : due ? [.04, .3, .8] : [.04, .3 * left, .85 * left], dim: panel && !touches(a, b),
       label: `${KIND_LABELS[newest.kind]} from ${names.get(newest.from)} to ${names.get(newest.to)}, ${since(newest.at)}${due ? ', waiting for a reply' : ''}`, pick: () => app.pick({ kind: 'pair', a, b }) });
   }
   const asks = [...new Set([...queue, ...waitingKeys(graph, sessions, 'asking')])];
   for (const key of asks) lines.push({ key: `${key}|${YOU}`, from: key, to: YOU, colour: 'asking', moves: true, strength: [.04, .35, .95],
     dim: panel && !ends.includes(key) });
-  return { lines, ends, beside, asks };
+  const tracks = useMemo(() => tracksOf(at, lines), [at, lines.map(({ from, to }) => `${from} ${to}`).join()]);
+  return { lines: lines.map((line) => ({ ...line, tracks: tracks.get(line.key) })), ends, beside, asks };
 }
 
 /** Counts how often this number rose while it showed, as a key that plays an animation once more. */
@@ -299,11 +300,11 @@ function useRises(value) {
 }
 
 let drawn = 0; // a number of its own for each line and place, so that a new one leaves the motion of the others alone
-function Line({ id, thread, colour, moves, strength, dim, label, pick }) {
+function Line({ id, thread, tracks, colour, moves, strength, dim, label, pick }) {
   const [number] = useState(() => ++drawn);
   if (thread) return html`<g data-line=${id}><path class="thread" /></g>`;
   const delay = { animationDelay: `${-.7 * (number % 12)}s` };
-  return html`<g data-line=${id} class="link ${colour} ${dim ? 'dim' : ''}">
+  return html`<g data-line=${id} class="link ${colour} ${tracks ? 'beside' : ''} ${dim ? 'dim' : ''}">
     <defs><linearGradient id=${`graph-line-${number}`} gradientUnits="userSpaceOnUse">
       ${strength.map((opacity, stop) => html`<stop offset=${[0, .55, 1][stop]} stop-opacity=${opacity} />`)}</linearGradient></defs>
     <path class="stroke" stroke=${`url(#graph-line-${number})`} />

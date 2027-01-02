@@ -339,6 +339,59 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
     assert.deepEqual(s.failures, []);
   });
 
+// `stays`: one that makes room for the others there.
+for (const [size, options, stays] of [['a computer', undefined, 2], ['a phone', PHONE, 0]] as const)
+  test(`on ${size} each of several lines between projects is pressed on its own, and they make room without a jump`, { timeout: 60_000 }, async (t) => {
+    const s = await mapScene(t, options), { page } = s, [repo, ledger, atlas] = ['Repo', 'ledger', 'atlas'].map((name) => s.answer.projects.find((project: any) => project.name === name));
+    const own = s.answer.lines.find(({ a, b }: any) => [a, b].includes(repo.key) && [a, b].includes(ledger.key)), works = s.session(WORKS).key;
+    const line = (from: string, to: string) => { const [a, b] = [from, to].sort(); return { ...own, a, b, newest: { ...own.newest, from, to, at: Date.now(), delivery: 'delivered' }, due: undefined }; };
+    const inside = s.answer.lines.filter((one: any) => one !== own), three = [line(repo.key, ledger.key), line(works, ledger.key), line(works, atlas.key)];
+    const show = async (...lines: any[]) => { await s.settled(() => s.change(() => { s.answer.lines = [...inside, ...lines]; })); await still(); };
+    const paths = () => page.locator('.graph-canvas > svg:not(.leaving) .link.crossing').evaluateAll((all) => all.map((link) => [link.getAttribute('data-line')!, link.querySelector('.stroke')!.getAttribute('d')!] as const).sort());
+    /** Until no line moves. */
+    const still = async () => { let last = '', now = JSON.stringify(await paths()); while (now !== last) { await page.waitForTimeout(150); last = now; now = JSON.stringify(await paths()); } };
+    const places = () => page.locator('.graph [data-place]:not(path)').evaluateAll((all) => all.map((place) => JSON.stringify(place.getBoundingClientRect())));
+    await show(three[stays]);
+    const before = await places(), [alone] = await paths();
+    await show(...three);
+    assert.equal((await paths()).length, 3);
+    assert.deepEqual(await places(), before, 'a line moves no place');
+    // Halfway between its ends or near them, each line has a stretch where the pointer is on it and no other.
+    const strokes = await page.locator('.link.crossing .touch').evaluateAll((all) => (all as unknown as SVGPathElement[]).map((path) => {
+      const long = path.getTotalLength(), box = path.ownerSVGElement!.getBoundingClientRect();
+      const mine = Array.from({ length: 40 }, (_, index) => path.getPointAtLength(long * (index + .5) / 40)).filter(({ x, y }) => document.elementFromPoint(box.x + x, box.y + y) === path);
+      const middle = mine[Math.floor(mine.length / 2)]!;
+      return { share: mine.length / 40, x: box.x + middle.x, y: box.y + middle.y, label: path.getAttribute('aria-label') };
+    }));
+    for (const { share, label } of strokes) assert.ok(share > .5, `${label}: the pointer finds it on ${share} of its way`);
+    // The newest message of one goes the other way: it keeps its way.
+    const turned = { ...three[1], newest: { ...three[1].newest, from: ledger.key, to: works } }, ends = (d: string) => d.match(/-?[\d.]+/g)!.map(Number);
+    const [was] = (await paths()).filter(([key]) => key === `${three[1].a}|${three[1].b}`);
+    await show(three[0], turned, three[2]);
+    const [now] = (await paths()).filter(([key]) => key === was![0]);
+    assert.deepEqual([ends(now![1]).slice(0, 2), ends(now![1]).slice(-2)], [ends(was![1]).slice(-2), ends(was![1]).slice(0, 2)]);
+    // Two go, and the one that stays glides to its old way.
+    await page.evaluate((key) => {
+      const path = document.querySelector(`[data-line="${key}"] .stroke`)!, seen: string[] = (window as any).ways = [path.getAttribute('d')!];
+      new MutationObserver(() => seen.push(path.getAttribute('d')!)).observe(path, { attributes: true, attributeFilter: ['d'] });
+    }, alone![0]);
+    await show(three[stays]);
+    assert.deepEqual(await paths(), [alone]);
+    const ways: string[] = await page.evaluate(() => (window as any).ways);
+    assert.ok(ways[0] !== alone![1] && new Set(ways).size > 4, `${new Set(ways).size} steps`);
+    await show(...three);
+    for (const { x, y, label } of strokes) {
+      await page.mouse.click(x, y);
+      await overlay(page).getByText('Messages between them').waitFor();
+      const [from, to] = label!.match(/from (.+) to (.+), /)!.slice(1) as [string, string], opened = (await overlay(page).getAttribute('aria-label'))!;
+      assert.ok(opened.includes(from) && opened.includes(to), `${label}: ${opened}`);
+      await overlay(page).getByRole('button', { name: 'Close', exact: true }).click();
+      await closed(page);
+      await s.settled();
+    }
+    assert.deepEqual(s.failures, []);
+  });
+
 test('the code behind the graph is not read again and draws nothing, and Workspace reads it at once', { timeout: 60_000 }, async (t) => {
   const s = await mapScene(t), { page } = s, code = /\/worktrees\/changes\?|\/browser\/designs\?/, repo = join(s.dir, 'repo');
   const asked: string[] = [], readings: string[] = [];

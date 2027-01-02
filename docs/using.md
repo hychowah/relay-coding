@@ -183,6 +183,9 @@ graph on a phone). The lines come from the coding mailbox:
 | Red | The newest message was not delivered |
 | Grey | Nothing is due. It dims over about an hour |
 
+Lines between projects run side by side where there is room, up to eight past one another and six on a phone, so you can follow and press each one. They keep clear of
+the rings they pass, and of the names where there is room. When a line comes or goes, the others glide to make room.
+
 A session that runs has an open ring that turns around its green dot, and the ring of a project turns in the same way while its
 orchestrator runs. The ring turns in place and only says that work goes on: nothing waits for you because of it. When the session stops, the ring goes.
 

@@ -16,7 +16,7 @@ let kept = null;
 /**
  * The map. It keeps every `[data-place]` element of `children` whose key is in `at` (as `arrange` gives it) at its place,
  * and every `[data-line]` group's paths and gradient between the two ends `lines` gives, and moves them there when these
- * change: `lines` is `[{key, from, to, lane}]`. `children` say what is drawn and never where. The map writes position,
+ * change: `lines` is `[{key, from, to, tracks}]`. `children` say what is drawn and never where. The map writes position,
  * scale and opacity on those outer elements, so a state such as dimming belongs on what is inside them; it says with
  * `data-words` on which side a name stands and with `data-queued` that a session stands under you.
  * Until the user moves the view it shows everything by itself; after that only the user, or Show all, moves it.
@@ -56,7 +56,7 @@ function sceneIn(root, onBackground, carry) {
   const motion = createMotion(root, {
     onScreen: camera.onScreen, under: camera.under, step: camera.step, drawn,
     radius: (spot) => spot.you ? 49 * youScale() : (spot.home ? 5 : spot.session ? 12 : 16) * dotScale(),
-    curve: (from, to, { lane }) => curveBetween(from, to, { you: places.get(YOU).shown, zoom: camera.zoom, lane }),
+    curve: (from, to, { tracks }) => curveBetween(from, to, { you: places.get(YOU).shown, zoom: camera.zoom, tracks }),
   }), { places, lines, wake } = motion;
   let W = 0, H = 0, foot = 0, asking = [], clearKeys = null, dropped;
 

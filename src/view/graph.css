@@ -79,7 +79,9 @@
 .link .light { stroke: color-mix(in srgb, var(--colour) 65%, var(--text)); stroke-width: 2.5; }
 .light { display: none; }
 @keyframes graph-light { from { stroke-dashoffset: var(--from); } to { stroke-dashoffset: var(--to); } }
-.link .touch { stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; outline: none; }
+.link .touch { stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; outline: none; }
+/* Lines between projects run side by side (graph-layout.js), and each takes the pointer on its own stroke. */
+.graph-map .link.beside .touch { stroke-width: 12; }
 .link .touch:hover, .link .touch:focus-visible { stroke: color-mix(in srgb, var(--colour) 22%, transparent); }
 
 .graph .node, .graph .hub, .graph .you { position: absolute; z-index: 1; padding: 0; border: 0; background: none; color: var(--text); }

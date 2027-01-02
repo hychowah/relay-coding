@@ -51,7 +51,7 @@ export function createMotion(root, view) {
   const $ = (selector) => root.querySelector(selector), gone = $('div.leaving'), goneLines = $('svg.leaving');
   // What moves. A place: its `spot` in the arrangement, where it is (x, y), its speed, how far it has come (s), and how
   // long it still waits. One that is `flying` is a project between the row and its place, and `lands` its item there when it
-  // goes down; a session `behind` a project comes out of it once that has arrived. A line: its two ends, how far it has come (s), and what to write to.
+  // goes down; a session `behind` a project comes out of it once that has arrived. A line: its two ends, how far it has come (s), its `tracks` as they are and as they will be (`toTracks`), and what to write to.
   const places = new Map(), lines = new Map();
   let row = new Map(); // the projects at rest: each item, and how far it still is from its place (dx)
   let running = 0, last = 0, wasSure = false;
@@ -87,7 +87,9 @@ export function createMotion(root, view) {
       if (!element) continue;
       if (old?.leaving) old.element.remove();
       wanted.add(line.key);
-      lines.set(line.key, { ...line, element, s: old?.s ?? (next.now ? 1 : 0), paths: element.querySelectorAll('path'), gradient: element.querySelector('linearGradient') });
+      // One whose ends changed places keeps its way.
+      const goes = old?.tracks && (old.from === line.from ? old.tracks : [...old.tracks].reverse());
+      lines.set(line.key, { ...line, tracks: goes ?? line.tracks, toTracks: line.tracks, element, s: old?.s ?? (next.now ? 1 : 0), paths: element.querySelectorAll('path'), gradient: element.querySelector('linearGradient') });
     }
     for (const [key, line] of lines) if (!wanted.has(key) && !line.leaving) { line.leaving = true; if (!line.element.isConnected) goneLines.append(line.element); }
 
@@ -125,7 +127,7 @@ export function createMotion(root, view) {
     sight.observe(element);
     element.dataset.words = spot.words < 0 ? 'left' : 'right';
     element.toggleAttribute('data-queued', !!spot.queued);
-    if (!spot.session) element.dataset.above = spot.y <= 0;
+    if (!spot.session) element.dataset.above = !!spot.above;
   }
 
   /** The keyboard's place, after what had it was moved or left: the same one on the canvas or in the row, else its project's. */
@@ -182,6 +184,11 @@ export function createMotion(root, view) {
       if (Math.abs(item.dx) < .2 && Math.abs(item.v) < 1) item.dx = item.v = 0; else moving = true;
     }
     for (const line of lines.values()) {
+      if (!line.leaving && line.tracks !== line.toTracks) {
+        const there = jump || line.tracks.every((track, index) => Math.abs(track - line.toTracks[index]) < .01);
+        line.tracks = there ? line.toTracks : line.tracks.map((track, index) => track + (line.toTracks[index] - track) * Math.min(1, dt * 9));
+        moving ||= !there;
+      }
       const s = line.leaving ? 0 : 1;
       if (line.s === s) continue;
       line.s = jump ? s : s ? Math.min(1, line.s + dt * 2.5) : Math.max(0, line.s - dt * 5);

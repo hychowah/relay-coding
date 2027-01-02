@@ -501,6 +501,10 @@ test("every kind of decision says what it is about in words that were cleaned wh
   const project = await asked([])("sessions.decision", { decisionId: "8".repeat(16) });
   assert.match(project.asks, /^It needs a change in another project: see/);
   assert.deepEqual([project.stands, project.answerOnItsWay, answer.decisions.some(({ kind }: any) => kind === "project")], [true, true, false]);
+  for (const [kind, name] of [["led", "Far"], ["free", "Far"], ["folder", "another project"], [undefined, "another project"]]) {
+    const { asks } = await over({ graph: async () => ({ ...graph, quiet: [{ key: far, name: "Far", kind }] }), hidden: () => [], conversation: async ({ id }) => snapshots[id] })("sessions.decision", { decisionId: "8".repeat(16) });
+    assert.ok(asks.startsWith(`It needs a change in ${name}: `), `${kind}: ${asks}`);
+  }
   for (const line of answer.decisions) {
     const { madeAt: _, complete: __, missing: ___, stands, ...one } = await asked([])("sessions.decision", { decisionId: line.decisionId }), { blocksOtherWork: ____, ...same } = line;
     assert.deepEqual([stands, one], [true, same], "the same as in the overview");

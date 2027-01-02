@@ -158,7 +158,8 @@ function visible(raw: ScreenGraph, saved: ReadonlySet<string>, { graph, beside }
   const spaces = new Map(graph.workspaces.map((space) => [space.key, space])), listed = (key: string) => !!spaces.get(key)?.targets?.length;
   const isHidden = (key: string) => !!spaces.get(key)?.hidden || (hides && !listed(key));
   const missing: string[] = [], names = new Map<string, string>(), sessions = new Map<string, ShownSession>();
-  const all = [...graph.projects, ...graph.quiet.map((quiet) => ({ ...quiet, sessions: [] as GraphSession[] }))];
+  // Of the quiet ones, those that have an orchestrator or a repository: a folder without Git has nothing to tell of but its name.
+  const all = [...graph.projects, ...graph.quiet.filter(({ kind }) => kind === "led" || kind === "free").map((quiet) => ({ ...quiet, sessions: [] as GraphSession[] }))];
   if (all.some(({ key, orchestrator, sessions }) => isHidden(key) || [...(orchestrator ? [orchestrator] : []), ...sessions].some(({ mayBeHidden }) => mayBeHidden)) || beside.rest.some(({ project, mayBeHidden }) => mayBeHidden || isHidden(project))) missing.push(MAY_BE_HIDDEN);
   const titles = new Map([...raw.projects, ...raw.quiet].flatMap(({ orchestrator, ...rest }) => [...(orchestrator ? [orchestrator] : []), ...("sessions" in rest ? rest.sessions : [])]).map((session) => [idOf(session.conversation), session]));
   const beyond = beside.rest.filter(({ project, mayBeHidden }) => !mayBeHidden && !isHidden(project));

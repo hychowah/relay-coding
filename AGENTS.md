@@ -247,8 +247,8 @@ hosts). The coding mailbox follows its own guide.
   hash of the app's exact frame script (`src/view/design-frame.js`), run
   before the file. CSS animations and transitions play only in a frame that
   script limits; the app's style sheet turns them off in every other. In
-  every frame but **Run page**'s put the restrictive CSP ahead of all file bytes and block
-  workspace scripts. Refuse meta refresh in all of them.
+  every frame but **Run page**'s put the restrictive CSP ahead of all file bytes, block
+  workspace scripts and refuse meta refresh.
   On this computer the user's **Download HTML** may offer a working HTML
   file's checked bytes as an `application/octet-stream` Blob, never rendered
   in the app's origin, with only the app's own text and the file name in
@@ -292,8 +292,9 @@ hosts). The coding mailbox follows its own guide.
   of the file. pdf.js's worker may load only this app's own scripts. Only the user's press on **Run page** in the viewer
   runs an HTML file's scripts: in `/run` (`src/run-page.ts`), an empty document the screen fills, never at an address that
   answers with the file. Its sandbox is `allow-scripts` alone, never `allow-same-origin`; its policy loads only what the
-  file holds; and the screen's `frame-src 'self'` keeps it from leaving with that. A file such a page makes is kept in memory
-  for ten minutes, saved only on the user's press, and never served as a page. A path
+  file holds and sends no form; and the screen's `frame-src 'self'` keeps it from leaving with that, except for the limits
+  in `docs/development.md`. A file such a page makes is kept in memory for at most ten minutes, the last four only, saved
+  only on the user's press, and never served as a page. A path
   in a reply, as a link or as text, is served only when the user presses it, as the same
   attachment to the same viewer. The server finds the root, the conversation's
   own worktree or added folder on this computer, and reads by the code

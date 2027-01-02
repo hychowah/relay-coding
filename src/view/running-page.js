@@ -2,7 +2,8 @@
 import { html, useLayoutEffect, useRef, useState } from './ui.js';
 import { withFiles } from './attachments.js';
 
-const KEPT = 4; // as many files as the server keeps (src/run-page.ts)
+// As the server keeps them (src/run-page.ts).
+const KEPT = 4, FILE_BYTES = 32 * 1024 * 1024;
 
 async function keep(name, file) {
   try {
@@ -18,18 +19,29 @@ async function keep(name, file) {
  */
 export function RunningPage({ title, source }) {
   const frame = useRef(null), [made, setMade] = useState([]), [waiting, setWaiting] = useState(0), [error, setError] = useState('');
+  const taken = useRef(0); // files since the user last pressed Save
   // Before the frame can load, so that its first `ready` is heard.
   useLayoutEffect(() => {
     const files = [];
-    let keeping = false;
+    let keeping = false, answering, answered = -Infinity;
     const receive = async ({ source: from, data }) => {
       if (from !== frame.current?.contentWindow) return;
-      // Its origin is opaque, so no other target can be named. The screen's `frame-src` lets nobody else be there.
-      if (data === 'ready') return from.postMessage({ page: source }, '*');
+      // Once a second at most, because each answer copies the whole page. Its origin is opaque, so no other target can be
+      // named. The screen's `frame-src` lets nobody else be there.
+      if (data === 'ready') {
+        answering ??= setTimeout(() => {
+          answering = undefined;
+          answered = performance.now();
+          frame.current?.contentWindow.postMessage({ page: source }, '*');
+        }, Math.max(0, answered + 1000 - performance.now()));
+        return;
+      }
       if (typeof data?.name !== 'string' || !(data.file instanceof Blob)) return;
-      // One at a time and few at once, so that a page cannot flood the server.
-      if (files.length === KEPT) return setError('It made too many files at once.');
-      files.push(data);
+      if (data.file.size > FILE_BYTES) return setError('It is larger than 32 MiB.');
+      // A page can offer files without a press. It must not fill the server, or push out what the user wants to save.
+      if (taken.current === KEPT) return setError(`The page made more than ${KEPT} files. Save one of these, or run the page again, to get another.`);
+      taken.current++;
+      files.push({ name: data.name.slice(0, 255), file: data.file });
       setWaiting(files.length);
       if (keeping) return;
       keeping = true;
@@ -42,12 +54,12 @@ export function RunningPage({ title, source }) {
       keeping = false;
     };
     addEventListener('message', receive);
-    return () => removeEventListener('message', receive);
+    return () => { removeEventListener('message', receive); clearTimeout(answering); };
   }, [source]);
   // A file made again under its name takes the place of the one before.
   const latest = made.filter(({ name }, index) => !made.slice(index + 1).some((later) => later.name === name));
   return html`${(made.length > 0 || waiting > 0 || error) && html`<div class="page-made" role="status">
-      ${latest.map(({ id, name }) => html`<a key=${id} href=${`/made/${id}${window === window.top ? '/file' : ''}`} target="_blank" rel="noopener noreferrer">Save ${name}</a>`)}
+      ${latest.map(({ id, name }) => html`<a key=${id} href=${`/made/${id}${window === window.top ? '/file' : ''}`} target="_blank" rel="noopener noreferrer" onClick=${() => { taken.current = 0; setError(''); }}>Save ${name}</a>`)}
       ${waiting > 0 && html`<span>Getting a file from the page ready…</span>`}
       ${error && html`<span>A file from the page cannot be saved. ${error}</span>`}</div>`}
     <iframe ref=${frame} title=${title} sandbox="allow-scripts" referrerpolicy="no-referrer" src="/run"></iframe>`;

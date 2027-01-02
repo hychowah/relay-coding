@@ -52,12 +52,12 @@ export function linkedFile(folder, href) {
 /**
  * The file in `folder` that `text`, which is no link, plainly names, as `fileIn` answers it. Most code is no path, so this
  * is stricter than a link: the name ends as a file's does, and the path is absolute, or has a slash and no blank. None
- * holds a pattern or a second command. Whether the file is there shows only when the user presses it.
+ * holds a pattern, an option or a second command. Whether the file is there shows only when the user presses it.
  */
 export function writtenFile(folder, text) {
   if (text.length > 4096 || !/\.[a-z]\w{0,9}(?::\d[\d:-]{0,30})?$/i.test(text)) return;
   const path = fromWindows(text);
-  if (/[*?<>|{}$"`;&]|\s\//.test(path)) return;
+  if (/[*?<>|{}$"`;&]|\s(?:\/|--?\w)/.test(path)) return;
   if (path.startsWith('/') || (path.includes('/') && !/[\s'=,()]/.test(path))) return fileIn(folder, path);
 }
 

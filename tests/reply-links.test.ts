@@ -51,10 +51,10 @@ const control = (path: string, label: string, line = "") => `<span role="button"
 test("a path that is no link is a control when it plainly names a file of the folder", () => {
   const WINDOWS = String.raw`\\wsl.localhost\Ubuntu\srv\example\my repo\private\_old.v2\.kept\Gear-Page.html`;
   assert.equal(drawn(`Open this:\n\n\`${WINDOWS}\``), `<p>Open this:</p>\n<p>${control("private/_old.v2/.kept/Gear-Page.html", `<code>${WINDOWS}</code>`)}`.slice(3));
-  for (const [text, path, line] of [["src/a.ts", "src/a.ts"], ["./src/a.ts:42", "src/a.ts", 42], ["src/a.ts:42-50", "src/a.ts", 42], ["/srv/example/my repo/my drawing (1).pdf", "my drawing (1).pdf"], ["100%/a%20b.md", "100%/a%20b.md"],
+  for (const [text, path, line] of [["src/a.ts", "src/a.ts"], ["./src/a.ts:42", "src/a.ts", 42], ["src/a.ts:42-50", "src/a.ts", 42], ["/srv/example/my repo/my drawing (1).pdf", "my drawing (1).pdf"], ["100%/a%20b.md", "100%/a%20b.md"], ["/srv/example/my repo/Report - final.pdf", "Report - final.pdf"],
     [String.raw`\\wsl$\Debian\srv\example\my repo\a.md`, "a.md"], ["//wsl.localhost/Ubuntu/srv/example/my repo/a.md", "a.md"]] as [string, string, number?][])
     assert.deepEqual(writtenFile(FOLDER, text), line ? { path, line } : { path }, text);
-  for (const text of ["npm test", "state.design", "foo.md", "origin/main", "src/", "src/**/*.ts", "src/<name>.ts", "src/{a,b}.ts", "node src/a.ts", "and/or", "a=b/c.ts", "/srv/example/my repo/a.sh /srv/example/my repo/b.md", "cat src/a.ts | wc", "https://example.org/a.html",
+  for (const text of ["npm test", "state.design", "foo.md", "origin/main", "src/", "src/**/*.ts", "src/<name>.ts", "src/{a,b}.ts", "node src/a.ts", "and/or", "a=b/c.ts", "/srv/example/my repo/a.sh /srv/example/my repo/b.md", "/srv/example/my repo/build.sh --out a.md", "/srv/example/my repo/build.sh -o a.md", "cat src/a.ts | wc", "https://example.org/a.html",
     "/etc/hosts.conf", "../a.md", ".git/a.md", "out/x.zip", "1/2.5", String.raw`\\wsl.localhost\Ubuntu\etc\a.md`, String.raw`C:\srv\a.md`, `a/${"b".repeat(5000)}.md`])
     assert.equal(writtenFile(FOLDER, text), undefined, text);
 });

@@ -190,7 +190,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // Where the viewer runs an HTML file on the user's press (run-page.ts). It holds nothing until the screen fills it.
   app.get("/run", (c) => {
     c.header("Content-Security-Policy", runPagePolicy(parentOrigins));
-    c.header("X-DNS-Prefetch-Control", "off"); // the policy does not cover it
+    c.header("X-DNS-Prefetch-Control", "off"); // for the links of a page; one that asks for it by a hint still gets it
     return c.html(RUN_PAGE);
   });
   // A file that such a page made: a tab of this app's own that starts its download, and the file, as an attachment and

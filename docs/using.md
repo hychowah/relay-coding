@@ -472,9 +472,10 @@ The session needs the coding mailbox (`packages/coding-mailbox/README.md`).
 
 - The page is kept apart from this app and loads nothing from the network, so it needs its styles, scripts and pictures in the one file.
 - When the page offers files, such as a PDF or a drawing, a **Save** link for each appears above the page. Inside Relay it opens a tab
-  that downloads the file. The app keeps the last four files for ten minutes.
+  that downloads the file. The app keeps the last four files for ten minutes, each of at most 32 MiB. After four, save one to get another.
 - Links within the page work. Links to websites and to other files do nothing. A form works when the page itself handles it, and is never sent anywhere.
-- What you enter is gone when you stop or close the page.
+- What you enter, and any setting the page saves, is gone when you stop or close the page.
+- A page that writes itself anew after it has loaded (`document.write`) loses its forms and its **Save** links.
 - A page that hangs may hang this screen too. Reload the screen then.
 
 ### Links to files in a reply

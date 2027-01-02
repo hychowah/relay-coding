@@ -341,12 +341,15 @@ headless Chromium ran them. Not verified: a real phone, Relay's own app, Safari 
 a host name that is not in its settings stays a web link, and the app refuses such a name.
 
 Run page: the document's policy and the files a page makes in `tests/run-page.test.ts`, and in headless Chromium, in a frame
-sandboxed as Relay's (`tests/browser/file-viewer.test.ts`), a page with a calculator, a form, a worker and the ways pages start a download, and a hostile
-page against a server that counts what reaches it. By hand on 2027-01-02, a real page of 30 MiB opened in about 3 s and ran in
-about 1.5 s at a computer's and a phone's size, also in Playwright's WebKit, and saved a PDF. Not verified: Relay's own app, a real phone and
-Firefox. Known limit: a content policy does not stop WebRTC or a `preconnect` hint, so a page written to do so could send out what it holds and what is typed
-in it, but nothing of this app. Relay saves no file from a frame, and browsers refuse a download that a sandboxed frame
-starts, also in a new tab; that is why the tab at `/made/:id` starts it itself.
+sandboxed as Relay's (`tests/browser/file-viewer.test.ts`): a page with calculators, forms, a worker and the ways pages start
+a download, also in a box that stops clicks; a page that offers files without end; and a hostile page against a server that
+counts what reaches it. Relay's sandbox allows no forms, and a frame in it cannot allow them again, so the page gets its
+`submit` events from the app's own script. By hand on 2027-01-02, a real page of 30 MiB opened in about 3 s and ran in
+about 1.5 s at a computer's and a phone's size, also in Playwright's WebKit, and saved a PDF; the three tests above passed
+there too. Not verified: Relay's own app, a real phone and Firefox. Known limit: a content policy does not stop WebRTC or a `preconnect` or `dns-prefetch` hint, so a
+page written to do so could send out what it holds and what is typed in it, but nothing of this app. Relay saves no file
+from a frame, and browsers refuse a download that a sandboxed frame starts, also in a new tab; that is why the tab at
+`/made/:id` starts it itself.
 
 pdf.js (`pdfjs-dist`, Apache-2.0) loads only when a PDF is opened: 0.5 MB and a worker of 1.3 MB before compression. Its
 npm package brings an optional native canvas for Node (35 MB on Linux), which this app never loads. It is not left out,

@@ -192,16 +192,20 @@ test("a hostile page is still: no script, form, link, redirect, or anything from
 const PAGE = `<!doctype html><title>Gear</title><meta name="viewport" content="width=device-width"><h1>Gear page</h1><a id="jump" href="#end">End</a> <a id="near" href="notes.md">Notes</a> <a id="far" href="https://outside.test/far">Far</a>
   <input id="teeth" value="20"><output id="ratio"></output><a id="dxf" download="disc.dxf">DXF</a><button id="pdf">PDF</button><a id="late" href="#" download="sizes.csv">CSV</a><button id="both">Both</button>
   <a id="script" href="javascript:void(document.getElementById('ratio').textContent = 'By address')">Ratio</a><form id="sum"><input id="least" type="number" min="5" value="7"><button>Add</button></form><output id="added"></output>
-  <dialog id="help"><form method="dialog"><button value="read">Done</button></form></dialog><output id="worker"></output><output id="kept"></output><p id="end" style="margin-top:3000px">The end</p>
-  <script>const $ = (id) => document.getElementById(id), show = () => { $('ratio').textContent = 'Ratio ' + $('teeth').value * 2; }; show(); $('teeth').oninput = show;
+  <dialog id="help"><form method="dialog"><button value="read">Done</button></form></dialog><output id="worker"></output><output id="kept"></output><form id="one"><input id="only" value="3"></form><form id="nobody" action="https://outside.test/form"><input name="typed" value="mine"><button>Send</button></form>
+  <div onclick="event.stopPropagation()"><a id="boxed" href="https://outside.test/boxed">Out</a><a id="boxed-file" href="data:text/plain,from a box" download="box.txt">File</a><form id="boxed-form"><button>In a box</button></form></div>
+  <a><label><input id="tick" type="checkbox">Tick</label></a><a id="percent" href="javascript:void(document.getElementById('added').textContent = 'Rest ' + 7 % 2 + '%20ok')">Rest</a><button id="asks">Asks</button><p id="end" style="margin-top:3000px">The end</p>
+  <script>const first = localStorage.getItem('theme') ?? 'light'; sessionStorage.setItem('a', 1); const $ = (id) => document.getElementById(id), show = () => { $('ratio').textContent = 'Ratio ' + $('teeth').value * 2; }; show(); $('teeth').oninput = show;
   $('dxf').href = URL.createObjectURL(new Blob(['a drawing']));
   $('pdf').onclick = () => { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob(['%PDF-1.7 x'], { type: 'application/pdf' })); link.download = 'sheet 1.pdf'; link.click(); URL.revokeObjectURL(link.href); };
   let pressed = 0; $('late').onclick = () => { $('late').href = URL.createObjectURL(new Blob(['press ' + ++pressed])); };
   $('both').onclick = () => { for (const name of ['one.pdf', 'two.pdf']) { const link = document.createElement('a'); link.href = 'data:text/plain,' + name; link.download = name; link.dispatchEvent(new MouseEvent('click')); } };
   $('sum').addEventListener('submit', (event) => { event.preventDefault(); $('added').textContent = 'Added ' + (Number($('least').value) + 1); });
   $('help').onclose = () => { $('added').textContent = $('help').returnValue; };
+  for (const id of ['one', 'boxed-form']) $(id).onsubmit = (event) => { event.preventDefault(); $('added').textContent = 'Sent ' + id + (event.submitter ? ' by its button' : ''); };
+  $('asks').onclick = () => { $('added').textContent = ''; $('one').requestSubmit(); };
   new Worker(URL.createObjectURL(new Blob(['postMessage(6 * 7)']))).onmessage = ({ data }) => { $('worker').textContent = 'Worker ' + data; };
-  try { localStorage.x = 1; $('kept').textContent = 'kept'; } catch { $('kept').textContent = 'not kept'; }</script>`;
+  localStorage.x = 1; $('kept').textContent = [first, localStorage.getItem('x'), localStorage.length, sessionStorage.a].join(' ');</script>`;
 
 for (const [device, options] of [["a computer", undefined], ["a phone", PHONE]] as const) test(`on ${device}, Run page runs a page's own scripts over the chat, and a file it makes can be saved`, { timeout: 60_000 }, async (t) => {
   const { page, card, viewer, failures, local } = await chatWith(t, [{ type: "html", title: "Gear", bytes: PAGE }, { type: "text", title: "Notes", bytes: "Hi" }], options);
@@ -218,9 +222,9 @@ for (const [device, options] of [["a computer", undefined], ["a phone", PHONE]] 
   await inside.locator("#teeth").fill("30");
   await inside.getByText("Ratio 60").waitFor();
   await inside.getByText("Worker 42").waitFor();
-  assert.equal(await inside.locator("#kept").textContent(), "not kept");
+  assert.equal(await inside.locator("#kept").textContent(), "light 1 1 1");
   // A link to a place in the page goes there; any other leaves the page as it is.
-  for (const id of ["near", "far"]) await inside.locator(`#${id}`).click();
+  for (const id of ["near", "far", "boxed"]) await inside.locator(`#${id}`).click();
   await page.waitForTimeout(300);
   assert.equal(await inside.locator("#teeth").inputValue(), "30");
   await inside.locator("#jump").click();
@@ -264,6 +268,26 @@ for (const [device, options] of [["a computer", undefined], ["a phone", PHONE]] 
   await inside.locator("#help").evaluate((el: HTMLDialogElement) => el.showModal());
   await inside.getByRole("button", { name: "Done" }).click();
   await inside.getByText("read", { exact: true }).waitFor();
+  // Enter in a form without a button, the page's own request, and a box that stops the press.
+  await inside.locator("#only").press("Enter");
+  await inside.getByText("Sent one", { exact: true }).waitFor();
+  await inside.locator("#asks").click();
+  await inside.getByText("Sent one", { exact: true }).waitFor();
+  await inside.getByRole("button", { name: "In a box" }).click();
+  await inside.getByText("Sent boxed-form by its button").waitFor();
+  await viewer.getByRole("link", { name: "Save two.pdf" }).evaluate((link) => { link.addEventListener("click", (event) => event.preventDefault(), { once: true }); (link as HTMLElement).click(); });
+  await inside.locator("#boxed-file").click();
+  await viewer.getByRole("link", { name: "Save box.txt" }).waitFor();
+  await inside.locator("#tick").click();
+  assert.ok(await inside.locator("#tick").isChecked());
+  await inside.locator("#percent").click();
+  await inside.getByText("Rest 1 ok").waitFor();
+  // A form that the page leaves to the browser goes nowhere, and what was typed stays.
+  await inside.getByRole("button", { name: "Send" }).click();
+  await inside.locator("#only").fill("still here");
+  await page.waitForTimeout(300);
+  assert.equal(await inside.locator("#only").inputValue(), "still here");
+  assert.equal(page.context().pages().length, 1);
   // A page that reloads itself starts again, and Stop page shows it still.
   await inside.locator("#end").evaluate(() => location.reload());
   await inside.getByText("Ratio 40").waitFor();
@@ -278,7 +302,7 @@ test("a hostile page that runs reaches nothing of this app and nothing outside",
   const { arrived, url } = await outsider(t), hostile = `<h1>Hostile</h1><p id="said"></p><a id="self" href="${url}/self">Self</a><link rel="prefetch" href="${url}/prefetch"><link rel="stylesheet" href="${url}/a.css"><script src="${url}/a.js"></script><iframe src="${url}/frame"></iframe>
     <iframe srcdoc="<script>fetch('${url}/nested').catch(() => {}); location = '${url}/nested-away'</script>"></iframe>
     <script>const said = [], tell = (what) => { said.push(what); document.getElementById('said').textContent = said.join(' '); }, tries = (what, act) => { try { act(); tell(what); } catch { tell('no-' + what); } };
-    tries('parent', () => parent.document.title); tries('cookie', () => document.cookie); tries('storage', () => localStorage.length); tries('top', () => { top.location = '${url}/top'; }); tries('popup', () => window.open('${url}/popup').name);
+    tries('parent', () => parent.document.title); tries('cookie', () => document.cookie); tries('storage', () => indexedDB.open('x')); tries('top', () => { top.location = '${url}/top'; }); tries('popup', () => window.open('${url}/popup').name);
     alert(1); navigator.sendBeacon('${url}/beacon'); new Image().src = '${url}/img'; fetch('${url}/fetch').catch(() => tell('no-fetch')); fetch('LOCAL/api/sessions').catch(() => tell('no-api')); import('${url}/module.js').catch(() => tell('no-module'));
     try { new WebSocket('${url}/socket'.replace('http', 'ws')); } catch {} try { new EventSource('${url}/events'); } catch {}
     new Worker(URL.createObjectURL(new Blob(["fetch('${url}/worker').catch(() => postMessage(1)); try { importScripts('${url}/import.js') } catch {}"]))).onmessage = () => tell('no-worker-fetch');
@@ -303,6 +327,23 @@ test("a hostile page that runs reaches nothing of this app and nothing outside",
     await run.click();
     await inside.locator("#said", { hasText: "no-fetch" }).waitFor();
   }
+  // Ways out that a script writes later, each from a fresh start. A request that a policy stops gets no answer.
+  const answered: string[] = [];
+  page.context().on("response", (response) => { if (response.url().includes("/api/hostile")) answered.push(response.url()); });
+  const link = (rel: string) => `document.head.insertAdjacentHTML('beforeend', '<link rel="${rel}" href="${url}/${rel}">')`;
+  const form = (action: string, more = "") => `const form = document.createElement('form'); form.action = '${action}'; form.innerHTML = '<input name="secret" value="1">'; ${more} document.body.append(form); form.submit()`;
+  for (const act of [link("prefetch"), link("prerender"), link("modulepreload"), link("stylesheet"),
+    `document.head.insertAdjacentHTML('beforeend', '<meta http-equiv="refresh" content="0;url=${url}/refresh">')`,
+    `const rules = document.createElement('script'); rules.type = 'speculationrules'; rules.text = JSON.stringify({ prefetch: [{ source: 'list', urls: ['${url}/spec'] }], prerender: [{ source: 'list', urls: ['${url}/spec2'] }] }); document.head.append(rules)`,
+    form(`${url}/form`), form(`${url}/form`, "form.method = 'post';"), form(`${url}/form`, "form.target = '_top';"), form(`${url}/form`, "form.target = '_blank';"),
+    form(`${local}/api/hostile`, "form.method = 'post';"), `fetch('${local}/api/hostile', { method: 'POST', mode: 'no-cors', body: '{}' }).catch(() => {})`, `history.go(-1)`]) {
+    await page.frames().find((frame) => frame.parentFrame()?.url().startsWith(local))!.evaluate((act) => { (0, eval)(`{${act}}`); }, act).catch(() => {});
+    await page.waitForTimeout(250);
+    assert.deepEqual([arrived, answered, page.context().pages().length], [[], [], 1], act);
+    await viewer.getByRole("button", { name: "Stop page" }).click();
+    await run.click();
+    await inside.locator("#said", { hasText: "no-fetch" }).waitFor();
+  }
   await viewer.getByRole("button", { name: "Close" }).click();
   assert.ok(await screen.getByText("The files are above.").isVisible());
   assert.deepEqual(failures, []);
@@ -312,6 +353,35 @@ test("a hostile page that runs reaches nothing of this app and nothing outside",
   await control.setContent(hostile.replace(/tries\('top'.*?\}\); /, ""));
   await control.waitForTimeout(500);
   assert.ok(["/a.css", "/a.js", "/fetch", "/img", "/frame"].every((path) => arrived.includes(path)), arrived.join(" "));
+});
+
+test("a page that offers files without end, or one too large, is stopped at the screen", { timeout: 60_000 }, async (t) => {
+  const { page, card, viewer, failures, asked } = await chatWith(t, [{ type: "html", title: "Flood", bytes: `<p>Flood</p><output id="pages"></output><button id="more">More</button><script>
+    let pages = 0; addEventListener('message', ({ data }) => { if (data?.page) document.getElementById('pages').textContent = ++pages; });
+    setInterval(() => parent.postMessage('ready', '*'), 5);
+    const offer = (name, parts) => parent.postMessage({ name, file: new Blob(parts) }, '*');
+    offer('huge.bin', Array(1000).fill(new Blob([new Uint8Array(1 << 20)])));
+    document.getElementById('more').onclick = () => { for (let n = 1; n <= 30; n++) offer('file ' + n + '.txt', ['x']); };</script>` }]);
+  const inside = viewer.frameLocator("iframe"), sent = () => asked.filter((url) => url.endsWith("/api/made")).length;
+  await card("Flood").click();
+  await viewer.getByRole("button", { name: "Run page" }).click();
+  await viewer.getByText("It is larger than 32 MiB.").waitFor();
+  assert.equal(sent(), 0);
+  await inside.locator("#more").click();
+  await viewer.getByText("The page made more than 4 files.").waitFor();
+  await viewer.getByRole("link", { name: "Save file 4.txt" }).waitFor();
+  await inside.locator("#more").click();
+  await page.waitForTimeout(2_500);
+  assert.deepEqual([sent(), await viewer.locator(".page-made a").count()], [4, 4]);
+  assert.ok(Number(await inside.locator("#pages").textContent()) <= 6, "the page is sent at most once a second");
+  // Save makes room for more.
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), viewer.getByRole("link", { name: "Save file 1.txt" }).click()]);
+  await tab.close();
+  await inside.locator("#more").click();
+  await viewer.getByText("The page made more than 4 files.").waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(sent(), 8);
+  assert.deepEqual(failures, []);
 });
 
 test("a hostile PDF only draws: no script, link, form or outside file, and a huge or broken one is contained", { timeout: 60_000 }, async (t) => {

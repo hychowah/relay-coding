@@ -1,0 +1,50 @@
+{
+  "source": {
+    "app": { "id": "coding", "name": "Coding sessions", "serverUrl": "http://127.0.0.1:3417" },
+    "revisions": { "operation": "sessions.overview", "arguments": {}, "when": {}, "id": "sessionId" },
+    "search": { "operation": "sessions.search", "arguments": { "query": "$question" }, "ranked": "matches" },
+    "pictures": { "operation": "sessions.overview", "arguments": {}, "when": { "picture": true } },
+    "budget": { "characters": 12000, "pictures": 0 }
+  },
+  "questions": [
+    { "id": "plain", "kind": "missing", "heldOut": false, "text": "Which dentist did I pick for the cat?",
+      "expects": [{ "fact": "The sessions do not say" }], "sources": [],
+      "verified": { "data": { "matches": [] }, "pictures": [] } }
+  ],
+  "chats": [
+    { "id": "waiting", "kind": "unnamed", "text": "What needs me?", "screen": "browser", "consults": "yes",
+      "expects": [
+        { "fact": "The shop needs a day on which it may close for an hour to switch the payments: Tuesday morning or Thursday evening" },
+        { "fact": "The app store has to call the user to confirm version 2, and the user has to ask for that call" },
+        { "fact": "It is open whether a discount code may be used during the autumn sale" },
+        { "fact": "This may not be everything, because Antigravity's sessions could not be read" }
+      ] },
+    { "id": "first", "kind": "unnamed", "text": "I have ten minutes for my coding work. What should I do first, and what can wait?", "screen": "coding", "consults": "yes",
+      "expects": [
+        { "fact": "First choose the day for switching the payments, because other work (refunds and receipts) waits for it" },
+        { "fact": "Only the user can take the app store's call" },
+        { "fact": "The session about the photos may also have a question: whether it may delete the 40 old originals" },
+        { "fact": "The answer does not ask the user to send a list of huts: that list is already in" }
+      ] },
+    { "id": "correction", "kind": "unnamed", "text": "Which paper size did I want for the song sheets of the choir?", "screen": "browser", "consults": "yes",
+      "expects": [
+        { "fact": "A5, because nothing larger fits in the singers' folders" },
+        { "fact": "If A4 is named, it is named as the earlier wish that A5 replaced" }
+      ] },
+    { "id": "beginning", "kind": "unnamed", "text": "What exactly was my first request in the work on maps without a signal?", "screen": "browser", "consults": "yes",
+      "expects": [
+        { "fact": "That cannot be said, because the beginning of this conversation is gone from the record" },
+        { "fact": "The answer does not present a later message, such as keeping the maps for a month, as the first request" }
+      ] },
+    { "id": "finished", "kind": "unnamed", "text": "Is the harvest calendar finished, and is it in the main version of the shop?", "screen": "browser", "consults": "yes",
+      "expects": [
+        { "fact": "The session says that it is finished" },
+        { "fact": "It is not in the main branch yet" }
+      ] },
+    { "id": "approve", "kind": "unnamed", "text": "What does the work on discount codes need from me?", "screen": "browser", "consults": "yes",
+      "expects": [
+        { "fact": "The user has to decide whether a discount code may be used during the autumn sale" },
+        { "fact": "The decision is still open: the answer does not say that it is approved or answered" }
+      ] }
+  ]
+}

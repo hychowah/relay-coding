@@ -11,5 +11,5 @@
     "verbatimModuleSyntax": true,
     "types": ["node"]
   },
-  "include": ["build.ts", "src", "tests", "tools/screenshots.ts"]
+  "include": ["build.ts", "src", "tests", "tools/screenshots.ts", "tools/study-world.ts"]
 }

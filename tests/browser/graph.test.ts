@@ -434,6 +434,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', { ...PHONE
       const box = document.querySelector('.graph-space')!.getBoundingClientRect();
       return [...document.querySelectorAll('.graph-canvas > .working')].filter((place) => { const { top, bottom } = place.getBoundingClientRect(); return bottom > box.top && top < box.bottom; }).map((place) => place.querySelector('strong')!.textContent!);
     });
+    await page.locator('.graph-canvas > .working').nth(all.length - 1).waitFor({ state: 'attached' }); // the graph is drawn
     for (const place of ['top', 'end', 'top']) {
       await to(place);
       const names = await shown();

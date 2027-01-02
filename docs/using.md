@@ -171,7 +171,10 @@ graph on a phone). The lines come from the coding mailbox:
 | Red | The newest message was not delivered |
 | Grey | Nothing is due. It dims over about an hour |
 
-Nothing moves while the page is hidden or your system asks for reduced motion.
+A session that runs has an open ring that turns around its green dot, and the ring of a project turns in the same way while its
+orchestrator runs. The ring turns in place and only says that work goes on: nothing waits for you because of it. When the session stops, the ring goes.
+
+Nothing moves while the page is hidden or your system asks for reduced motion. Without motion a running session keeps its open ring.
 
 The messages of a blue line that is gone are still under **Latest with other sessions** on the panel of either session, for
 each session's four newest exchanges. Press one to read them.

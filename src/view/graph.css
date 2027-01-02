@@ -101,6 +101,15 @@
 .hub.asking, .hub.halted { --shade: var(--waiting); }
 .hub-dot { position: absolute; inset: 2px; border: 2px solid var(--shade); border-radius: 50%; background: radial-gradient(circle, var(--shade) 5px, var(--bg) 5.5px); }
 .hub.none .hub-dot, .hub.halted .hub-dot { background: var(--bg); }
+/* What runs has an open ring that turns. The ring draws the dot too, so that it is one layer without a mask. */
+.graph-canvas > .working :is(.node-dot, .hub-dot) { border: 0; border-radius: 0; background: none; box-shadow: none; }
+.graph-canvas > .working :is(.node-dot, .hub-dot)::after { --dot-size: 6px; --track: transparent; content: ""; position: absolute; inset: -6px; border-radius: 50%;
+  background: radial-gradient(closest-side, var(--shade) calc(var(--dot-size) - .5px), var(--bg) var(--dot-size) calc(100% - 2.5px), transparent calc(100% - 2px)),
+    conic-gradient(var(--track) 80deg, var(--shade) 330deg, var(--track) 332deg); }
+.graph-canvas > .node.working .node-dot { position: relative; }
+.graph-canvas > .hub.working .hub-dot::after { --dot-size: 5.5px; --track: color-mix(in srgb, var(--shade) 22%, var(--bg)); inset: 0; }
+/* Within a clip the browser knows how far a turning ring reaches. Without it, every name drawn after one gets a layer of its own. */
+@supports (overflow-clip-margin: 6px) { .graph-canvas > .working :is(.node-dot, .hub-dot) { overflow: clip; overflow-clip-margin: 6px; } }
 .hub-label { position: absolute; }
 .hub strong { font-size: 16px; line-height: 22px; font-weight: 650; }
 .you-disc { --fill: var(--raised); display: grid; align-content: center; width: 76px; height: 76px; border-radius: 50%; background: var(--fill); box-shadow: 0 0 0 9px color-mix(in srgb, var(--raised) 45%, transparent); font-size: 12px; line-height: 15px; font-weight: 600; }
@@ -477,6 +486,8 @@
   /* Only where it moves: a hidden light would go on costing its animation. */
   .graph:not(.still) .light { display: inline; }
   .graph:not(.still) .light path { stroke-dashoffset: var(--from); animation: graph-light 3.4s linear infinite; }
+  /* On a phone an open panel lies over the graph. */
+  .graph:not(.still, .phone:has(.overlay)) .graph-canvas > .working:not([data-away]) :is(.node-dot, .hub-dot)::after { animation: graph-turn 4s var(--turn) linear infinite; }
   .graph :is(.node, .hub, .link) > * { transition: opacity .4s; }
   /* The script (graph-motion.js) writes these buttons' `translate`, `scale` and `opacity` for every frame. */
   .graph-canvas > button, .graph-rest button { transition-property: background-color, color, border-color; }
@@ -492,6 +503,7 @@
 /* A name that changes sides on the way comes back softly: each side has its own animation, so the change starts it. */
 @keyframes words-left { from { opacity: 0; } }
 @keyframes words-right { from { opacity: 0; } }
+@keyframes graph-turn { to { transform: rotate(1turn); } }
 @keyframes graph-took { 40% { scale: calc(var(--dot) * 1.45); } }
 @keyframes graph-more { 35% { scale: 1.13; } }
 @keyframes graph-open { from { opacity: 0; transform: scale(.97); } }

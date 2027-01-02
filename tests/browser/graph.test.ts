@@ -399,16 +399,83 @@ test('a slow count holds up no sidebar, an answer on its way takes no second one
 test('nothing moves under reduced motion or on a hidden page', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s;
   await s.openGraph();
-  const moves = (expected: boolean) => page.waitForFunction((expected) => expected === document.getAnimations().some((animation) =>
-    (animation as CSSAnimation).animationName === 'graph-light' && animation.playState === 'running'), expected);
+  const moves = (expected: boolean) => page.waitForFunction((expected) => ['graph-light', 'graph-turn'].every((name) => expected === document.getAnimations().some((animation) =>
+    (animation as CSSAnimation).animationName === name && animation.playState === 'running')), expected);
   await moves(true);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await moves(false);
+  // The ring stays, so that a running session still differs in shape from one at rest.
+  const ring = (title: string) => s.node(title).locator('.node-dot').evaluate((dot) => getComputedStyle(dot, '::after').backgroundImage.includes('conic-gradient'));
+  assert.deepEqual([await ring('Speed up the import'), await ring('Show totals per month')], [true, false]);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await moves(true);
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
   await page.locator('.graph.still').waitFor();
   await moves(false);
+});
+
+for (const [size, options] of [['a computer', undefined], ['a phone', { ...PHONE, viewport: { width: 390, height: 420 } }]] as const) test(`on ${size} a ring turns around each session and orchestrator that runs, until it stops or is out of sight`, { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, options), { page } = s, answer = await (await s.request('/api/graph')).json();
+  await page.route('**/api/graph', (route) => route.fulfill({ json: answer }));
+  let changed = false;
+  await page.route('**/api/events', async (route) => { const body = `retry: 50\n${changed ? 'data: {"type":"graph-changed"}\n' : ''}\n`; changed = false; await route.fulfill({ contentType: 'text/event-stream', body }); });
+  await s.openGraph();
+  /** Waits until the rings of exactly these turn. */
+  const turning = (...names: string[]) => page.waitForFunction((names) => {
+    const turns = document.getAnimations().filter((animation) => (animation as CSSAnimation).animationName === 'graph-turn')
+      .map((animation) => ((animation.effect as KeyframeEffect).target as Element).closest('[data-place]')!.querySelector('strong')!.textContent!);
+    return JSON.stringify(turns.sort()) === JSON.stringify(names);
+  }, names.sort());
+  const all = ['Repo', 'Speed up the import', 'ledger', 'Publish the export schema', 'Retire the old endpoint', 'Draw the coast lines'];
+  const project = (name: string) => answer.projects.find((one: any) => one.name === name);
+  if (options) {
+    const space = page.locator('.graph-space'), to = (place: string) => space.evaluate((space, place) => { space.scrollTop = place === 'end' ? 1e6 : 0; }, place);
+    const shown = () => page.evaluate(() => { // the running ones whose row is in the scroller's box
+      const box = document.querySelector('.graph-space')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.graph-canvas > .working')].filter((place) => { const { top, bottom } = place.getBoundingClientRect(); return bottom > box.top && top < box.bottom; }).map((place) => place.querySelector('strong')!.textContent!);
+    });
+    for (const place of ['top', 'end', 'top']) {
+      await to(place);
+      const names = await shown();
+      assert.ok(names.length && names.length < all.length, names.join());
+      await turning(...names);
+    }
+    // Under the open panel nothing turns, and a session that stopped meanwhile does not turn after it.
+    const before = await shown();
+    await page.getByRole('button', { name: /^You, / }).first().click();
+    await turning();
+    project('Repo').orchestrator.state = 'idle';
+    changed = true;
+    await page.locator('.hub.idle', { hasText: 'Repo' }).waitFor();
+    await page.keyboard.press('Escape');
+    await closed(page);
+    assert.ok(before.includes('Repo') && before.length > 1, before.join());
+    await turning(...before.filter((name) => name !== 'Repo'));
+    assert.deepEqual(s.failures, []);
+    return;
+  }
+  await turning(...all);
+  // Each in its own moment, and at the same place and size as a dot at rest.
+  const moments = await page.evaluate(() => document.getAnimations().filter((animation) => (animation as CSSAnimation).animationName === 'graph-turn').map((animation) => animation.effect!.getTiming().delay));
+  assert.equal(new Set(moments).size, all.length);
+  const sizeOf = (title: string) => s.node(title).locator('.node-dot').evaluate((dot) => dot.getBoundingClientRect().width);
+  assert.equal(await sizeOf('Speed up the import'), await sizeOf('Show totals per month'));
+
+  project('Repo').orchestrator.state = 'idle';
+  project('Repo').sessions.find(({ title }: any) => title === 'Speed up the import').state = 'idle';
+  changed = true;
+  const still = all.filter((name) => !['Repo', 'Speed up the import'].includes(name));
+  await turning(...still);
+  // Dragged out of the view, nothing turns; back in it, the same ones do.
+  const drag = async (from: number, to: number) => { await page.mouse.move(700, from); await page.mouse.down(); await page.mouse.move(700, (from + to) / 2); await page.mouse.move(700, to); await page.mouse.up(); };
+  await drag(150, 850);
+  await drag(150, 850);
+  await turning();
+  await page.getByRole('button', { name: 'Show all' }).click();
+  await turning(...still);
+  await s.show('Workspace');
+  await turning();
+  assert.deepEqual(s.failures, []);
 });
 
 test('a conversation Relay opens shows in Workspace, and the user’s own choice of the graph is kept', { timeout: 60_000 }, async (t) => {

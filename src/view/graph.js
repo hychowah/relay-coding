@@ -293,7 +293,7 @@ function useRises(value) {
   return seen.current.rises;
 }
 
-let drawn = 0; // a number of its own for each line, so that a new one leaves the light of the others alone
+let drawn = 0; // a number of its own for each line and place, so that a new one leaves the motion of the others alone
 function Line({ id, thread, colour, moves, strength, dim, label, pick }) {
   const [number] = useState(() => ++drawn);
   if (thread) return html`<g data-line=${id}><path class="thread" /></g>`;
@@ -330,9 +330,15 @@ function Places({ graph, at, names, queue, asked, ends, beside, panel, app, upri
     ])];
 }
 
+/** Where in its turn the ring of a place starts if it runs, so that they do not all turn as one. */
+function useTurn() {
+  const [number] = useState(() => ++drawn);
+  return { '--turn': `${-(number * 1.37 % 4).toFixed(2)}s` };
+}
+
 function Session({ session, text, other, undelivered, dim, style, pick, upright }) {
   const { key, state, stage, onDevice } = session, title = session.title || 'Untitled session';
-  return html`<button type="button" class="node ${state} ${other ? 'other' : ''} ${undelivered ? 'undelivered' : ''} ${dim ? 'dim' : ''}" style=${style} data-place=${key} onClick=${pick}>
+  return html`<button type="button" class="node ${state} ${other ? 'other' : ''} ${undelivered ? 'undelivered' : ''} ${dim ? 'dim' : ''}" style=${{ ...style, ...useTurn() }} data-place=${key} onClick=${pick}>
     <span class="node-dot"></span><span class="node-label"><strong title=${title}>${title}</strong><small title=${text}>${text}${onDevice ? ' · other device' : ''}</small>
       ${!upright && stage && html`<${StageBar} stage=${stage} state=${state} bare />`}</span></button>`;
 }
@@ -340,7 +346,7 @@ function Session({ session, text, other, undelivered, dim, style, pick, upright 
 function Ring({ project, text, dim, style, labelTop, pick, upright }) {
   const { key, name, orchestrator, takeover } = project, state = takeover?.needsUser ? 'asking' : orchestrator?.state ?? 'none';
   const took = useRises(project.sessions.filter(({ state }) => state === 'merged').length); // a merge arrives at its project
-  return html`<button type="button" class="hub ${state} ${dim ? 'dim' : ''}" style=${style} data-place=${key} onClick=${pick}>
+  return html`<button type="button" class="hub ${state} ${dim ? 'dim' : ''}" style=${{ ...style, ...useTurn() }} data-place=${key} onClick=${pick}>
     <span class="hub-dot ${took && !upright ? 'took' : ''}" key=${took}></span><span class="hub-label" style=${upright ? { top: `${labelTop}px` } : undefined}><strong title=${name}>${name}</strong><small title=${text}>${text}</small></span></button>`;
 }
 

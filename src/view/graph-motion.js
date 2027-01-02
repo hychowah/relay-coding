@@ -48,6 +48,8 @@ export function createMotion(root, view) {
   const places = new Map(), lines = new Map();
   let row = new Map(); // the projects at rest: each item, and how far it still is from its place (dx)
   let running = 0, last = 0, wasSure = false;
+  // A place out of sight says so, also where a phone scrolls without a frame here: its ring then does not turn (graph.css).
+  const sight = new IntersectionObserver((seen) => { for (const { target, isIntersecting } of seen) target.toggleAttribute('data-away', !isIntersecting); });
 
   /** The point of the layout under one of the screen. */
   function pointAt({ x, y }) { const box = root.getBoundingClientRect(); return view.under(x - box.left, y - box.top); }
@@ -113,6 +115,7 @@ export function createMotion(root, view) {
     Object.assign(place, { key, spot, element, tx: spot.x, ty: spot.y, leaving: false, lands: undefined });
     if (now || still() || spot.you) Object.assign(place, { x: spot.x, y: spot.y, vx: 0, vy: 0, s: 1, vs: 0, wait: 0, flying: false });
     if (!element || spot.you) return;
+    sight.observe(element);
     element.dataset.words = spot.words < 0 ? 'left' : 'right';
     element.toggleAttribute('data-queued', !!spot.queued);
     if (!spot.session) element.dataset.above = spot.y <= 0;
@@ -203,5 +206,5 @@ export function createMotion(root, view) {
     view.drawn();
   }
 
-  return { show, wake, places, lines, end: () => cancelAnimationFrame(running) };
+  return { show, wake, places, lines, end() { cancelAnimationFrame(running); sight.disconnect(); } };
 }

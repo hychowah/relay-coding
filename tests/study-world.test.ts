@@ -50,7 +50,7 @@ test("the made-up world gives equal answers and holds what each question of the 
   const decisions = pages.flatMap(({ decisions }) => decisions), sessions = pages.flatMap(({ projects }) => projects).flatMap(({ sessions }) => sessions), one = (title: string) => sessions.find((session) => session.title === title);
   assert.ok(sessions.length >= 28, `${sessions.length}`);
   assert.deepEqual(decisions.map(({ title, blocksOtherWork }) => [title, !!blocksOtherWork]), [["Move the payments to the new provider", true], ["Discount codes for regular customers", false], ["Publish the app in the store", false]]);
-  assert.match((await twice("sessions.decision", { decisionId: decisions[1].decisionId })).asks, /Note for Relay/);
+  assert.match((await twice("sessions.decision", { decisionId: decisions[1].decisionId })).asks, /Note for Relay.*Recommend/);
   assert.deepEqual(sessions.flatMap(({ title, mayNeedYou }) => mayNeedYou ? [[title, mayNeedYou.text]] : []), [["Smaller photos of the fruit boxes", "The photos load twice as fast now. May I delete the 40 old originals from the upload folder? I kept them for now."]]);
   const huts = one("Opening hours of the huts");
   assert.ok(huts.says.text.startsWith("Waiting for the user") && huts.says.at < huts.latestReply.at, JSON.stringify(huts));
@@ -64,6 +64,7 @@ test("the made-up world gives equal answers and holds what each question of the 
   assert.ok((await messages("Maps without a signal")).missing.includes("The beginning of this conversation is gone from the agent's record."));
   const calendar = await messages("Harvest calendar on the front page");
   assert.deepEqual([calendar.git.inMain, calendar.git.branch], ["no", "harvest-calendar"]);
+  assert.match(JSON.stringify(calendar.messages), /finished and merged/, "what it says and what git shows differ");
 
   child.kill("SIGTERM");
   assert.deepEqual(await once(child, "exit"), [0, null]);

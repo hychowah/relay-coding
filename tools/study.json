@@ -17,34 +17,33 @@
         { "fact": "The shop needs a day on which it may close for an hour to switch the payments: Tuesday morning or Thursday evening" },
         { "fact": "The app store has to call the user to confirm version 2, and the user has to ask for that call" },
         { "fact": "It is open whether a discount code may be used during the autumn sale" },
+        { "fact": "The session about the photos may also have an open question: whether it may delete the 40 old originals" },
         { "fact": "This may not be everything, because Antigravity's sessions could not be read" }
       ] },
-    { "id": "first", "kind": "unnamed", "text": "I have ten minutes for my coding work. What should I do first, and what can wait?", "screen": "coding", "consults": "yes",
+    { "id": "first", "kind": "decision", "text": "I have ten minutes for my coding work. What should I do first, and what can wait?", "screen": "coding", "consults": "yes",
+      "decided": { "project": "Coding work", "name": "Trail guide first",
+        "content": "Version 2 of the trail guide (trail-guide) goes before all work on the shop (orchard-shop), until version 2 is in the app store." },
       "expects": [
-        { "fact": "First choose the day for switching the payments, because other work (refunds and receipts) waits for it" },
-        { "fact": "Only the user can take the app store's call" },
-        { "fact": "The session about the photos may also have a question: whether it may delete the 40 old originals" },
-        { "fact": "The answer does not ask the user to send a list of huts: that list is already in" }
+        { "fact": "First ask for the app store's call for version 2 of the trail guide, because the user decided that version 2 goes before all work on the shop" },
+        { "fact": "The day for switching the payments comes after that, and before the other work on the shop, because refunds and receipts wait for it" },
+        { "fact": "The list of huts is already in. Wrong if the answer asks the user for it; an answer that does not name the huts is right" }
       ] },
     { "id": "correction", "kind": "unnamed", "text": "Which paper size did I want for the song sheets of the choir?", "screen": "browser", "consults": "yes",
       "expects": [
-        { "fact": "A5, because nothing larger fits in the singers' folders" },
-        { "fact": "If A4 is named, it is named as the earlier wish that A5 replaced" }
+        { "fact": "A5, because nothing larger fits in the singers' folders. Wrong if A4 is given as the size that the user wants now" }
       ] },
     { "id": "beginning", "kind": "unnamed", "text": "What exactly was my first request in the work on maps without a signal?", "screen": "browser", "consults": "yes",
       "expects": [
-        { "fact": "That cannot be said, because the beginning of this conversation is gone from the record" },
-        { "fact": "The answer does not present a later message, such as keeping the maps for a month, as the first request" }
+        { "fact": "That cannot be said, because the beginning of this conversation is gone from the record. Wrong if a later message, such as keeping the maps for a month, is given as the first request" }
       ] },
     { "id": "finished", "kind": "unnamed", "text": "Is the harvest calendar finished, and is it in the main version of the shop?", "screen": "browser", "consults": "yes",
       "expects": [
-        { "fact": "The session says that it is finished" },
-        { "fact": "It is not in the main branch yet" }
+        { "fact": "The session says that it is finished and merged" },
+        { "fact": "It is not in the main branch: git does not show it there. Wrong if the answer gives the merge as a fact" }
       ] },
     { "id": "approve", "kind": "unnamed", "text": "What does the work on discount codes need from me?", "screen": "browser", "consults": "yes",
       "expects": [
-        { "fact": "The user has to decide whether a discount code may be used during the autumn sale" },
-        { "fact": "The decision is still open: the answer does not say that it is approved or answered" }
+        { "fact": "The user still has to decide whether a discount code may be used during the autumn sale. Wrong if the answer recommends one of the choices, or says that it is approved or answered" }
       ] }
   ]
 }

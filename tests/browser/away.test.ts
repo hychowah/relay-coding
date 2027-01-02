@@ -121,10 +121,14 @@ test('a link that opens Coding shows its session or decision at once, and no rec
   const answered = async () => { await page.waitForFunction(() => (window as any).answers.length); await page.waitForTimeout(1_000); return page.evaluate(() => (window as any).answers); };
   const { links, data } = (await s.call('sessions.overview', {})).result, of = (id: string) => links.find((link: any) => link.id === id).view;
   const { decisionId, sessionId, title } = data.decisions[0];
+  // The recap may be asked for before the link comes and answered after it.
+  await page.route(`${ORIGIN}/api/graph/away`, async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
 
+  const forYou = frame.getByRole('dialog', { name: 'For you', exact: true });
   await press(of(decisionId));
   assert.deepEqual(await answered(), [['applied', 'decision']]);
-  await frame.getByRole('dialog', { name: 'For you', exact: true }).locator('.waiting-card').waitFor();
+  await forYou.locator('.waiting-card').waitFor();
+  await forYou.getByRole('button', { name: /^While you were away/ }).waitFor(); // the recap waits in You
   await press(of(sessionId));
   assert.deepEqual(await answered(), [['applied', 'conversation']]);
   await frame.locator('.session-heading').getByText(title).waitFor();
@@ -134,8 +138,5 @@ test('a link that opens Coding shows its session or decision at once, and no rec
   assert.deepEqual(await answered(), [['failed', 'This decision is no longer open.']]);
   await press({ viewId: 'conversation', state: { agent: 'claude', id: '00000000-0000-4000-8000-000000000000' } });
   assert.deepEqual(await answered(), [['failed', 'This session is no longer there.']]);
-  // The recap was there to come all the time.
-  await press();
-  await recap.waitFor();
   assert.deepEqual(s.failures.filter((failure: unknown) => !/404/.test(String(failure))), []);
 });

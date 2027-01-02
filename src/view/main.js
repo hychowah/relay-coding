@@ -132,7 +132,7 @@ function align(path, session) {
   }
 }
 
-let snapshotFailed = false;
+let snapshotFailed = false, sessionGone = false; // `sessionGone`: the last read found no such conversation
 async function readSnapshot() {
   const path = shownPath();
   if (!path) return;
@@ -141,10 +141,11 @@ async function readSnapshot() {
   const warning = setTimeout(() => {
     if (request === snapshotRequest) update({ snapshotError: 'The session is taking longer than usual to load.' });
   }, 15_000);
-  const { ok, body, unanswered } = await api(path, undefined, request.signal);
+  const { ok, body, status, unanswered } = await api(path, undefined, request.signal);
   clearTimeout(warning);
   if (request !== snapshotRequest || path !== shownPath()) return;
   snapshotRequest = null;
+  sessionGone = status === 404;
   if (!ok || !body?.session) {
     if (!snapshotFailed) snapshotFailed = recordActivity('conversation.load', { phase: 'failed', code: unanswered ? 'network-error' : 'load-failed' });
     return update({ snapshotError: body?.error || 'The session could not be read.' }); // the last snapshot stays
@@ -619,8 +620,13 @@ if (embedded) {
           recordActivity('view.present', { phase: 'failed', target: 'conversation', code: 'invalid-intent' });
           throw new Error('A conversation view needs state.agent and state.id.');
         }
-        // A conversation that cannot be read now still opens, with the reason.
+        // A conversation that cannot be read now still opens, with the reason. Of one that is gone Relay hears too.
         await show({ view: 'workspace', route: { view: 'conversation', agent, id } });
+        signal.throwIfAborted();
+        if (sessionGone) {
+          recordActivity('view.present', { phase: 'failed', target: 'conversation', code: 'conversation-gone' });
+          throw new Error('This session is no longer there.');
+        }
         const targetId = state.snapshot?.session.targetId;
         if (targetId && targetId !== state.space) { barFailed = false; update({ space: targetId, bar: null, filter: '' }); loadBar(); }
       } else if (intent.viewId === 'decision') {
@@ -629,9 +635,15 @@ if (embedded) {
           recordActivity('view.present', { phase: 'failed', target: 'decision', code: 'invalid-intent' });
           throw new Error('A decision view needs state.decisionId.');
         }
-        // The open session and what is typed stay as they are. The graph reads whether it is still open, and says so.
+        // The open session and what is typed stay as they are. The graph reads whether it is still open, and says so. Relay hears it too.
         // Each arrival is an object of its own, so the same link opens its decision again.
         show({ view: 'graph', panel: { kind: 'you', decision: { ref: id } } });
+        const { ok, body } = await api('/api/graph/waiting');
+        signal.throwIfAborted();
+        if (ok && !body.decisions.some(({ ref }) => ref === id)) {
+          recordActivity('view.present', { phase: 'failed', target: 'decision', code: 'decision-gone' });
+          throw new Error(body.count === undefined ? 'This decision could not be read just now.' : 'This decision is no longer open.');
+        }
       } else {
         const id = intent.state?.draftId;
         if (intent.viewId !== 'draft' || typeof id !== 'string') {

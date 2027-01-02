@@ -16,7 +16,7 @@ import { cleaned, wellFormed } from "./coding-text.ts";
 import { agentNames, AGENTS, isConversationId, type Agent } from "./config.ts";
 import type { Decision, ScreenGraph } from "./for-you.ts";
 import { CHOICE_SHOWN, QUESTION_SHOWN } from "./mailbox-log.ts";
-import type { Reading } from "./relay.ts";
+import type { Link, Reading } from "./relay.ts";
 import { endsWithQuestion, questionsIn } from "./reply-questions.ts";
 import { fitOf, foundIn, passageOf, soughtIn, type Fit, type Sought } from "./search-words.ts";
 import { asksIn, type SessionAsk } from "./session-asks.ts";
@@ -92,6 +92,22 @@ const markOf = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 const idOf = ({ agent, id }: Conversation) => `${agent}:${id}`;
 const placeOf = ({ id, kind, at }: Block) => markOf([id, kind, at]);
 const size = (value: unknown) => JSON.stringify(value).length;
+/** The places in this app that an answer can link to: each session and decision it names by id, once. So nothing is linked that the answer does not say. */
+function linksIn(data: unknown): Link[] {
+  const links = new Map<string, Link>();
+  const look = (value: unknown) => {
+    if (!value || typeof value !== "object") return;
+    for (const [name, part] of Object.entries(value)) {
+      if (typeof part !== "string") look(part);
+      else if (name === "decisionId") links.set(part, { id: part, view: { viewId: "decision", state: { decisionId: part } } });
+      else if (name === "sessionId") { const of = conversationIn(part); if (of) links.set(part, { id: part, view: { viewId: "conversation", state: { agent: of.agent, id: of.id } } }); }
+    }
+  };
+  look(data);
+  return [...links.values()];
+}
+/** What an answer takes of ANSWER, with its links. */
+const sizeWith = (data: object) => size(data) + size(linksIn(data));
 
 const MADE_LINES = ["title", "now", "purpose", "why", "choices", "detail"];
 /** What only finds one thing by another: it stays as it came, because cleaned two of them can be the same, and it never goes in an answer. */
@@ -396,7 +412,7 @@ export function createCodingHistory(source: Source): Reading {
     const silent = "The latest words of some sessions could not be read.";
     const answer = { madeAt: time(Date.now()), complete: true, missing: [...now.missing], ...(now.needsYou === undefined ? {} : { needsYou: now.needsYou }), sessions: { onGraph: sessions.length, atRest: now.rest.size },
       decisions: [] as object[], projects: [] as { name: string; sessions: object[] }[], next: undefined as string | undefined };
-    const room = () => ANSWER - unread.length - silent.length - 60 - size(answer); // for what is added last
+    const room = () => ANSWER - unread.length - silent.length - 60 - sizeWith(answer); // for what is added last
     const miss = (what: string) => { if (!answer.missing.includes(what)) answer.missing.push(what); };
     let at = start, drawn = -1;
     for (; at < decisions.length && at < start + READ_AT_ONCE; at++) {
@@ -452,7 +468,7 @@ export function createCodingHistory(source: Source): Reading {
     };
     // Quotes and line ends take more room in an answer than in the text.
     let most = WHOLE, answer = whole(most);
-    while (size(answer) > ANSWER - 100 && most > 1_000) answer = whole(most -= 1_000);
+    while (sizeWith(answer) > ANSWER - 100 && most > 1_000) answer = whole(most -= 1_000);
     return answer;
   }
 
@@ -502,7 +518,7 @@ export function createCodingHistory(source: Source): Reading {
       if (came?.unshown && !answer.missing.includes(UNSHOWN)) answer.missing.push(UNSHOWN);
       if (!message) continue;
       answer.messages.unshift(message);
-      if (size(answer) > ANSWER - UNSHOWN.length - 160 && answer.messages.length > 1) {
+      if (sizeWith(answer) > ANSWER - UNSHOWN.length - 160 && answer.messages.length > 1) {
         answer.messages.shift();
         // This page again, up to the block after this one.
         const after = blocks[index + 1];
@@ -604,7 +620,7 @@ export function createCodingHistory(source: Source): Reading {
       const sessionId = idOf(of), shown = now.sessions.get(sessionId), rest = now.rest.get(sessionId), one = passage(best, of), last = newest.said === best.said ? undefined : passage(newest, of);
       if (!one) continue;
       answer.matches.push({ sessionId, title: shown?.title ?? titleOf(called, rest!, now), project: (shown ?? rest!).project, ...one, ...(last ? { newest: last } : {}) });
-      if (size(answer) > ANSWER - 120) {
+      if (sizeWith(answer) > ANSWER - 120) {
         answer.matches.pop();
         answer.missing.push(`${found.length - index} more sessions match. Ask with more words to find the right one.`);
         break;
@@ -619,7 +635,10 @@ export function createCodingHistory(source: Source): Reading {
       const known = operations.find(({ name }) => name === operation)!;
       if (Object.entries(args).some(([name, value]) => !Object.hasOwn(known.inputSchema.properties, name) || typeof value !== "string")) return { refused: "Unknown argument. See the published operations." };
       const { page, before, sessionId, decisionId, query } = args as Record<string, string | undefined>;
-      try { return { data: await (operation === "sessions.overview" ? overview(signal, page) : operation === "sessions.decision" ? decision(decisionId) : operation === "sessions.search" ? search(signal, query, page) : messages(signal, sessionId, before)) }; }
+      try {
+        const data = await (operation === "sessions.overview" ? overview(signal, page) : operation === "sessions.decision" ? decision(decisionId) : operation === "sessions.search" ? search(signal, query, page) : messages(signal, sessionId, before)), links = linksIn(data);
+        return { data, ...(links.length ? { links } : {}) };
+      }
       catch (error) { if (error instanceof NoAnswer) return { refused: error.message }; throw error; }
     } };
 }

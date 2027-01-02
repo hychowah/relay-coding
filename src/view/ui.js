@@ -207,7 +207,7 @@ export async function api(path, body, signal, onChunk) {
       transform(chunk, out) { onChunk(chunk.byteLength); out.enqueue(chunk); },
     }))) : response;
     const parsed = await data.json().catch(() => undefined);
-    return { ok: response.ok && (body !== undefined || parsed != null), body: parsed ?? {} };
+    return { ok: response.ok && (body !== undefined || parsed != null), status: response.status, body: parsed ?? {} };
   } catch {
     return { ok: false, unanswered: true, body: { error: 'The coding app did not answer.' } };
   } finally {

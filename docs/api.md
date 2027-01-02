@@ -19,7 +19,8 @@ sessions in all projects, or while the graph shows with no session open in its p
 `{viewId:"conversation", state:{agent, id}}` for a conversation (`agent` is `claude`, `codex`, `antigravity` or `opencode`), or
 `{viewId:"draft", state:{draftId}}`, or `{viewId:"decision", state:{decisionId}}` for a decision that Relay opened, until the
 user opens another one or it is done. Presenting it opens the graph with that decision open in For you; it answers nothing, and one
-that is not open any more, or not there, gets one sentence and opens no other. While Relay enables bug recording with an
+that is not open any more, or not there, gets one sentence and opens no other. Presenting that one, or a conversation that is
+not there, also fails with a sentence, which Relay shows. While Relay enables bug recording with an
 authenticated `relay.recording` message (`recording: true`), the screen's v2
 bridge also emits `relay.activity` notes (`name`, `phase`, optional `target` and
 `code` on failure) using only fixed app constants (lower-case identifiers of at most 64 characters; the bridge drops any other note) — never conversation or draft
@@ -132,6 +133,10 @@ Reading starts, sends and saves nothing, and does not count as a visit.
 | `sessions.search` | `{query, page?}` | `{madeAt, complete, missing, searched, matches, next?}` |
 
 Times are local, to the minute and with the distance from UTC (`2027-01-02T09:38+08:00`).
+
+Beside `data`, a result has `links` when its data names a session or a decision: `{id, view}` once for each `sessionId` and
+`decisionId` there, with that id and the view that opens it, as `present` takes it. Relay turns each into a link that its agent can
+cite. An answer and its links together are at most 12,000 characters.
 
 **Overview.** `needsYou` is For you's number, absent while nobody can say, and `decisions` are For you's, in its order, without
 those whose answer is on its way. `blocksOtherWork` counts only sessions that show. The order is For

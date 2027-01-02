@@ -20,7 +20,7 @@ async function inRelay(s: Awaited<ReturnType<typeof graphScene>>, width = 1300) 
       window.frames[0]!.postMessage({ version: 2, token: 'test', type: 'relay.present', commandId: String(Math.random()), expectedGeneration: (window as any).appContext.generation, intent }, origin);
     }, { origin: s.local, intent });
     const answer = await (await page.waitForFunction(() => (window as any).presented)).jsonValue();
-    assert.equal(answer.status, 'applied');
+    if (answer.status !== 'applied') return { [answer.status]: answer.error };
     return { viewId: answer.context.viewId, state: answer.context.state };
   };
   return { frame, present };
@@ -122,10 +122,11 @@ for (const [size, options, width] of [['a computer', undefined, 1300], ['a phone
     askUser(s.db, s.sides.atlas, { question: 'Which coast first?', choices: ['North', 'South'] });
     const { decisions } = (await s.call('sessions.overview', {})).result.data, { decisionId } = decisions.find(({ asks }: any) => asks === 'Which coast first?');
     assert.ok(decisions.length > 1 && decisions[0].decisionId !== decisionId, 'another one stands first');
-    const { frame, present } = await inRelay(s, width), link = { viewId: 'decision', state: { decisionId } }, home = { viewId: 'home', state: undefined };
+    const { frame, present } = await inRelay(s, width), session = { viewId: 'conversation', state: { agent: 'claude', id: s.sides.lead.slice('claude:'.length) } }, link = { viewId: 'decision', state: { decisionId } }, home = { viewId: 'home', state: undefined };
     const panel = frame.getByRole('dialog', { name: 'For you', exact: true }), card = panel.locator('.waiting-card'), gone = panel.getByText('This decision is no longer open.');
     const context = (viewId: string) => page.waitForFunction((viewId) => (window as any).appContext?.viewId === viewId, viewId);
 
+    assert.deepEqual(await present(session), session, 'over a session that is open');
     assert.deepEqual(await present(link), link);
     await card.getByRole('heading', { name: 'Which coast first?' }).waitFor();
     assert.deepEqual([await card.count(), await gone.count()], [1, 0]);
@@ -147,8 +148,7 @@ for (const [size, options, width] of [['a computer', undefined, 1300], ['a phone
     await page.waitForTimeout(5_600); // past the seconds of Undo
 
     for (const id of [decisionId, '0123456789abcdef']) {
-      const old = { viewId: 'decision', state: { decisionId: id } };
-      assert.deepEqual(await present(old), old);
+      assert.deepEqual(await present({ viewId: 'decision', state: { decisionId: id } }), { failed: 'This decision is no longer open.' });
       await gone.waitFor();
       assert.deepEqual([await card.count(), await others.count()], [0, decisions.length - 1], 'no other one opens by itself');
       await others.first().click();

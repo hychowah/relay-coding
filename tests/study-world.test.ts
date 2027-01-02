@@ -32,18 +32,19 @@ test("the made-up world gives equal answers and holds what each question of the 
   const { child, ready, said } = await start(file, temp);
   t.after(() => child.kill());
   assert.ok(ready, said());
-  const ask = async (operation: string, args: object = {}) => {
+  const answer = async (operation: string, args: object = {}) => {
     const response = await fetch(`${url}/_relay/call`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operation, arguments: args }) });
     const event = JSON.parse((await response.text()).trimEnd().split("\n").at(-1)!);
     assert.equal(event.type, "result", JSON.stringify(event));
-    return event.result.data;
+    return event.result;
   };
-  const twice = async (operation: string, args?: object) => { const first = await ask(operation, args); assert.equal(JSON.stringify(await ask(operation, args)), JSON.stringify(first), operation); return first; };
+  const twice = async (operation: string, args?: object) => { const first = await answer(operation, args); assert.equal(JSON.stringify(await answer(operation, args)), JSON.stringify(first), operation); return first.data; };
   const read = (path: string) => fetch(url + path).then((response) => response.text());
   for (const path of ["/_relay/manifest", "/_relay/operations"]) assert.equal(await read(path), await read(path));
   assert.equal((await fetch(`${url}/api/graph`)).status, 404, "only what Relay reads");
 
   const pages = [await twice("sessions.overview")];
+  assert.equal((await answer("sessions.overview")).links[0].id, pages[0].decisions[0].decisionId, "Relay can link to them");
   while (pages.at(-1).next) pages.push(await twice("sessions.overview", { page: pages.at(-1).next }));
   const unread = ["Antigravity's conversation list could not be read. Its sessions may show an older state."];
   assert.deepEqual(pages.map(({ missing }) => missing), pages.map(() => unread), "nothing else is left out, and no time ran out");

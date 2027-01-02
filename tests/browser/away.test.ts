@@ -103,3 +103,39 @@ test('the Summary that the recap leads to says in the session’s own words wher
   assert.equal(await panel.locator('.purpose').innerText(), 'The import takes minutes.');
   assert.deepEqual(s.failures, []);
 });
+
+// A link to Coding while it is closed: Relay opens the page and presents once, as soon as the page can be asked.
+test('a link that opens Coding shows its session or decision at once, and no recap comes over it', { timeout: 60_000 }, async (t) => {
+  const s = await graphScene(t, { viewport }, false, { awayFor: 60 }), { page } = s, { ready, next } = await updateStream(s.app, t), away = await next();
+  await page.route(`${ORIGIN}/api/events`, (route) => route.fulfill({ contentType: 'text/event-stream', body: [ready, away].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') }));
+  let intent: object | undefined;
+  await page.route(`${parent}/link-test`, (route) => route.fulfill({ contentType: 'text/html', body: `
+    <script>const intent = ${JSON.stringify(intent ?? null)}; window.answers = [];
+      addEventListener('message', ({ data, source }) => {
+        if (data?.type === 'relay.ready' && intent) source.postMessage({ version: 2, token: 'test', type: 'relay.present', commandId: 'link', expectedGeneration: data.context.generation, intent }, '${ORIGIN}');
+        if (data?.type === 'relay.presented') answers.push([data.status, data.error ?? data.context.viewId]);
+      });</script>
+    <iframe style="width:1400px;height:860px" src="${ORIGIN}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}"></iframe>` }));
+  const frame = page.frameLocator('iframe'), recap = frame.getByRole('heading', { name: 'While you were away' });
+  const press = async (view?: object) => { intent = view; await page.goto(`${parent}/link-test`); };
+  const answered = async () => { await page.waitForFunction(() => (window as any).answers.length); await page.waitForTimeout(1_000); return page.evaluate(() => (window as any).answers); };
+  const { links, data } = (await s.call('sessions.overview', {})).result, of = (id: string) => links.find((link: any) => link.id === id).view;
+  const { decisionId, sessionId, title } = data.decisions[0];
+
+  await press(of(decisionId));
+  assert.deepEqual(await answered(), [['applied', 'decision']]);
+  await frame.getByRole('dialog', { name: 'For you', exact: true }).locator('.waiting-card').waitFor();
+  await press(of(sessionId));
+  assert.deepEqual(await answered(), [['applied', 'conversation']]);
+  await frame.locator('.session-heading').getByText(title).waitFor();
+  assert.equal(await recap.count(), 0);
+  // What is gone says so in Relay too.
+  await press({ viewId: 'decision', state: { decisionId: '0123456789abcdef' } });
+  assert.deepEqual(await answered(), [['failed', 'This decision is no longer open.']]);
+  await press({ viewId: 'conversation', state: { agent: 'claude', id: '00000000-0000-4000-8000-000000000000' } });
+  assert.deepEqual(await answered(), [['failed', 'This session is no longer there.']]);
+  // The recap was there to come all the time.
+  await press();
+  await recap.waitFor();
+  assert.deepEqual(s.failures.filter((failure: unknown) => !/404/.test(String(failure))), []);
+});

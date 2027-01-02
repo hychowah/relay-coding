@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { openLog, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { createCodingHistory, type Source } from "../src/coding-history.ts";
+import type { Link } from "../src/relay.ts";
 import { claudeAgents, gitTarget, said, setup, transcript } from "./fixture.ts";
 
 export const minute = 60_000, hour = 60 * minute;
@@ -21,6 +22,14 @@ export const contents = (folder: string): Record<string, string> => Object.fromE
 
 /** What an operation refused with, as Relay gets it. */
 export class Refused extends Error {}
+/** An answer's `data`, after what holds for every one: with its links it stays within its size, and each link is a session or decision that the data names. */
+function dataOf({ data, links }: { data: any; links?: Link[] }) {
+  assert.ok(JSON.stringify({ data, links }).length <= 12_000, `${JSON.stringify({ data, links }).length} characters`);
+  const named = new Set([...JSON.stringify(data).matchAll(/"(?:sessionId|decisionId)":"([^"]+)"/g)].map(([, id]) => id));
+  assert.deepEqual(new Set(links?.map(({ id }) => id)), named);
+  assert.ok(links === undefined || (links.length === named.size && links.length > 0), "each once, and no empty list");
+  return data;
+}
 type Call = (operation: string, args?: Record<string, unknown>) => Promise<any>;
 /** The operations over made-up facts, for what the app itself cannot be brought to. A conversation is given as `{session, blocks, before?}`,
     with what it waits for among the session's fields. */
@@ -35,7 +44,7 @@ export function over({ graph, beside, hidden = () => [], conversation = async ()
   return async (operation, args = {}) => {
     const answer = await reading.call(operation, args, signal);
     if ("refused" in answer) throw new Refused(answer.refused);
-    return answer.data;
+    return dataOf(answer);
   };
 }
 
@@ -55,7 +64,7 @@ export async function world(t: TestContext) {
   const call: Call = async (operation, args = {}) => {
     const event = await app.call(operation, args);
     if (event.type === "error") throw new Refused(event.message);
-    return event.result.data;
+    return dataOf(event.result);
   };
   /** Text lines as one session's transcript: `u` the user's, `a` the agent's, one second apart and ending `age` ago. */
   const claude = (folder: string, lines: ["u" | "a", string][], age = minute, id: string = randomUUID()) => {

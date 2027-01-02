@@ -11,6 +11,7 @@ import { runInNewContext } from "node:vm";
 import { startGone as antigravityStart } from "../src/antigravity/antigravity-transcript.ts";
 import { startGone as claudeStart } from "../src/claude/claude-transcript.ts";
 import { startGone as codexStart } from "../src/codex/codex-transcript.ts";
+import { createCodingHistory } from "../src/coding-history.ts";
 import { test } from "node:test";
 import { postStatus, record } from "../packages/coding-mailbox/src/message-log.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
@@ -899,4 +900,19 @@ test("a search keeps no page of a session it is done with", async () => {
   } } as any)("sessions.search", { query: "needle" });
   assert.equal(matches.length, 5);
   assert.ok(held <= 2, `${held} parts of earlier pages are still held`); // the one before may still be on the stack
+});
+
+test("an answer links each session and decision it names to the view that opens it", async () => {
+  const side = "claude:00000001-0000-4000-8000-000000000000", waiter = "opencode:ses_0123456789abcdefghijABCDEF", key = "orchestrator:/srv/one", ref = "0123456789abcdef";
+  const session = (side: string, more = {}) => ({ key: side, conversation: { agent: side.split(":")[0], id: side.slice(side.indexOf(":") + 1) }, title: "One", state: "idle", since: 1, replyRevision: 1, ...more });
+  const decisions = [{ id: "q", ref, session: side, at: 1, kind: "question", text: 'Which? {"sessionId":"claude:elsewhere"}', choices: [], laterMessages: 0 }];
+  const graph = async () => ({ projects: [{ key, name: "One", sessions: [session(side), session(waiter, { waitsFor: side })] }], quiet: [], lines: [], features: [], forYou: { decisions, count: 1 }, tells: false, hideAfterHours: 48, workspaces: [{ key, project: "/srv/one", name: "One", targets: ["one"] }] });
+  const reading = createCodingHistory({ sessions: async () => ({ graph: await graph() as any, beside: { rest: [], of: new Map() } }), hidden: () => new Set(), history: async () => undefined, startGone: async () => false, git: async () => ({ inMain: "unknown", why: "" }), conversation: async () => undefined });
+  const links = async (operation: string, args = {}) => (await reading.call(operation, args, new AbortController().signal) as { links?: object[] }).links;
+  const all = [{ id: ref, view: { viewId: "decision", state: { decisionId: ref } } }, { id: side, view: { viewId: "conversation", state: { agent: "claude", id: side.slice(7) } } }, { id: waiter, view: { viewId: "conversation", state: { agent: "opencode", id: waiter.slice(9) } } }];
+  assert.deepEqual(await links("sessions.overview"), all);
+  assert.deepEqual(await links("sessions.decision", { decisionId: ref }), all, "with those that wait for it");
+  assert.equal(await links("sessions.decision", { decisionId: "f".repeat(16) }), undefined, "one that is gone has nothing to open");
+  // As Relay takes them, else it refuses the whole answer.
+  for (const { id } of all) assert.match(id, /^[A-Za-z0-9:._~-]{1,200}$/);
 });

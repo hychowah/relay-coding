@@ -18,10 +18,12 @@ Explanations are not supported.`;
 
 /** What else Relay's agent may ask, beside the drafts (coding-history.ts). `call` gets the name of one of its `operations` and arguments
     it checks itself. `refused` is a whole sentence for the user that holds nothing of what was read; a throw says nothing at all. */
+/** A place in this app, as Relay's `links` have it: `view` is what the screen's `present` takes, and `id` the same in every answer. */
+export interface Link { id: string; view: { viewId: "conversation" | "decision"; state: Record<string, string> } }
 export interface Reading {
   operations: { name: string; description: string; inputSchema: object }[];
   instructions: string;
-  call(operation: string, args: Record<string, unknown>, signal: AbortSignal): Promise<{ data: object } | { refused: string }>;
+  call(operation: string, args: Record<string, unknown>, signal: AbortSignal): Promise<{ data: object; links?: Link[] } | { refused: string }>;
 }
 const PROGRESS = 10_000; // ms between signs of life: Relay waits 10 s for the headers and 60 s for the next event
 
@@ -117,7 +119,7 @@ export function relayRoutes(configuredTargets: readonly RelayTarget[], store: Pi
         // Nothing of an error's own words goes out or into a log: it can hold what was read.
         const answer = await reading.call(operation, args, stop.signal).catch(() => ({ refused: "Coding could not answer this now. Try again in a moment." }));
         clearInterval(beat);
-        say("refused" in answer ? { type: "error", message: answer.refused } : { type: "result", result: { data: answer.data } });
+        say("refused" in answer ? { type: "error", message: answer.refused } : { type: "result", result: answer });
         if (!stop.signal.aborted) stream.close();
       },
       cancel() { clearInterval(beat); stop.abort(); },

@@ -33,7 +33,7 @@ test('a queued read runs even if the previous load throws', async (t) => {
 test('a non-JSON GET is a failed response even with HTTP 200, distinct from a network failure', async (t) => {
   for (const status of [200, 421, 500]) {
     const request = t.mock.method(globalThis, 'fetch', async () => new Response('Unexpected response', { status }));
-    assert.deepEqual(await api('/api/sessions'), { ok: false, body: {} });
+    assert.deepEqual(await api('/api/sessions'), { ok: false, status, body: {} });
     request.mock.restore();
   }
   t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline'); });

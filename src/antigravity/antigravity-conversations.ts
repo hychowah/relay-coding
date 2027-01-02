@@ -93,6 +93,14 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
     return summary && file && { summary, file };
   }
 
+  /** Its row and its newest page, for `read` and `words`. */
+  async function opened({ summary, file }: NonNullable<Awaited<ReturnType<typeof find>>>) {
+    const live = acp.live(summary.id);
+    const [newest, about] = await Promise.all([page(file, decode), agy.describe(file.path, file.size, acp.attachmentRoot)]);
+    return { live, listed: rowOf(summary, file, about, newest, activity(summary, file, live, newest)), before: newest.before,
+      page: { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks, ...(live?.messageQueue ? { waits: { messageQueue: live.messageQueue } } : {}) } };
+  }
+
   return {
     // Every conversation in agy's list that has a transcript here. One may run while the activity rule says it is not
     // idle.
@@ -122,21 +130,24 @@ export function createAntigravityConversations(root: string, acp: AntigravityAcp
     async read(id) {
       const found = await find(id);
       if (!found) return;
-      const { summary, file } = found, live = acp.live(id);
-      const [newest, about, workspace] = await Promise.all([page(file, decode), agy.describe(file.path, file.size, acp.attachmentRoot),
-        workspaceMode(summary.folder)]);
-      const listed = rowOf(summary, file, about, newest, activity(summary, file, live, newest));
+      const { summary, file } = found, [{ live, listed, before, page: said }, workspace] = await Promise.all([opened(found), workspaceMode(summary.folder)]);
       const { unreadable } = acp, next = unreadable ? undefined : acp.next(id, workspace), catalog = catalogOf(models.kept());
       const parts = next?.model === undefined ? undefined : catalog.parts(next.model);
-      const shown: ConversationPage = { blocks: pageBlocks(newest.entries, summary.folder, live?.requests).blocks,
+      const shown: ConversationPage = { ...said,
         ...(live?.turnStartedAt ? { turnStartedAt: live.turnStartedAt } : {}),
         ...(unreadable ? { cannotSend: `${unreadable}.` } : otherProgram(summary, file, live) ? { cannotSend: OTHER_PROGRAM } : {}),
         model: parts?.model ?? next?.model ?? null, effort: parts?.effort ?? null, permissionMode: next?.mode ?? null,
         choices: { models: catalog.models.map(({ id, label }) => ({ id, label })),
           efforts: catalog.models.find((model) => model.id === parts?.model)?.efforts ?? [], permissionModes: MODE_CHOICES },
-        ...(live?.messageQueue ? { waits: { messageQueue: live.messageQueue } } : {}),
         own: { settingsNote: SETTINGS_NOTE + (next && next.model === undefined ? OWN_MODEL_NOTE : "") } };
-      return { listed, before: newest.before, page: shown };
+      return { listed, before, page: shown };
+    },
+
+    async words(id) {
+      const found = await find(id);
+      if (!found) return;
+      const { listed, before, page } = await opened(found);
+      return { listed, before, page };
     },
 
     // As its activity, but a turn agy's list says another program runs counts however long it has been quiet. A stop

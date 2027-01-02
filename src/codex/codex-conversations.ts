@@ -179,20 +179,38 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     return { row, listed, messages: { ...messages(entry, file, decoder), ...(reply.endsTurn ? { answeredScript } : {}) } };
   }
 
-  // The approvals this connection holds and the open follow-up questions go on their steps, by call id. The header
-  // shows Codex's own names of the model and effort, and this app's name of the policy when it has one.
-  async function pageOf(transcript: Transcript, { status }: SessionActivity) {
-    const { id, latest } = transcript, live = codex.live(id);
+  // The approvals this connection holds and the open follow-up questions go on their steps, by call id.
+  function blocksOf({ id, latest, entries, folder }: Transcript) {
+    const live = codex.live(id);
     const questions = latest.followUps.filter((question) => !dismissedFollowUps.has(id, question.id));
     const requests = new Map<string, Request>([...live?.requests ?? [], ...questions.map((question): [string, Request] => [question.id, { requestId: question.id,
       state: "pending", at: question.at, followUp: { id: question.id, text: question.text, options: question.options.map((label) => ({ label })) } }])]);
+    return pageBlocks(entries, folder, requests);
+  }
+
+  // The header shows Codex's own names of the model and effort, and this app's name of the policy when it has one.
+  async function pageOf(transcript: Transcript, { status }: SessionActivity) {
+    const { id, latest } = transcript, live = codex.live(id);
     const turnStartedAt = live?.turnStartedAt ?? (status === "running" ? latest.turnStartedAt : undefined);
     const model = latest.model ?? null, models = await codex.models().catch(() => []);
-    const { blocks, contextUsed } = pageBlocks(transcript.entries, transcript.folder, requests);
+    const { blocks, contextUsed } = blocksOf(transcript);
     return { blocks, contextUsed, ...(turnStartedAt ? { turnStartedAt } : {}),
       model, effort: latest.effort ?? null, permissionMode: latest.policy ? fromRecord(latest.policy).named : null,
       choices: { models: models.map(({ id, label }) => ({ id, label })), efforts: models.find((entry) => entry.id === model)?.efforts ?? [],
         permissionModes: MODE_CHOICES } };
+  }
+
+  /** Its row and its newest page, for `read` and `words`. */
+  async function opened(id: string) {
+    const file = await find(id);
+    const about = file && await ours(file, (await titles())(id));
+    if (!file || !about) return;
+    const newest = await page(file, () => codexTranscript.decoder(about.byScript));
+    const latest = await codexTranscript.latest(file.path, file.size);
+    const listed = conversation(file, { ...about, folder: placed(id, about) }, newest, await codexTranscript.turn(file.path, file.size),
+      latest.followUps.map((question) => question.id));
+    // The page shows paths in the conversation's folder relative to it, as Codex wrote them on its device.
+    return { listed, now: activityOf(listed), before: newest.before, transcript: { ...listed, folder: about.folder, entries: newest.entries, latest } };
   }
 
   return {
@@ -209,17 +227,13 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     },
 
     async read(id) {
-      const file = await find(id);
-      const about = file && await ours(file, (await titles())(id));
-      if (!file || !about) return;
-      const newest = await page(file, () => codexTranscript.decoder(about.byScript));
-      const latest = await codexTranscript.latest(file.path, file.size);
-      const listed = conversation(file, { ...about, folder: placed(id, about) }, newest, await codexTranscript.turn(file.path, file.size),
-        latest.followUps.map((question) => question.id));
-      const now = activityOf(listed);
-      // The page shows paths in the conversation's folder relative to it, as Codex wrote them on its device.
-      return { listed: rowOf(listed, now), before: newest.before,
-        page: await pageOf({ ...listed, folder: about.folder, entries: newest.entries, latest }, now) };
+      const found = await opened(id);
+      return found && { listed: rowOf(found.listed, found.now), before: found.before, page: await pageOf(found.transcript, found.now) };
+    },
+
+    async words(id) {
+      const found = await opened(id);
+      return found && { listed: rowOf(found.listed, found.now), before: found.before, page: { blocks: blocksOf(found.transcript).blocks } };
     },
 
     // Codex's own status while this app's connection follows it, else the rollout: a turn it opened and did not end

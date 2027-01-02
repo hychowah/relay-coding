@@ -1,8 +1,8 @@
 // The user's one list, For you: everything that needs them, each matter once, in the order to deal with it. The screen's
 // list, the number on You, the one on Graph and a hidden workspace's all come from here. What waits comes from the graph
-// (session-graph.ts), from each asking session's own snapshot (session-asks.ts) and, for messages to a session that no list
+// (session-graph.ts), from each asking session's own words (session-asks.ts) and, for messages to a session that no list
 // has any more, from OpenCode's queue. Whether an answer may go is decided when it is sent, through decisions.ts.
-import type { Opened } from "./agent-conversations.ts";
+import type { Words } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
 import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.ts";
@@ -46,7 +46,7 @@ export type ScreenGraph = Omit<Graph, "waiting" | "waitingHidden" | "workspaces"
     `unsure`: the first may have arrived before. */
 export interface Undelivered { session: Side; at: number; title?: string; archived: boolean; unsure: boolean; queued: { requestId: string; sender: Sender; text: string }[] }
 
-/** What one asking session's snapshot says; none when it could not be read. */
+/** What one asking session's words ask; none when they could not be read. */
 export type Asking = ReturnType<typeof asksIn>;
 interface Facts {
   waiting: GraphWaiting[];
@@ -147,11 +147,11 @@ const countOf = (decisions: Decision[]) => decisions.filter(({ answering }) => !
 export type NotDone = { refused: Refusal | "moved" } | { ask: AskRefusal };
 
 /**
- * `read` is one conversation's snapshot, `notWaiting` sets a reply's question aside, `answered` does so once another session got the answer and never throws, `dismissFollowUp` one of Codex's, and
+ * `wordsOf` is one conversation's `words` (agent-conversations.ts), `notWaiting` sets a reply's question aside, `answered` does so once another session got the answer and never throws, `dismissFollowUp` one of Codex's, and
  * `dismissAsk` ends a need of another project. Listing starts and sends nothing.
  */
-export function createForYou({ graph, read, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk }: {
-  graph: () => Promise<Graph>; read: (conversation: Conversation) => Promise<Pick<Opened, "listed" | "page"> | undefined>; undelivered: () => Promise<Undelivered[]>; mailbox: Pick<MailboxLog, "read">;
+export function createForYou({ graph, wordsOf, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk }: {
+  graph: () => Promise<Graph>; wordsOf: (conversation: Conversation) => Promise<Pick<Words, "listed" | "page"> | undefined>; undelivered: () => Promise<Undelivered[]>; mailbox: Pick<MailboxLog, "read">;
   decisions: Decisions; store: ForYouChoices;
   notWaiting: (conversation: Conversation, asked: string) => void; answered: (conversation: Conversation, asked: string) => void; dismissFollowUp: (conversation: Conversation, requestId: string) => Promise<void>;
   dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>;
@@ -164,7 +164,7 @@ export function createForYou({ graph, read, undelivered, mailbox, decisions, sto
       if (item.kind !== "request" || asking.has(item.session)) return;
       const { session, conversation } = item;
       asking.set(session, undefined);
-      const opened = await read(conversation).catch(() => undefined);
+      const opened = await wordsOf(conversation).catch(() => undefined);
       if (opened) asking.set(session, asksIn(opened, agentNames[conversation.agent]));
     }));
     const facts = { graph: shown, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };

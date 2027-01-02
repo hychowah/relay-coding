@@ -258,7 +258,6 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     const { id } = transcript;
     const saved = transcript.terminal ? undefined : await savedSelections(claudePath, id);
     const { blocks, contextUsed, lastUsedModel } = pageBlocks(transcript.entries, transcript.folder);
-    const waits = { prompt: transcript.prompt, permissionRequest: permissions.held(id) };
     const own: ClaudeSessionFields = {
       // The name other Claude Code sessions reach it by, and the other running sessions listed under that name.
       ...(transcript.listedName ? { claudeName: transcript.listedName.name,
@@ -271,7 +270,23 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       // An interactive Claude Code session takes input only in its own terminal.
       ...(transcript.terminal ? { cannotSend: "To type here, run /bg in its terminal." } : {}),
       model: null, effort: null, permissionMode: null, // the header shows `claudeSettings`
-      choices: { models: PICKER_MODELS, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] }, waits, own };
+      choices: { models: PICKER_MODELS, efforts: claudeCode.EFFORT_LEVELS, permissionModes: [] }, waits: waitsOf(transcript), own };
+  }
+  const waitsOf = ({ id, prompt }: Transcript) => ({ prompt, permissionRequest: permissions.held(id) });
+
+  /** Its row and its newest page, for `read` and `words`. */
+  async function opened(id: string) {
+    const list = claudeCode.roster(claudePath).catch(() => undefined);
+    const file = await claudeTranscript.newest(id);
+    const about = file && await ours(file);
+    if (!file || !about) return;
+    // The page keeps its entries' own type, which answering a question prompt needs.
+    const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
+    const running = await list, live = running?.get(id);
+    keepAsking(file, live, newest);
+    const listed = conversation(file, about, running, await addressed(file, live, newest));
+    const prompt = listed.blocked ? await claudeCode.pendingPrompt(id, live, claudeTranscript.questionTurn(newest.entries)) : undefined;
+    return { row: rowOf(listed), before: newest.before, transcript: { ...listed, prompt, listedName: running && claudeCode.listedName(running, id), entries: newest.entries } };
   }
 
   const conversations: AgentConversations = {
@@ -286,19 +301,13 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     },
 
     async read(id) {
-      const list = claudeCode.roster(claudePath).catch(() => undefined);
-      const file = await claudeTranscript.newest(id);
-      const about = file && await ours(file);
-      if (!file || !about) return;
-      // The page keeps its entries' own type, which answering a question prompt needs.
-      const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
-      const running = await list, live = running?.get(id);
-      keepAsking(file, live, newest);
-      const listed = conversation(file, about, running, await addressed(file, live, newest));
-      const prompt = listed.blocked ? await claudeCode.pendingPrompt(id, live, claudeTranscript.questionTurn(newest.entries)) : undefined;
-      const now = activity(listed);
-      return { listed: rowOf(listed, now), before: newest.before,
-        page: await pageOf({ ...listed, prompt, listedName: running && claudeCode.listedName(running, id), entries: newest.entries }) };
+      const found = await opened(id);
+      return found && { listed: found.row, before: found.before, page: await pageOf(found.transcript) };
+    },
+
+    async words(id) {
+      const found = await opened(id);
+      return found && { listed: found.row, before: found.before, page: { blocks: pageBlocks(found.transcript.entries, found.transcript.folder).blocks, waits: waitsOf(found.transcript) } };
     },
 
     // Its own fresh list says what runs, and without it nobody can say; a session it does not name has no process.

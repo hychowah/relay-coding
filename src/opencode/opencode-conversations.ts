@@ -109,6 +109,13 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
     } catch { return NO_REPLY; } // read again at the next look
   }
 
+  /** Its row and its newest page, for `read` and `words`. */
+  function opened(session: opencode.Session) {
+    const { id } = session, live = drive.live(id), elsewhere = otherProgram(session, live), { entries, before } = opencode.page(root, id), reply = replyOf(entries), messageQueue = queueShown(id);
+    return { live, elsewhere, listed: rowOf(session, reply, activityOf(session, live, elsewhere, reply)), before,
+      page: { blocks: pageBlocks(entries, session.folder, live?.requests).blocks, ...(messageQueue ? { waits: { messageQueue } } : {}) } };
+  }
+
   return {
     async candidates() {
       let sessions: opencode.Session[];
@@ -134,14 +141,20 @@ export function createOpencodeConversations(root: string, drive: OpencodeDrive, 
     async read(id) {
       const session = opencode.session(root, id);
       if (!session) return;
-      const live = drive.live(id), elsewhere = otherProgram(session, live), { entries, before } = opencode.page(root, id), reply = replyOf(entries), next = drive.next(id), messageQueue = queueShown(id);
-      const shown: ConversationPage = { blocks: pageBlocks(entries, session.folder, live?.requests).blocks, ...(drive.unreadable ? { cannotSend: `${drive.unreadable}.` } : elsewhere ? { cannotSend: OTHER_PROGRAM } : {}),
+      const { live, elsewhere, listed, before, page } = opened(session), next = drive.next(id);
+      const shown: ConversationPage = { ...page, ...(drive.unreadable ? { cannotSend: `${drive.unreadable}.` } : elsewhere ? { cannotSend: OTHER_PROGRAM } : {}),
         model: next?.model ?? null, effort: next?.effort ?? null, permissionMode: next?.mode ?? null,
         // The list itself comes from /api/choices: it is long, and a page is read again at every change.
         choices: { models: [], efforts: models.kept()?.models.find((model) => model.id === next?.model)?.efforts ?? [], permissionModes: MODE_CHOICES.map(({ id, label }) => ({ id, label })) },
-        ...(messageQueue ? { waits: { messageQueue } } : {}),
         own: { ...(drive.unreadable ? { settingsUnavailable: `${drive.unreadable}.` } : works(session, live, elsewhere) ? { settingsUnavailable: WORKS } : {}), settingsNote: NOTES[next?.state ?? "none"], ...(next?.state === "waiting" ? { settingsWaiting: true } : next?.state ? { settingsWarning: true } : {}) } };
-      return { listed: rowOf(session, reply, activityOf(session, live, elsewhere, reply)), before, page: shown };
+      return { listed, before, page: shown };
+    },
+
+    async words(id) {
+      const session = opencode.session(root, id);
+      if (!session) return;
+      const { listed, before, page } = opened(session);
+      return { listed, before, page };
     },
 
     async now(id) {

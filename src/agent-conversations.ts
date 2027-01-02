@@ -37,6 +37,9 @@ export interface AgentConversations {
       exists but cannot be read now, so that is not taken for absent (Antigravity's unreadable list and OpenCode's unreadable or unsupported database do).
       Starts and attaches nothing. */
   read(id: string): Promise<Opened | undefined>;
+  /** The same conversation as `read` answers it at that moment, without what only its page draws: no settings, models or plan
+      are looked up, so no agent's program is asked for them. Undefined and throws as `read` does. */
+  words(id: string): Promise<Words | undefined>;
   /** What runs in it now, read afresh. Where `read` shows a conversation as idle because nothing was written for a
       while, an open turn counts here however quiet it is. Undefined when it could not be found here; throws `Unreadable`
       when that cannot be told now. Starts and attaches nothing. */
@@ -82,6 +85,8 @@ export interface Listed { id: string; title: string; sent?: string; folder: stri
 /** A conversation as its snapshot shows it. `before`: the position of the page's first record, when records come
     before it. */
 export interface Opened { listed: Listed; before: number | null; page: ConversationPage }
+/** What was said in it and what it waits for. */
+export interface Words { listed: Listed; before: number | null; page: Pick<ConversationPage, "blocks" | "waits"> }
 
 /** A tool permission request held for the user. All of it is untrusted text, shown whole: `tool` is the agent's name of the
     tool, `input` its input as indented JSON, `always` what Always allow applies, one line per rule, absent when the agent

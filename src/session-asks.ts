@@ -1,6 +1,6 @@
-// What a session asks the user in its own conversation, each thing apart: from its snapshot, one rule for every agent.
+// What a session asks the user in its own conversation, each thing apart: from its words (agent-conversations.ts), one rule for every agent.
 // What it asks through the coding mailbox is not here (mailbox-log.ts).
-import type { Opened } from "./agent-conversations.ts";
+import type { Words } from "./agent-conversations.ts";
 import { oneLine } from "./agent-shared.ts";
 import type { Block, FollowUp } from "./blocks.ts";
 import type { Side } from "./mailbox-log.ts";
@@ -28,7 +28,7 @@ export function closingQuestion(text: string) {
 
 /** What the session asks, a request of its turn before what waits beside it. `answeredAt`: when the user last wrote, in the
     part of the transcript that was read, else 0. */
-export function asksIn({ listed, page }: Pick<Opened, "listed" | "page">, agentName: string): { asks: SessionAsk[]; answeredAt: number } {
+export function asksIn({ listed, page }: Pick<Words, "listed" | "page">, agentName: string): { asks: SessionAsk[]; answeredAt: number } {
   const { prompt, permissionRequest, messageQueue: queue } = page.waits ?? {};
   const pending = stepsIn(page.blocks).flatMap(({ approval, title, detail, diffs }) => approval?.state === "pending" ? [{ approval, title, whole: approval.asks ?? [detail, ...(diffs ?? []).map(({ file }) => file), approval.unreadable].filter(Boolean).join("\n") }] : []);
   const labels = ({ options }: FollowUp) => options.map(({ label }) => label);

@@ -76,12 +76,12 @@ test('an answer goes to the session once with its question named, and leaves the
   assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), [receives]);
   assert.equal(await overlay(page).locator('.waiting-card').count(), 1);
 
-  // The stopped session: its card says what Continue sends; Remind me tomorrow takes it off the list and sends nothing.
+  // The quiet session: Open goes to it, and its node says for how long.
   await overlay(page).getByText('Move the callers').waitFor();
-  await overlay(page).getByRole('button', { name: 'Remind me tomorrow' }).click();
-  await overlay(page).getByText('Nothing needs you').waitFor();
+  await overlay(page).locator('.waiting-card').getByRole('button', { name: 'Open' }).click();
+  await overlay(page).getByRole('heading', { name: 'Clean up the date helpers', exact: true }).waitFor();
   await page.keyboard.press('Escape');
-  await s.node('Clean up the date helpers').getByText('Stopped, back tomorrow').waitFor();
+  await s.node('Clean up the date helpers').getByText('Quiet for 3h').waitFor();
   assert.equal(s.daemon.requests.length, 1);
   assert.deepEqual(s.failures, []);
 });
@@ -107,7 +107,7 @@ test('Dismiss takes a question off the list with no message, and a failed answer
   assert.deepEqual([s.failures, s.daemon.requests], [[], []]);
 });
 
-test('a reply that asks is answered on its card, or leaves with Dismiss, and Continue sends the words it shows', { timeout: 60_000 }, async (t) => {
+test('a reply that asks is answered on its card, or leaves with Dismiss', { timeout: 60_000 }, async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 6_000 }); // past what the app keeps of Claude Code's list
   const s = await graphScene(t), { page } = s;
   for (const title of ['Pick a colour', 'Pick a font']) s.session(title, '/srv/example/atlas', 5, 'asks', 'Which one do you want?');
@@ -121,46 +121,37 @@ test('a reply that asks is answered on its card, or leaves with Dismiss, and Con
   await colour.getByRole('textbox').fill('The green one.');
   await colour.getByRole('button', { name: 'Send answer' }).click();
   await wentOut(page);
-  const stopped = await decide(page, 'Clean up the date helpers'), words = await stopped.locator('.receives pre').innerText();
-  await stopped.getByRole('button', { name: 'Continue' }).click();
-  for (let tries = 0; tries < 300 && s.daemon.requests.length < 2; tries++) await page.waitForTimeout(50); // it is resumed first
-  assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), ['The green one.', words]);
-  assert.match(words, /^Please continue/);
+  assert.deepEqual(s.daemon.requests.map(({ text }: any) => text), ['The green one.']);
   assert.deepEqual(s.failures, []);
 });
 
-test('a failed Continue comes back with its reason and repeats its request only on another press; Mark as finished goes once its seconds are over', { timeout: 60_000 }, async (t) => {
+test('a failed answer comes back with its reason and repeats its request only on another press; Undo over the graph brings a decision back', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, sent: any[] = [];
   await page.route('**/messages', (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 502, json: { error: 'Not confirmed. Check the conversation.' } }); });
   await s.openGraph();
-  const you = page.getByRole('button', { name: /^You, / }), card = overlay(page).locator('.waiting-card').filter({ hasText: 'Clean up the date helpers' });
+  const you = page.getByRole('button', { name: /^You, / }), card = overlay(page).locator('.waiting-card').filter({ hasText: 'Should a file without' });
   await you.click();
-  await decide(page, 'Clean up the date helpers');
-  await card.getByRole('button', { name: 'Continue' }).click();
+  await decide(page, 'Should a file without');
+  await card.getByRole('button', { name: 'No, refuse it' }).click();
   await card.waitFor({ state: 'detached' });
   await card.getByText('Not confirmed.').waitFor({ timeout: 20_000 });
   await page.keyboard.press('Escape');
   await closed(page);
   await you.click();
-  await decide(page, 'Clean up the date helpers');
+  await decide(page, 'Should a file without');
   await card.getByText('Not confirmed.').waitFor();
   assert.equal(sent.length, 1);
-  await card.getByRole('button', { name: 'Continue' }).click();
+  await card.getByRole('button', { name: 'No, refuse it' }).click();
   for (let tries = 0; tries < 400 && sent.length < 2; tries++) await page.waitForTimeout(20);
   assert.equal(sent.length, 2);
   assert.equal(sent[1].requestId, sent[0].requestId);
-  await card.getByRole('button', { name: 'Continue' }).waitFor();
-  assert.deepEqual(await card.locator('.answers strong').allInnerTexts(), ['Continue', 'Mark as finished']);
-  await card.getByRole('button', { name: 'Mark as finished' }).click();
+  await card.getByRole('button', { name: 'Yes, as the old format' }).click();
   await card.waitFor({ state: 'detached' });
   await page.keyboard.press('Escape');
   // The press shows over the graph too, and Undo there brings the decision back.
   await page.locator('.held-note').getByRole('button', { name: 'Undo' }).click();
   await page.getByRole('button', { name: 'You, 2 for you' }).click();
-  await decide(page, 'Clean up the date helpers');
-  await card.getByRole('button', { name: 'Mark as finished' }).click();
-  await page.keyboard.press('Escape');
-  await s.node('Clean up the date helpers').waitFor({ state: 'detached', timeout: 20_000 });
+  await decide(page, 'Should a file without');
   assert.deepEqual([s.failures, s.daemon.requests], [[], []]);
 });
 
@@ -438,7 +429,7 @@ for (const [size, options] of [['a computer', undefined], ['a phone', { ...PHONE
     for (const place of ['top', 'end', 'top']) {
       await to(place);
       const names = await shown();
-      assert.ok(names.length && names.length < all.length, names.join());
+      assert.ok(names.length && names.length < all.length, `${place}: ${names.join()}`);
       await turning(...names);
     }
     // Under the open panel nothing turns, and a session that stopped meanwhile does not turn after it.

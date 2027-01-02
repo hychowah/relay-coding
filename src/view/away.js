@@ -7,7 +7,7 @@ export const awayTitle = 'While you were away';
 const DID = {
   asked: 'asked you something',
   merged: 'was merged',
-  stopped: 'stopped with work left',
+  stopped: 'went quiet with work left',
   undelivered: 'could not deliver a message',
   findings: 'got review findings to fix',
   'handed-back': 'was handed back for review',

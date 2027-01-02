@@ -56,7 +56,7 @@ try {
   const desktop = await screen({ viewport: { width: 1300, height: 620 } });
   const panel = desktop.getByRole('dialog');
 
-  // A session needs another project, beside a question and a session that stopped.
+  // A session needs another project, beside a question and a session that went quiet.
   const phone = await screen({ viewport: { width: 390, height: 920 }, isMobile: true, hasTouch: true });
   await graph(phone);
   await phone.getByRole('button', { name: /^You, / }).first().click();

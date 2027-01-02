@@ -66,24 +66,21 @@ export interface Candidate {
       A row not listed comes back only while it runs or asks (it counts in its workspace's activity). A row the sidebar
       never shows (a subagent's) never comes back. */
   look(accept: (folder: string) => boolean): Promise<{
-    row: Listed; listed: boolean; messages?: { end: number; since(after: number): Promise<boolean>; firstPrompt: FirstPrompt; answeredScript?: AnsweredScript } } | undefined>;
+    row: Listed; listed: boolean; messages?: { end: number; since(after: number): Promise<boolean>; firstPrompt: FirstPrompt } } | undefined>;
 }
 
 /** When the first prompt after `time` (ms) that `counts` was written, if there is one. `end`: where this look stopped;
     given as `from` to a later look for the same, it reads only what was written since. */
 export type FirstPrompt = (time: number, from: number, counts: (text: string) => boolean) => Promise<{ at?: number; end: number }>;
 
-/** Whether only a script asked for the turn that the latest reply ended, so that reply went to it. Given only when the agent's
-    record says that the reply ended its turn, which only Codex's does. It can read far back in the transcript. */
-export type AnsweredScript = () => Promise<boolean>;
-
 /** A conversation as the sidebar and its snapshot show it. Titles are untrusted text, which each agent bounds with
     `oneLine` (agent-shared.ts). `sent`: what its title is without a name, when another session wrote those words or they quote a session's name (`promptTitle`), also while it has a name, and `sender` the session whose message began it (`promptTitle`). `named`: the user gave the title in this app, which only this app's own rows say. `startedAt`: when it started (ms), or zero. `replyRevision`: the position of its latest
     readable agent output, or zero, and `lastReply` the start of that output on one line; `lastEntryAt`: when its latest
-    message or step was written (ms), or zero. A row not listed may have none of the three.
+    message or step was written (ms), or zero. A row not listed may have none of the three. `cutOff`: its record ends in the
+    middle of a turn that the user did not stop, which says something only of a conversation at rest; absent also where the agent's record cannot say (Antigravity's).
     `activity`: what it is doing, one answer for its row, the workspace counts and its snapshot; `running`: its row
     shows as active. */
-export interface Listed { id: string; title: string; sent?: string; sender?: string; named?: true; folder: string; startedAt: number; lastWriteAt: number; replyRevision: number; lastReply: string; lastEntryAt: number;
+export interface Listed { id: string; title: string; sent?: string; sender?: string; named?: true; folder: string; startedAt: number; lastWriteAt: number; replyRevision: number; lastReply: string; lastEntryAt: number; cutOff?: true;
   activity: SessionActivity & { running: boolean } }
 
 /** A conversation as its snapshot shows it. `before`: the position of the page's first record, when records come

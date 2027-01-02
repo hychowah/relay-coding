@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { delivered, openLog, postStatus, record, type Address, type MessageKind } from '../packages/coding-mailbox/src/message-log.ts';
 import { askUser } from '../packages/coding-mailbox/src/user-questions.ts';
+import { quietText } from '../src/quiet-sessions.ts';
 import { agyStep, antigravityStore, claudeAgents, codexItem, said, setup, transcript } from '../tests/fixture.ts';
 
 const minute = 60_000;
@@ -63,7 +64,16 @@ async function fetchTile(tile: Tile) {
 
 export async function screenshotScene(t: { after: (fn: () => unknown) => void }) {
   const started = Date.now(), before = (minutes: number) => started - minutes * minute, iso = (minutes: number) => new Date(before(minutes)).toISOString();
-  const { app, dir } = await setup(t, (dir) => {
+  const idOf = (title: string) => {
+    const hash = createHash('sha256').update(title).digest('hex');
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  };
+  const { app, dir, askAboutQuiet } = await setup(t, (dir) => {
+    // The app asked recipe-box's orchestrator about this session half an hour after it went quiet, and got no answer.
+    const quiet = `claude:${idOf('Show metric units')}`, at = before(160);
+    mkdirSync(join(dir, 'data'), { recursive: true });
+    writeFileSync(join(dir, 'data', 'quiet-sessions.json'), JSON.stringify({ from: 1, projects: { [join(dir, 'recipe-box')]: { named: { [quiet]: at },
+      question: { id: randomUUID(), at, asked: quietText([{ key: quiet, since: before(190) }]), sessions: [quiet] } } } }));
     // Only this project has a real repository, for Workspace; the graph reads the others from their sessions.
     const repo = join(dir, 'trail-map');
     const gitIn = (folder: string, ...args: string[]) => execFileSync('git', ['-C', folder, '-c', 'user.name=Example', '-c', 'user.email=example@example.test', ...args], { stdio: 'pipe' });
@@ -85,10 +95,6 @@ export async function screenshotScene(t: { after: (fn: () => unknown) => void })
   const db = openLog(join(dir, 'mailbox')), agy = antigravityStore(join(dir, 'antigravity')), agents: object[] = [];
   t.after(() => { db.close(); writeFileSync(claudeAgents.list, '[]'); });
 
-  const idOf = (title: string) => {
-    const hash = createHash('sha256').update(title).digest('hex');
-    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-  };
   const claude = (title: string, { folder, ago, began = ago + 9, run, asked, reply, steps = [] }: Session): Address => {
     const id = idOf(title), at = (line: Record<string, any>, minutes: number) => ({ ...line, timestamp: iso(minutes) });
     transcript(dir, 'claude', id, [
@@ -156,7 +162,7 @@ export async function screenshotScene(t: { after: (fn: () => unknown) => void })
 
   const recipeLead = leads(recipes, 'recipe-box', 6, 'idle', 'Nothing waits for review.');
   const scale = codex('Scale recipes to the guests', { folder: tree(recipes, 'scale'), ago: 12, asked: 'Scale recipes to the guests', reply: 'The amounts change with the number of guests. I asked how to round eggs.' });
-  mkdirSync(tree(recipes, 'metric'), { recursive: true }); // the card of a stopped session offers Continue only while its folder is there
+  mkdirSync(tree(recipes, 'metric'), { recursive: true });
   const units = claude('Show metric units', { folder: tree(recipes, 'metric'), ago: 190, asked: 'Show grams and litres.', reply: 'Weights are done.' });
 
   const notesLead = leads(notes, 'field-notes', 9, 'busy', 'I am reading the change.');
@@ -185,7 +191,7 @@ export async function screenshotScene(t: { after: (fn: () => unknown) => void })
   status(4, notesLead, { purpose: 'Reviews and merges the changes of field-notes.', now: 'Reviewing Search notes by tag', reviewing: [tags] });
   status(11, tags, { purpose: 'Finds notes by one or more tags.', done: ['Read the tags of each note', 'Handed it back'] });
   status(1, print, { purpose: 'Prints a day of notes on one page.', done: ['Chose the page size'], now: 'Writing the style for paper', next: ['Hand it back'] });
-  // An agent stops for good only after a quiet quarter of an hour, so a question asked before that is still fresh.
+  askAboutQuiet();
   askUser(db, scale, { question: 'Half an egg is hard to cook with. How should I round what comes in pieces?', choices: ['Up to a whole piece', 'Show the half'] });
   db.prepare('UPDATE user_questions SET asked_at = ?').run(before(12));
 

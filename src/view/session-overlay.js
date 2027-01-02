@@ -2,7 +2,7 @@
 // or its chat, a project without an orchestrator, a feature that sessions share, or the messages between two sessions. It draws the graph's answer and
 // the open session's snapshot, and changes neither.
 import { goneWords, html, lastActive, modelAndEffort, pathOf, since, time, useEscape, useLayoutEffect, useRef, useState } from './ui.js';
-import { Deck } from './for-you.js';
+import { Deck, leftIn } from './for-you.js';
 import { restingWords } from './graph-bar.js';
 import { HeldNotes } from './held-press.js';
 import { OrchestratorSection } from './orchestrator.js';
@@ -10,7 +10,7 @@ import { hiddenWords } from './shown-workspaces.js';
 import { TellsOnGraph } from './graph-note.js';
 import { pendingFollowUps } from './conversation.js';
 import { AwayChanges, AwayLeft, RecapLink, awayTitle } from './away.js';
-import { KIND_LABELS, MessageList, deliveryNote } from './messages.js';
+import { KIND_LABELS, MessageList, deliveryNote, wasLost } from './messages.js';
 import { StageBar } from './change-progress.js';
 import { useFinish } from './finish.js';
 import { SharedFeature, featureOf, featuresWith, halfName, listOf } from './shared-feature.js';
@@ -41,7 +41,7 @@ export function Overlay({ panel, read, answered, opens, open, graph, names, sess
     else if (item || arrived.current === panel.decision) app.leaveDecision(panel.decision);
   };
   const chatting = panel.kind === 'session' && panel.tab === 'chat';
-  const own = found ? decisions.filter((item) => item.session === found.session.key) : [];
+  const own = found ? decisions.filter((item) => item.about.includes(found.session.key)) : [];
   const finish = useFinish({ id, found: panel.kind === 'session' ? found : undefined, own, status: snapshot?.session.status, app });
   const lead = panel.kind === 'project' ? panel.key : panel.kind === 'session' && found?.orchestrates ? found.session.key : undefined, place = lead && startIn(lead);
   const takeovers = new Map(graph.projects.filter(({ takeover }) => takeover).map((project) => [project.key, project]));
@@ -128,8 +128,15 @@ function says(title, name) {
   return words(title).includes(words(name));
 }
 
+/** Of a session whose orchestrator was asked about it, and has time left to answer. */
+const Quiet = ({ quiet: { since: at, asked }, left, project, purpose }) => html`${purpose && html`<p class="purpose">${purpose}</p>`}
+  <dl class="facts"><div><dt>Quiet since</dt><dd>${time(at)}</dd></div>${left && html`<div><dt>Work left</dt><dd>${left}</dd></div>`}
+    <div><dt>Asked</dt><dd>${project} orchestrator, ${time(asked.at)}</dd></div><div><dt>Needs you</dt><dd>${asked.until > Date.now() ? `Only if it has not answered by ${time(asked.until)}` : 'Its orchestrator asks you something first'}</dd></div></dl>
+  <details class="app-sent"><summary>What the app sent</summary><p>${asked.text}</p></details>`;
+
 /** What a session is for, where it is, what comes next and whether it needs the user. What nobody knows is left out. `own`: its decisions, which stand below. */
-function Facts({ session: { report, state }, own, incomplete }) {
+function Facts({ session: { report, state, quiet }, own, project, incomplete }) {
+  if (quiet?.asked && state !== 'stopped') return html`<${Quiet} quiet=${quiet} left=${leftIn({ report })} project=${project} purpose=${report?.purpose} />`;
   const now = report?.now, next = report?.next[0];
   const needs = own.some(({ answering }) => !answering) ? 'Yes, see below' : state === 'asking' ? 'Yes' : incomplete ? 'Not known: the mailbox could not be read just now' : 'No';
   return html`${report?.purpose && html`<p class="purpose">${report.purpose}</p>`}
@@ -147,7 +154,7 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, a
   const newest = snapshot?.blocks?.findLast((block) => block.kind === 'agent' || (block.kind === 'note' && ['error', 'event'].includes(block.type)));
   const replyAbove = !!session.asked && newest?.kind !== 'note' && own.some(({ kind }) => kind === 'reply');
   return html`<div class="overlay-body summary">
-    <${Facts} session=${session} own=${own} incomplete=${graph.incomplete} />
+    <${Facts} session=${session} own=${own} project=${found.project} incomplete=${graph.incomplete} />
     <${Deck} items=${own} sessions=${sessions} app=${app} stamp=${stamp} below=${below}>
     ${featuresWith(graph.features, session.key).map((feature) => html`<button type="button" class="half shared" key=${feature.key} onClick=${() => app.pick({ kind: 'feature', key: feature.key, name: feature.name, from: session.key })}>
       <strong>Part of a shared feature: ${feature.name}</strong><span>Works with ${listOf(feature.halves.filter(({ key }) => key !== session.key).map((half) => half.project ? `${halfName(half, sessions)} in ${half.project}` : halfName(half, sessions)))}.</span></button>`)}
@@ -163,7 +170,7 @@ function Summary({ graph, found, names, snapshot, own, sessions, stamp, below, a
     ${report?.decided.length ? html`<section class="decided"><h3>You decided</h3>${report.decided.map((text) => html`<p>${text}</p>`)}</section>` : ''}
     ${lines.length > 0 && html`<section><h3>Latest with other sessions</h3>${lines.map(({ a, b, newest }) => html`<button type="button" class="latest" key=${`${a}|${b}`}
       onClick=${() => app.pick({ kind: 'pair', a, b })}><span>${KIND_LABELS[newest.kind]} ${newest.from === session.key ? `to ${names.get(newest.to)}` : `from ${names.get(newest.from)}`}</span>
-      <span class="quiet">${time(newest.at)}</span>${deliveryNote(newest) && html`<small class=${newest.delivery === 'failed' ? 'error' : ''}>${deliveryNote(newest)}</small>`}</button>`)}</section>`}
+      <span class="quiet">${time(newest.at)}</span>${deliveryNote(newest) && html`<small class=${wasLost(newest) ? 'error' : ''}>${deliveryNote(newest)}</small>`}</button>`)}</section>`}
   </div>`;
 }
 

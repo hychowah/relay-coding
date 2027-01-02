@@ -15,7 +15,7 @@ for (const [device, options] of [['a computer', undefined], ['a phone', PHONE]] 
     await s.openGraph();
     // What was there before is no news.
     const waits = phone ? page.locator('.you-bar') : bar(page);
-    await waits.getByText('Go on with “Clean up the date helpers”?').waitFor(); // the one that waits longest
+    await waits.getByText('Repo: “Clean up the date helpers” is quiet, and the orchestrator did not answer').waitFor(); // the one that waits longest
     await waits.getByText('2 for you').waitFor();
     assert.equal(await card(page).count(), 0);
 
@@ -66,7 +66,7 @@ test('a decision that takes more than a press has only Open, which opens that on
   assert.deepEqual(s.failures, []);
 });
 
-test('a session that stopped has its steps in the list, and on the small card only what a press does', { timeout: 60_000 }, async (t) => {
+test('quiet sessions have their steps in the list, and on the small card only Open', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t, undefined, true), { page } = s, answer = await (await s.request('/api/graph')).json();
   let stopped = false; // the graph is read again when the mailbox changes
   await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { ...answer.forYou, decisions: answer.forYou.decisions.filter(({ kind }: any) => stopped || kind !== 'stopped') } } }));
@@ -74,11 +74,10 @@ test('a session that stopped has its steps in the list, and on the small card on
   await bar(page).waitFor();
   stopped = true;
   askUser(s.db, s.sides.atlas, { question: 'Which coast first?', choices: ['North', 'South'] });
-  await card(page).getByRole('button', { name: 'Continue' }).waitFor({ timeout: 25_000 });
-  assert.equal(await card(page).getByText('Still to do:').count(), 0);
-  await card(page).getByRole('button', { name: /^See all/ }).click();
-  await overlay(page).locator('.waiting-card').getByText('Still to do:').waitFor();
-  await overlay(page).locator('.waiting-card').getByText('Move the callers').waitFor();
+  await card(page).getByText('“Clean up the date helpers” is quiet').waitFor({ timeout: 25_000 });
+  assert.deepEqual([await card(page).getByText('Move the callers').count(), await card(page).locator('header span').innerText()], [0, 'Repo']);
+  await card(page).getByRole('button', { name: 'Open' }).click();
+  await overlay(page).locator('.waiting-card').getByText('Left: Move the callers').waitFor();
   assert.deepEqual(s.failures, []);
 });
 

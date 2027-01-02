@@ -31,15 +31,15 @@ export function useNews(read, panel) {
 }
 
 /** How many are for the user, or that nobody can say, and the first of them. */
-export function waitingWords({ forYou: { count, decisions }, workspaces }) {
-  const first = decisions.find(({ answering }) => !answering);
+export function waitingWords({ forYou: { count, decisions }, workspaces, projects }) {
+  const first = decisions.find(({ answering }) => !answering), project = first?.kind === 'stopped' && projects.find(({ key }) => key === first.session)?.name;
   return { title: count === undefined ? 'What needs you is not known' : count ? `${count} for you` : 'Nothing needs you',
-    first: first ? headOf(first).replace(/\s+/g, ' ') : count === undefined ? 'The mailbox could not be read' : decisions.length ? 'Your answer is on its way' : hiddenWords(workspaces).waiting ? 'Not counting the hidden workspaces' : 'You are all caught up' };
+    first: first ? `${project ? `${project}: ` : ''}${headOf(first).replace(/\s+/g, ' ')}` : count === undefined ? 'The mailbox could not be read' : decisions.length ? 'Your answer is on its way' : hiddenWords(workspaces).waiting ? 'Not counting the hidden workspaces' : 'You are all caught up' };
 }
 
 /** `news` is what useNews gave. `sessions` has each session with its name, by key. */
 export function GraphNote({ graph, news: { item, clear, close }, sessions, app, stamp }) {
-  const { count, decisions } = graph.forYou, found = item && (item.kind === 'undelivered' ? { name: item.name } : sessions.get(item.session)), project = item && !found && graph.projects.find(({ key }) => key === item.session);
+  const { count, decisions } = graph.forYou, found = item && (item.kind === 'undelivered' ? { name: item.name } : item.kind !== 'stopped' && sessions.get(item.session)), project = item && !found && graph.projects.find(({ key }) => key === item.session);
   const see = (open) => { clear(); app.pick({ kind: 'you', ...(open ? { open } : {}) }); };
   if (found || project) return html`<${Brief} key=${item.id} item=${item} session=${found?.session} name=${found?.name ?? project.name} from=${found?.project ?? project.name} orchestrates=${found?.orchestrates} app=${app} stamp=${stamp}
     all=${decisions.length > 1 && `See all ${decisions.length}`} see=${() => see()} open=${() => see(matterOf(item))} close=${close} />`;

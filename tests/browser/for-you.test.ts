@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright';
+import { postStatus } from '../../packages/coding-mailbox/src/message-log.ts';
 import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { ORIGIN, PHONE, decide, graphScene, overlay, wentOut } from './graph-scene.ts';
+import { said, transcript } from '../fixture.ts';
 import { answerFrom } from './served-page.ts';
 
 // For you: one decision open, the seconds in which a press can be undone, and what never sends.
-const YOU = /^You, /, STOPPED = 'Clean up the date helpers', ASKS = 'Should a file without';
+const YOU = /^You, /, STOPPED = 'Clean up the date helpers', ASKS = 'Should a file without', AGAIN = 'Ask the orchestrator again';
 const held = (page: Page) => page.locator('.held-note:not(.failed)');
 const SECONDS = 5_600; // past the wait
 /** A second page of the user's on the same app, with You open. */
@@ -57,13 +59,13 @@ for (const [size, options] of [['a computer', undefined], ['a phone', PHONE]] as
 
 test('a page that is hidden, reloaded or closed within the seconds sends nothing', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, posts: string[] = [];
-  page.on('request', (request) => { if (request.method() === 'POST' && /messages|approvals|finish/.test(request.url())) posts.push(request.url()); });
+  page.on('request', (request) => { if (request.method() === 'POST' && /messages|approvals|ask-again/.test(request.url())) posts.push(request.url()); });
   await s.openGraph();
   const you = page.getByRole('button', { name: YOU });
   await you.click();
   const hide = (hidden: boolean) => page.evaluate((hidden) => { Object.defineProperty(document, 'hidden', { configurable: true, value: hidden }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
-  const card = await decide(page, STOPPED);
-  await card.getByRole('button', { name: 'Continue' }).click();
+  const card = await decide(page, ASKS);
+  await card.getByRole('button', { name: 'No, refuse it' }).click();
   await held(page).waitFor();
   await hide(true);
   await hide(false);
@@ -71,16 +73,16 @@ test('a page that is hidden, reloaded or closed within the seconds sends nothing
   await page.waitForTimeout(SECONDS);
   assert.equal(posts.length, 0);
 
-  await card.getByRole('button', { name: 'Continue' }).click();
+  await card.getByRole('button', { name: 'No, refuse it' }).click();
   await held(page).waitFor();
   await page.reload();
   await page.locator('.graph-canvas').waitFor();
   await page.waitForTimeout(SECONDS);
   if (!await overlay(page).count()) await you.click();
-  await decide(page, STOPPED);
+  await decide(page, ASKS);
   const second = await another(s);
-  second.on('request', (request) => { if (request.method() === 'POST' && /messages|approvals|finish/.test(request.url())) posts.push(request.url()); });
-  await (await decide(second, STOPPED)).getByRole('button', { name: 'Mark as finished' }).click();
+  second.on('request', (request) => { if (request.method() === 'POST' && /messages|approvals|ask-again/.test(request.url())) posts.push(request.url()); });
+  await (await decide(second, STOPPED)).getByRole('button', { name: AGAIN }).click();
   await held(second).waitFor();
   await second.close();
   await new Promise((done) => setTimeout(done, SECONDS));
@@ -107,10 +109,10 @@ test('a session with an answer on its way is not finished, its message box waits
   assert.deepEqual([await box.inputValue(), await sends.isDisabled()], ['Yes, that one.', false]);
 
   // Pressed under You, it fails while another session's panel is open.
-  await page.route('**/messages', (route) => route.fulfill({ status: 502, json: { error: 'Not confirmed.' } }));
+  await page.route('**/ask-again', (route) => route.fulfill({ status: 502, json: { error: 'Not confirmed.' } }));
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: YOU }).click();
-  await (await decide(page, STOPPED)).getByRole('button', { name: 'Continue' }).click();
+  await (await decide(page, STOPPED)).getByRole('button', { name: AGAIN }).click();
   await page.keyboard.press('Escape');
   await s.node('Pick a paper').click();
   await page.locator('.held-note.failed').getByText('Not confirmed.').waitFor({ timeout: 20_000 });
@@ -122,10 +124,10 @@ test('two pages that answer one decision send once, and the other says why it di
   await s.openGraph();
   await page.getByRole('button', { name: YOU }).click();
   const second = await another(s);
-  await Promise.all([page, second].map(async (one) => (await decide(one, STOPPED)).getByRole('button', { name: 'Continue' }).click()));
+  await Promise.all([page, second].map(async (one) => (await decide(one, ASKS)).getByRole('button', { name: 'No, refuse it' }).click()));
   await Promise.all([page, second].map(wentOut));
   assert.equal(s.daemon.requests.length, 1);
-  assert.equal(await page.getByText('Your answer to this is on its way.').or(page.getByText('This no longer waits for you.')).count() + await second.getByText('Your answer to this is on its way.').or(second.getByText('This no longer waits for you.')).count(), 1);
+  assert.equal(await page.getByText('Your answer to this is on its way.').or(page.getByText(/This no longer waits for you|already answered or dismissed/)).count() + await second.getByText('Your answer to this is on its way.').or(second.getByText(/This no longer waits for you|already answered or dismissed/)).count(), 1);
   await second.unrouteAll({ behavior: 'ignoreErrors' });
   await second.close();
   assert.deepEqual(s.failures, []);
@@ -142,7 +144,7 @@ test('Later puts a decision at the end, Dismiss takes it away for good, and with
   await card.getByRole('heading', { name: ASKS }).waitFor();
   await overlay(page).locator('.decision-lines small', { hasText: 'later' }).waitFor();
   await card.getByRole('button', { name: 'Dismiss' }).click();
-  await card.getByRole('heading', { name: STOPPED }).waitFor();
+  await card.getByText(STOPPED).first().waitFor();
   await card.getByRole('button', { name: 'Dismiss' }).click();
   await overlay(page).getByText('Nothing needs you').waitFor();
   await page.reload();
@@ -150,22 +152,60 @@ test('Later puts a decision at the end, Dismiss takes it away for good, and with
   assert.deepEqual([s.daemon.requests, s.failures], [[], []]);
 });
 
-for (const [device, options] of [['a computer', undefined], ['a phone', PHONE]] as const)
-  test(`on ${device} a stopped session whose folder was removed says so, and can only be put away`, { timeout: 60_000 }, async (t) => {
-    const s = await graphScene(t, options), { page } = s, title = 'Sort the old photos';
-    await s.say(s.sides.lead, s.session(title, `${s.dir}/removed`, 95), 'brief', 'Build this change as the plan says.');
-    s.db.prepare('UPDATE session_messages SET sent_at = sent_at - ? WHERE body = ?').run(95 * 60_000, 'Build this change as the plan says.');
+for (const [device, options] of [['a computer', undefined], ['a phone', PHONE]] as const) {
+  test(`on ${device} one card has all quiet sessions of a project, each to open or finish, and the orchestrator can be asked again`, { timeout: 60_000 }, async (t) => {
+    const s = await graphScene(t, options, false, { quiet: { titles: [STOPPED, 'Sort the old photos'] } }), { page } = s, title = 'Sort the old photos';
+    // The second one's folder was removed, which changes nothing here.
+    await s.say(s.sides.lead, s.session(title, `${s.dir}/repo`, 200), 'brief', 'Sort them.');
+    s.db.prepare('UPDATE session_messages SET sent_at = sent_at - ? WHERE body = ?').run(200 * 60_000, 'Sort them.');
     await s.openGraph();
+    await page.getByRole('button', { name: 'You, 2 for you' }).click();
+    const card = await decide(page, '2 sessions are quiet, and the orchestrator did not answer'), rows = card.locator('.quiet-sessions li');
+    assert.deepEqual(await rows.locator('strong').allInnerTexts(), [title, STOPPED], 'the longest quiet first');
+    await rows.nth(1).getByText('Left: Move the callers, Delete the copies').waitFor();
+    assert.deepEqual((await card.getByRole('button').allInnerTexts()).map((text) => text.split('\n')[0]), ['Open', 'Mark as finished', 'Open', 'Mark as finished', AGAIN, 'Later', 'Dismiss']);
+    assert.equal(await card.getByRole('textbox').count(), 0);
+    if (options) for (const button of await rows.getByRole('button').all()) assert.ok((await button.boundingBox())!.height >= 40);
+    await rows.nth(0).getByRole('button', { name: 'Mark as finished' }).click();
+    await rows.nth(1).waitFor({ state: 'detached' });
+    await overlay(page).getByRole('heading', { name: '“Clean up the date helpers” is quiet' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.finished-note').getByRole('button', { name: 'Undo' }).waitFor();
     await page.getByRole('button', { name: YOU }).click();
-    // One whose folder is there keeps what it had.
-    const there = await decide(page, STOPPED);
-    for (const name of ['Continue', 'Other answer']) await there.getByRole('button', { name }).waitFor();
-    const card = await decide(page, `“${title}” stopped with work left`);
-    await card.getByText('The folder this session ran in was removed, so it cannot go on.').waitFor();
-    assert.deepEqual((await card.getByRole('button').allInnerTexts()).map((text) => text.split('\n')[0]), ['See session', 'Mark as finished', 'Remind me tomorrow', 'Later', 'Dismiss']);
-    assert.deepEqual([await card.getByText('Continue sends').count(), await card.getByRole('textbox').count()], [0, 0]);
-    await card.getByRole('button', { name: 'Mark as finished' }).click();
+    await (await decide(page, STOPPED)).getByRole('button', { name: AGAIN }).click();
+    await held(page).getByText('Going to Repo orchestrator').waitFor();
     await wentOut(page);
-    await overlay(page).getByText(title).waitFor({ state: 'detached' });
+    await overlay(page).locator('.decision-lines button, .waiting-card h4').filter({ hasText: 'is quiet' }).waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    assert.deepEqual([s.daemon.requests, s.failures], [[], []], 'its orchestrator works, so the question waits');
+  });
+  test(`on ${device} a session that was asked about shows that and needs nobody`, { timeout: 60_000 }, async (t) => {
+    const s = await graphScene(t, options, false, { quiet: { ago: 50 } }), { page } = s;
+    await s.openGraph();
+    await page.getByRole('button', { name: 'You, 1 for you' }).waitFor();
+    await s.node(STOPPED).getByText(/^Quiet for \dh, orchestrator asked$/).waitFor();
+    await s.node(STOPPED).click();
+    await overlay(page).getByText(/^Only if it has not answered by /).waitFor();
+    await overlay(page).getByText('Move the callers, Delete the copies').waitFor();
+    await overlay(page).getByText('What the app sent').click();
+    await overlay(page).getByText(/^These sessions of your project are quiet with work open/).waitFor();
+    assert.equal(await overlay(page).locator('.waiting-card').count(), 0);
     assert.deepEqual([s.daemon.requests, s.failures], [[], []]);
   });
+  test(`on ${device} a session that was cut off in a project without an orchestrator has a card at once`, { timeout: 60_000 }, async (t) => {
+    const title = 'Name the lakes', atlas = '/srv/example/atlas', folder = `${atlas}/.claude/worktrees/lakes`, s = await graphScene(t, options, false, { quiet: { project: atlas, titles: [title], ago: 1, asked: false } }), { page } = s;
+    const side = s.session(title, folder, 40), timestamp = new Date(Date.now() - 40 * 60_000).toISOString();
+    transcript(s.dir, 'claude', side.split(':')[1]!, [{ type: 'ai-title', aiTitle: title, sessionId: 'x' }, said('u1', 1, 'user', 'Look at this.'),
+      said('a1', 2, 'assistant', [{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'ls' } }])].map((line) => ({ ...line, ...('timestamp' in line ? { timestamp } : {}), cwd: folder })), Date.now() - 40 * 60_000);
+    postStatus(s.db, side, { purpose: 'Every lake has its name.', next: ['Name the last three'] });
+    s.db.prepare('UPDATE session_statuses SET updated_at = updated_at - ? WHERE session = ?').run(40 * 60_000, side);
+    await s.openGraph();
+    await s.node(title).getByText(/^Cut off \d+m ago$/).waitFor();
+    await page.getByRole('button', { name: YOU }).click();
+    const card = await decide(page, `“${title}” was cut off`);
+    assert.deepEqual((await card.getByRole('button').allInnerTexts()).map((text) => text.split('\n')[0]), ['Open', 'Mark as finished', 'Later', 'Dismiss']);
+    await card.getByRole('button', { name: 'Open', exact: true }).click();
+    await overlay(page).getByRole('heading', { name: title, exact: true }).waitFor();
+    assert.deepEqual([s.daemon.requests, s.failures], [[], []]);
+  });
+}

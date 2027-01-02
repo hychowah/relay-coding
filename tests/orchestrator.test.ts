@@ -918,3 +918,25 @@ test("the journal names exceptions by code or class, and a broken journal never 
   await check();
   assert.deepEqual([did(), (await view())!.step], [["ask old"], "asked"]);
 });
+
+test("other work with the holder waits for a takeover, a turn and the user's answer, and is given up when the role moves", async (t) => {
+  const { world, app, handOver, hold, press } = lifecycle(t), got: string[] = [], work = async (by: string) => { got.push(by); };
+  await app().whenFree(PROJECT, work);
+  assert.deepEqual(got.splice(0), [OLD]);
+  for (const busy of [{ runs: "turn" as const }, { needsUser: true }]) {
+    const before = { ...world.old! };
+    Object.assign(world.old!, busy);
+    await app().whenFree(PROJECT, work);
+    Object.assign(world.old!, before);
+  }
+  world.looking = () => hold(NEW);
+  await app().whenFree(PROJECT, work);
+  world.looking = () => {};
+  hold(OLD);
+  await handOver();
+  await app().whenFree(PROJECT, work);
+  await press("cancel");
+  world.role = { kind: "released" };
+  await app().whenFree(PROJECT, work);
+  assert.deepEqual(got, []);
+});

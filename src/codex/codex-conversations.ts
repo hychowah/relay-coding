@@ -11,7 +11,7 @@ import * as codexTranscript from "./codex-transcript.ts";
 import { RpcUnavailable } from "../json-rpc.ts";
 import { QUESTION_DAYS, type ReplyQuestions } from "../reply-questions.ts";
 import type { CodexTitles, DismissedFollowUps, DismissedQuestions } from "../store.ts";
-import { askerOfReply, listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
+import { listingCache, messages, NO_REPLY, latestReply, page, present, titlesOf, watchTranscript, type LatestReply, type Listing, type TranscriptFile } from "../transcripts.ts";
 
 export interface CodexConversations extends AgentConversations {
   /** The user's message; see Codex.send for what each failure means. */
@@ -37,6 +37,7 @@ interface Conversation {
   reply: LatestReply;
   running: boolean; // see codexRuns
   atRest: boolean; // its rollout says that no turn is open
+  turnOpen: boolean; // its rollout has no end of its latest turn, also when nothing runs it any more
   busy: boolean; // working now
   asking: boolean; // an unanswered synchronous question
   question?: string; // that question's call id, bounded
@@ -67,7 +68,7 @@ function conversation(file: TranscriptFile, about: { folder: string; title: stri
   followUps?: string[]): Conversation {
   const runs = codexRuns(file, turn);
   return { id: file.id, title: about.title, ...(about.sent ? { sent: about.sent } : {}), ...(about.sender ? { sender: about.sender } : {}), folder: about.folder, startedAt: about.startedAt, lastWriteAt: file.mtime, reply,
-    running: runs, atRest: turn === "idle", busy: runs && turn === "working", asking: typeof turn === "object",
+    running: runs, atRest: turn === "idle", turnOpen: turn === "working", busy: runs && turn === "working", asking: typeof turn === "object",
     ...(typeof turn === "object" ? { question: turn.question } : {}), ...(followUps?.length ? { followUps } : {}) };
 }
 
@@ -101,8 +102,8 @@ export async function ranPrivately(id: string, assistantFolder?: string) {
 }
 
 type About = NonNullable<Awaited<ReturnType<typeof describe>>>;
-/** What a listing keeps of a rollout beside its description: its turn, its open follow-up questions and who asked for its latest reply, once read. */
-interface Kept { turn?: codexTranscript.Turn; followUps?: string[]; asker?: Promise<LatestReply["askedBy"]> }
+/** What a listing keeps of a rollout beside its description: its turn and its open follow-up questions, once read. */
+interface Kept { turn?: codexTranscript.Turn; followUps?: string[] }
 
 /**
  * `workspaceMode` names the permission mode of the workspace a folder belongs to, if any. A conversation no Codex
@@ -154,8 +155,8 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
 
   // A conversation this app's connection follows shows as active however long its rollout has been quiet.
   const rowOf = (conversation: Conversation, { followed, ...now } = activityOf(conversation)): Listed => {
-    const { id, title, sent, sender, folder, startedAt, lastWriteAt, reply } = conversation;
-    return { id, title, ...(sent ? { sent } : {}), ...(sender ? { sender } : {}), folder, startedAt, lastWriteAt, ...reply, activity: { ...now, running: conversation.running || followed } };
+    const { id, title, sent, sender, folder, startedAt, lastWriteAt, reply, turnOpen } = conversation;
+    return { id, title, ...(sent ? { sent } : {}), ...(sender ? { sender } : {}), folder, startedAt, lastWriteAt, ...reply, ...(turnOpen ? { cutOff: true as const } : {}), activity: { ...now, running: conversation.running || followed } };
   };
 
   // A listed rollout's row for the sidebar, described through this listing's cache. `followed`: this app's connection
@@ -175,9 +176,7 @@ export function createCodexConversations(codex: Codex, dismissedFollowUps: Dismi
     const reply = listed || followed || questions.mayAsk("codex", file.id, file.mtime) ? await latestReply(entry, file, decoder) : NO_REPLY;
     const row = rowOf(conversation(file, about, reply, entry.turn, followUps));
     if (!listed) return followed || codexRuns(file, entry.turn) || typeof entry.turn === "object" || followUps.length || row.activity.asking ? { row, listed } : undefined;
-    // A long turn is read back once. One that cannot be read counts as the user's, and is read again at the next look.
-    const answeredScript = async () => (reply.askedBy ?? await (entry.asker ??= askerOfReply(file, decoder).catch(() => { entry.asker = undefined; return undefined; }))) === "script";
-    return { row, listed, messages: { ...messages(entry, file, decoder), ...(reply.endsTurn ? { answeredScript } : {}) } };
+    return { row, listed, messages: messages(entry, file, decoder) };
   }
 
   // The approvals this connection holds and the open follow-up questions go on their steps, by call id.

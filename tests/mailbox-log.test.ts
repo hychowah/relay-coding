@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { fromSession, mailboxLog, type MailboxState } from "../src/mailbox-log.ts";
 import { closeMessage, delivered, openLog, postStatus, record, Undelivered, type Address, type Message } from "../packages/coding-mailbox/src/message-log.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
-import { graphOf } from "../src/session-graph.ts";
+import { quietIn } from "../src/session-graph.ts";
 import type { FullRow } from "../src/session-list.ts";
 import { placesOf } from "../src/workspaces/places.ts";
 import { opencodeId } from "./fixture.ts";
@@ -46,19 +46,19 @@ test("messages are read with how each delivery ended and whether a reply is due"
   assert.equal(read().messages[0]!.replyDue, false);
 });
 
-test("an orchestrator whose only owed message was closed without an answer no longer counts as stopped", async (t) => {
+test("an orchestrator whose only owed message was closed without an answer is asked nothing about itself", async (t) => {
   const { read, say, hold, db } = mailbox(t), lead = someone(), worker = someone(), project = "/srv/relay", hour = 60 * 60_000, now = Date.now() + hour;
   const places = placesOf([{ target: { id: "relay", name: "Relay", directory: project, agents: [] } as any, trees: [{ folder: project } as any] }], () => true);
   const rows = [lead, worker].map((side) => ({ agent: "claude", id: side.slice("claude:".length), title: "A session", folder: project, running: true, status: "idle",
     lastWriteAt: now - hour, lastEntryAt: now - hour, startedAt: 1, replyRevision: 10, lastReply: "Done.", pinned: false, uncertain: false, finished: false }) as FullRow);
-  const graph = () => graphOf({ rows, takeovers: new Map(), mailbox: read(), recordOf: () => undefined, places, now, choiceOf: () => undefined, stands: () => "open", hideAfterHours: 24, hidden: new Set() });
-  const seen = () => { const { waiting, projects } = graph(); return [waiting.map(({ kind }) => kind), projects[0]?.orchestrator?.state]; };
+  const due = () => quietIn({ rows, takeovers: new Map(), mailbox: read(), recordOf: () => undefined, places, now, choiceOf: () => undefined, stands: () => "open", hideAfterHours: 24, hidden: new Set(),
+    quiet: { of: () => ({ from: 0, named: {} }) } }).projects.get(project)!.due.map(({ key }) => key);
   hold(project, lead);
   const asked = say(worker, lead, "question");
   await delivered(db, asked, async () => ({}));
-  assert.deepEqual(seen(), [["halted"], "halted"]);
+  assert.deepEqual(due(), [`orchestrator:${project}`]);
   closeMessage(db, lead, asked);
-  assert.deepEqual(seen(), [[], "asleep"]);
+  assert.deepEqual(due(), []);
 });
 
 test("an orchestrator is its role in every message, so a handover moves nothing", (t) => {

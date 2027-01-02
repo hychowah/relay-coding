@@ -83,11 +83,15 @@ export const TEXTS = {
     + "say so and end your turn.",
   keep: "The handover is off. You stay this repository's orchestrator. If you already called release_orchestrator, call claim_orchestrator "
     + "again, then read_open_messages.",
+  // A line for each session follows (quiet-sessions.ts).
+  quiet: "These sessions of your project are quiet with work open. For each one, write to it if it should go on, or send it wait with resume "
+    + "false if it may rest. If one is your own, deal with the messages you owe. If the user must do something, ask with ask_user. Without an "
+    + "answer in two hours, the app asks the user.",
 };
 /** What of a received text this app wrote, if any: all of it, or what it `added` under the user's own start message (`words`). */
 export function appText(text: string): { words?: undefined } | { words: string; added: string } | undefined {
-  const said = text.trim(), { request, keep, claim, replace } = TEXTS;
-  if ([request, keep, claim, replace].includes(said)) return {};
+  const said = text.trim(), { request, keep, claim, replace, quiet } = TEXTS;
+  if ([request, keep, claim, replace].includes(said) || said.startsWith(`${quiet}\n`)) return {};
   const added = [claim, replace].find((line) => said.endsWith(`\n\n${line}`));
   return added === undefined ? undefined : { words: said.slice(0, -added.length).trim(), added };
 }
@@ -445,6 +449,14 @@ export function createOrchestrators({ store, mailbox, sessions, reviewing, defau
         checking.delete(project);
       }));
     },
+
+    /** Runs `work` with the session that holds the role, unless its project has a takeover or it is in a turn or asks the
+        user something: what is sent would count as the answer to that. Nothing else here moves the project meanwhile. */
+    whenFree: (project: string, work: (holder: Side) => Promise<void>): Promise<void> => inTurn(project, async () => {
+      const holder = () => { const role = mailbox.role(project); return !store.unreadable && !store.get(project).takeover && role.kind === "held" ? role.by : undefined; };
+      const by = holder(), now = by && await sessions.look(by).catch(() => undefined);
+      if (by && now && now.runs !== "turn" && !now.needsUser && holder() === by) await work(by);
+    }),
 
     /** Whether anything is saved for the project, so that what the user turns off or presses there still counts. */
     knows: (project: string) => store.projects.includes(project),

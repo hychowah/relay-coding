@@ -7,7 +7,7 @@ import { PHONE, decide, graphScene, message, overlay, tab, wentOut } from './gra
 
 // The cards that answer, and the one draft they share with Chat and Workspace. The rest of the graph is in graph.test.ts.
 /** What For you says of a session's own question, for a snapshot that a test makes. */
-const form = (session: string, requestId: string, says = 'It asks', kind = 'form') => ({ kind, id: `${session}:${requestId}`, requestId, session, at: Date.now(), says });
+const form = (session: string, requestId: string, says = 'It asks', kind = 'form') => ({ kind, id: `${session}:${requestId}`, requestId, session, about: [session], at: Date.now(), says });
 const long = 'Should the importer keep every line of a file that names no version, although some of those files were written by the first release and would then be read with the wrong column order and without their totals?';
 
 test('a long question and bold text show whole in the panel', { timeout: 60_000 }, async (t) => {
@@ -38,7 +38,7 @@ test('a long question and bold text show whole in the panel', { timeout: 60_000 
 
 test('answers that get another receiver take no press meant for the one before, and typed words stay', { timeout: 60_000 }, async (t) => {
   const s = await graphScene(t), { page } = s, key = s.session('Pick a colour', '/srv/example/atlas', 5, 'busy', 'I ask below.');
-  const asks = (id: string, text: string, choices: string[], more: object = {}) => ({ kind: 'question', id, session: key, at: Date.now(), says: text, text, choices, laterMessages: 0, ...more });
+  const asks = (id: string, text: string, choices: string[], more: object = {}) => ({ kind: 'question', id, session: key, about: [key], at: Date.now(), says: text, text, choices, laterMessages: 0, ...more });
   const answer = await (await s.request('/api/graph')).json(), lead = { conversation: { agent: 'claude', id: s.sides.lead.split(':')[1] }, title: 'Repo orchestrator', status: 'idle' };
   let more: object = {};
   await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { count: 2, decisions: [asks('q1', 'Which colour has the button?', ['Green']), asks('q2', 'Keep the files?', ['Yes, keep them', 'No, drop them'], more)] } } }));

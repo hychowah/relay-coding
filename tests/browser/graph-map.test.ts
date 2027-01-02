@@ -22,7 +22,7 @@ async function mapScene(t: TestContext, options?: BrowserContextOptions) {
   return { ...s, answer, place, settled,
     session: (title: string) => answer.projects.flatMap(({ sessions }: any) => sessions).find((session: any) => session.title === title),
     change: async (edit: () => void) => { edit(); await Promise.all([page.waitForResponse('**/api/graph'), changed = true]); },
-    asks(title: string) { const session = this.session(title); session.state = 'asking'; answer.forYou.decisions.unshift({ kind: 'reply', id: title, asked: 'a', says: 'Which?', session: session.key, at: Date.now() - 5 * 60_000 }); answer.forYou.count++; },
+    asks(title: string) { const session = this.session(title); session.state = 'asking'; answer.forYou.decisions.unshift({ kind: 'reply', id: title, asked: 'a', says: 'Which?', session: session.key, about: [session.key], at: Date.now() - 5 * 60_000 }); answer.forYou.count++; },
     answered(title: string) { const session = this.session(title); session.state = 'working'; answer.forYou.decisions = answer.forYou.decisions.filter((item: any) => item.session !== session.key); answer.forYou.count--; } };
 }
 /** Waits until nothing on the map has moved for a while. */

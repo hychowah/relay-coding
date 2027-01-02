@@ -101,7 +101,7 @@ test('on a phone a question has one field: its card’s when that names the ques
   });
   await page.route('**/messages', (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, status: 'sent' } }); });
   const answer = await (await s.request('/api/graph')).json();
-  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { ...answer.forYou, decisions: [...answer.forYou.decisions, { kind: 'form', id: 'q1', requestId: 'q1', session: side, at: Date.now(), says: 'It asks' }] } } }));
+  await page.route('**/api/graph', (route) => route.fulfill({ json: { ...answer, forYou: { ...answer.forYou, decisions: [...answer.forYou.decisions, { kind: 'form', id: 'q1', requestId: 'q1', session: side, about: [side], at: Date.now(), says: 'It asks' }] } } }));
   await s.openGraph();
   // The mailbox's question: the answer in its card says which question it is for.
   await s.node('Read the new export format').tap();

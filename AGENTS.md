@@ -65,7 +65,7 @@ hosts). The coding mailbox follows its own guide.
 - Only the user's action on this app's own screen starts a session, sends a
   message, answers an approval, resumes or stops a run, saves a design version,
   initializes Git or changes a setting. No Relay operation and no presentation intent may do any
-  of these. Two exceptions: the orchestrator handover below; and another app of
+  of these. Three exceptions: the question about quiet sessions below; the orchestrator handover below; and another app of
   the user's, listed by name for one workspace in the targets file, may start a
   session in that workspace for something the user marked in that app, even
   hours later, and may stop a session it started. It never starts one in a mode
@@ -92,6 +92,18 @@ hosts). The coding mailbox follows its own guide.
   second session. The start message is the user's saved text; the app adds only
   its fixed texts, which the screen shows. The rules are in
   `src/orchestrator.ts`. No Relay operation or view context reaches them.
+- When a session with open work has been quiet for 30 minutes, the app may by
+  itself send its project's orchestrator one fixed message. It names the quiet
+  sessions by id and time and asks the orchestrator to write to each or tell
+  it to wait. It carries no title and no session text, and the screen shows
+  it. Only the session that holds the role in the mailbox gets it, never
+  during its turn or a handover. It may resume that conversation or restart
+  its idle worker on an earlier build, as the screen's send does. A session is
+  named once, until a message or the user's prompt gives it something new,
+  also when the send was refused or its outcome is not known. A project has at
+  most one such message unanswered. After two hours without an answer the user
+  gets one card for it, and only the user's press asks again. No Relay
+  operation or view context reaches this.
 - The Terminal dock's shell is the user's alone. It opens only from the dock, or
   from the Terminal layout's button and its own open buttons (never by itself on
   a reload or a worktree change), on this app's own screen, as the user's login shell that this app's server starts
@@ -281,7 +293,7 @@ hosts). The coding mailbox follows its own guide.
   is the screen's alone. The reading operations above also answer about sessions in added folders, never about a hidden workspace.
   No operation or view context shows the agent a folder.
 - The app reads the mailbox log and never writes it. Reading starts and sends
-  nothing, and only an orchestrator's start or handover the user allowed (above)
+  nothing, and only an orchestrator's start or handover the user allowed, or the question about quiet sessions (all above),
   acts on what it says. Only `src/mailbox-log.ts` reads it, by the tables' contract
   (`packages/coding-mailbox/AGENTS.md`), and bounds its text. What the user answered, dismissed or put
   off in the graph is kept in this app's own data.

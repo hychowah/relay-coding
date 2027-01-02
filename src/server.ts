@@ -38,7 +38,7 @@ import { RpcUnconfirmed } from "./json-rpc.ts";
 import { agentNames, AGENTS, isConversationId, isAgent, loadSettings, phraseOf, QUESTION_LENGTH, UUID, type Agent, type CodexModel, type MessageFile, type SessionSettings, type StartOutcome, type Target } from "./config.ts";
 import { createCodingHistory } from "./coding-history.ts";
 import { draftSummary, relayRoutes } from "./relay.ts";
-import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, GraphPlaces, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
+import { AntigravityKept, AntigravityRuns, AppStarts, ClaudeAsked, CodexTitles, ConversationNames, ConversationPins, DismissedFollowUps, DismissedQuestions, ChangeRecords, DraftStore, FolderStore, ForYouChoices, GraphChoices, GraphHidden, GraphHideAfter, GraphPlaces, LastModels, MessageTries, OpencodeChoices, OpencodeQueued, OpencodeSends, OrchestratorStore, ProjectAsks, QuietStore, SessionCleanup, SettledQuestions, UsageLog, UnreadableRecord, VisitStore, unknownOutcome, type Draft } from "./store.ts";
 import { FILE_BYTES as DESIGN_BYTES } from "./code-browser.ts";
 import { addVersion, designName, discoverDesigns, history, parentId, readVersion, versionTitle } from "./design-versions.ts";
 import { withSendLog } from "./send-log.ts";
@@ -48,7 +48,8 @@ import { createDecisions, type Refusal } from "./decisions.ts";
 import { createForYou } from "./for-you.ts";
 import { createSenders } from "./senders.ts";
 import { createProjectAsks, SENDS, SETTLES, WHY_LENGTH, type AskPress, type AskRefusal, type AskStep, type Settle } from "./project-asks.ts";
-import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
+import { createOrchestrators, OFFERS, TEXTS as ORCHESTRATOR_TEXTS, type Offer, type OrchestratorChoices, type OrchestratorSessions, type Refusal as OrchestratorRefusal } from "./orchestrator.ts";
+import { createQuietSessions } from "./quiet-sessions.ts";
 import { createReplyQuestions } from "./reply-questions.ts";
 import { createVisits } from "./visits.ts";
 import { createOneReceiver } from "./one-receiver.ts";
@@ -741,7 +742,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     // Antigravity and OpenCode decide by the request whether its first try may still arrive.
     sameRequest: (side) => ["antigravity", "opencode"].includes(conversationOf(side).agent) });
   const graph = createSessionGraph({ listing: sessionList.all, mailbox, records: new ChangeRecords(dataDir), choices: graphChoices, questions, asks, hideAfter, hidden: graphHidden, placed: graphPlaces,
-    places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence() });
+    places: workspaces.places, takeovers: () => orchestrators.underWay(), absence: () => visits.absence(), quiet: () => quietSessions.records });
   const setNotWaiting = ({ agent, id }: { agent: Agent; id: string }, asked: string) => { dismissed.set(agent, id, asked); void orchestrators.check(); };
   /** The same once another session got the answer, which stands whether or not this can be saved. */
   const setAsideAfter: typeof setNotWaiting = (conversation, asked) => { try { setNotWaiting(conversation, asked); } catch { console.warn("That an answered reply no longer waits could not be saved."); } };
@@ -750,7 +751,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     undelivered: () => Promise.all(opencodeConversations.undelivered().map(async ({ id, title, queued, ...rest }) => ({ ...rest, session: sideOf({ agent: "opencode", id }), title: names.get("opencode", id) ?? title,
       queued: (await senders.signQueue(queued.map(({ messageId, from, text }) => ({ requestId: messageId, from, text })))).map(({ requestId, sender, text }) => ({ requestId, sender, text })) }))),
     notWaiting: setNotWaiting, answered: setAsideAfter,
-    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss") });
+    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"), settleQuiet: (id, again) => again ? quietSessions.askAgain(id) : quietSessions.settle(id) });
   // What Relay's agent may ask. Reading goes past every route, so it is no visit, starts nothing and saves nothing it saw.
   const reading = createCodingHistory({ sessions: forYou.quietly, hidden: () => graphHidden.certain,
     conversation: async ({ agent, id }) => {
@@ -823,12 +824,13 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     try { choices.tell(on); } catch (error) { return unsaved(c, "The setting could not be saved.", error); }
     return c.json({ ok: true });
   });
-  // For you: the user puts a decision off, to the end of the list, or takes it off. Neither sends anything.
-  app.post("/api/for-you/:action{later|dismiss}", async (c) => {
+  // For you: the user puts a decision off, to the end of the list, or takes it off, which sends nothing, or has the
+  // orchestrator asked again about quiet sessions, which goes out once it is free (quiet-sessions.ts).
+  app.post("/api/for-you/:action{later|dismiss|ask-again}", async (c) => {
     const { id } = await body(c);
     if (!isDecision(id)) return c.json({ error: "Not a decision." }, 400);
     try {
-      const refused = await (c.req.param("action") === "later" ? forYou.later(id) : forYou.dismiss(id));
+      const refused = await forYou[({ later: "later", dismiss: "dismiss", "ask-again": "askAgain" } as const)[c.req.param("action") as "later"]](id);
       return !refused ? c.json({ ok: true }) : "ask" in refused ? askRefused(c, refused.ask) : notAnswered(c, refused.refused);
     } catch (error) { return unsaved(c, "The choice could not be saved.", error); }
   });
@@ -1241,12 +1243,11 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const refused = await asks.settle(press, action as Settle);
     return refused ? askRefused(c, refused) : c.json({ ok: true });
   });
-  // The user's choice for a halted session in the graph: `later`, off their list until the next day, or `closed`, off
-  // the graph. It changes nothing in the session. `replyRevision` is the reply they saw, so a newer one ends it.
+  // The user's Mark as finished for a session in the graph: `closed`, its work no longer counts. It changes nothing in the session. `replyRevision` is the reply they saw, so a newer one ends it.
   app.post(`${CONVERSATION}/graph`, async (c) => {
     const { choice, replyRevision } = await body(c);
-    if ((choice !== "later" && choice !== "closed") || !Number.isSafeInteger(replyRevision) || (replyRevision as number) < 0)
-      return c.json({ error: "Expected later or closed, and the session’s last reply." }, 400);
+    if (choice !== "closed" || !Number.isSafeInteger(replyRevision) || (replyRevision as number) < 0)
+      return c.json({ error: "Expected closed, and the session’s last reply." }, 400);
     try { graphChoices.set(c.req.param("agent") as Agent, c.req.param("id")!, { choice, at: Date.now(), replyRevision: replyRevision as number }); }
     catch (error) { return unsaved(c, "The choice could not be saved.", error); }
     return c.json({ ok: true });
@@ -1525,6 +1526,12 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     return asSent(agent, choice);
   }
 
+  const tell: OrchestratorSessions["tell"] = async (side, text) => {
+    const { agent, id } = conversationOf(side), sent = await deliverTo(agent, id, { text, files: [], requestId: randomUUID(), resume: "if-stopped" });
+    if (sent.kind === "sent") return { kind: "sent" };
+    if (sent.kind === "queued") return { kind: "unconfirmed", reason: "The message waits in the session’s queue, which a restart of this app clears" };
+    return { kind: sent.kind, reason: sent.why === "stale-claim" ? `${sent.reason}. Open the session and resume it, then try again` : sent.reason };
+  };
   // The orchestrators this app starts and hands over (orchestrator.ts), by the same starts, sends and stops as the
   // screen's. A project is a Git repository on this computer that a workspace of the menu lists (`projectIn`).
   const orchestrators = createOrchestrators({ store: new OrchestratorStore(dataDir), mailbox,
@@ -1556,12 +1563,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         return { start: (text, trustDirectory) => start(target, agent, place, text, { ...sent, acceptedDirectory: agent === "claude" ? trustDirectory : undefined })
           .catch((error) => ({ kind: "unknown" as const, reason: phraseOf(error) })) };
       },
-      async tell(side, text) {
-        const { agent, id } = conversationOf(side), sent = await deliverTo(agent, id, { text, files: [], requestId: randomUUID(), resume: "if-stopped" });
-        if (sent.kind === "sent") return { kind: "sent" };
-        if (sent.kind === "queued") return { kind: "unconfirmed", reason: "The message waits in the session’s queue, which a restart of this app clears" };
-        return { kind: sent.kind, reason: sent.why === "stale-claim" ? `${sent.reason}. Open the session and resume it, then try again` : sent.reason };
-      },
+      tell,
       async stop(side) {
         const { agent, id } = conversationOf(side);
         await stopSession(agent, id);
@@ -1575,6 +1577,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
         }
       },
     } });
+  // Asks a project's orchestrator about its quiet sessions, and the user when it gives no answer.
+  const quietSessions = createQuietSessions({ store: new QuietStore(dataDir), look: graph.quiet, orchestrators, tell });
   const orchestratorRefused = (c: Context, { refused, why }: OrchestratorRefusal) => c.json({ error: refused }, why === "stale" ? 409 : 502);
   // The choices the user gives a project's orchestrators, checked but for what only the agent's own list can say.
   function orchestratorChoices(target: Target, input: Record<string, unknown>): OrchestratorChoices | Refused {
@@ -1695,8 +1699,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   // The reads at server start: agy's model list and usage, each only when due, as a page would start them. They answer
   // nothing and touch no conversation; one that fails or hangs changes only what is kept.
   // From then on the timer moves the orchestrators' handovers on and notes the user's visits, with or without a screen (`check`).
-  const check = async () => { await Promise.all([orchestrators.check(), visits.check()]); };
-  return Object.assign(app, { check, opencodeMail: { take: opencodeConversations.queue.take, begin: opencodeConversations.queue.begin },
+  const check = async () => { await Promise.all([orchestrators.check(), visits.check(), quietSessions.check()]); };
+  return Object.assign(app, { check, askAboutQuiet: quietSessions.begin, opencodeMail: { take: opencodeConversations.queue.take, begin: opencodeConversations.queue.begin },
     warm() { antigravityModels.kept(); usage.start(); void check(); setInterval(() => { void check(); }, TIMER).unref(); } });
 }
 
@@ -1734,7 +1738,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     pins: new ConversationPins(settings.dataDir), names: new ConversationNames(settings.dataDir) });
   // The mailbox's messages to OpenCode sessions. Without this the app still runs, and the mailbox says that they fail. What
   // waits goes on then too, but not while another app runs, which may have the same data folder and send the same messages.
-  const { take, begin } = app.opencodeMail;
+  // So does the question about quiet sessions, which a second app on the same mailbox would put to every orchestrator again.
+  const { take } = app.opencodeMail, begin = () => { app.opencodeMail.begin(); app.askAboutQuiet(); };
   await listenForDeliveries(resolve(settings.mailboxDir), take).then(begin, (error) => {
     console.warn(`Other sessions cannot write to OpenCode sessions now: ${(error as Error).message}.`);
     if (!(error instanceof AnotherApp)) begin();

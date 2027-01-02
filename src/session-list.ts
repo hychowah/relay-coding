@@ -1,4 +1,4 @@
-import type { AgentConversations, AnsweredScript, FirstPrompt, Listed, SessionActivity } from "./agent-conversations.ts";
+import type { AgentConversations, FirstPrompt, Listed, SessionActivity } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
 import { LOCAL_DEVICE, placeOf } from "./devices.ts";
 import type { ConversationNames, ConversationPins, SessionCleanup } from "./store.ts";
@@ -45,9 +45,9 @@ async function activityByWorkspace(rows: Row[], latest: Map<string, number>, pla
 export const canFinish = (activity: SessionActivity) => activity.status === "idle" || activity.status === "stopped";
 
 /** A conversation in the listing without a cut. `uncertain`: its agent could not say which conversations run, so a row
-    that looks idle may be working. `finished`: by hand or by automatic cleanup, as the sidebar decides it. `firstPrompt` and
-    `answeredScript` read the transcript, unlike the rest. */
-export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryAt"> & Pick<SessionActivity, "needsFolder"> & { uncertain: boolean; finished: boolean; firstPrompt?: FirstPrompt; answeredScript?: AnsweredScript };
+    that looks idle may be working. `finished`: by hand or by automatic cleanup, as the sidebar decides it. `firstPrompt` reads
+    the transcript, unlike the rest. */
+export type FullRow = Row & Pick<Listed, "startedAt" | "lastReply" | "lastEntryAt" | "cutOff"> & Pick<SessionActivity, "needsFolder"> & { uncertain: boolean; finished: boolean; firstPrompt?: FirstPrompt };
 
 type Conversation = { agent: Agent; id: string; folder: string };
 /** One that `all` left out, by what is known without its transcript. `read` opens that. Its row never asks: what needs the
@@ -119,7 +119,7 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
       if (at === undefined) continue;
       const taken = async ({ row: found, messages }: NonNullable<typeof looked>): Promise<FullRow> => {
         const row = rowOf(agent, found), finished = !!await ends.how(row, messages);
-        return { ...row, startedAt: found.startedAt, lastReply: found.lastReply, lastEntryAt: found.lastEntryAt, uncertain: !!warning, finished, ...(found.activity.needsFolder ? { needsFolder: true as const } : {}), firstPrompt: messages?.firstPrompt, ...(messages?.answeredScript ? { answeredScript: messages.answeredScript } : {}) };
+        return { ...row, startedAt: found.startedAt, lastReply: found.lastReply, lastEntryAt: found.lastEntryAt, uncertain: !!warning, finished, ...(found.activity.needsFolder ? { needsFolder: true as const } : {}), ...(found.cutOff ? { cutOff: true as const } : {}), firstPrompt: messages?.firstPrompt };
       };
       // A row it did not list has no reply, so one that shows all the same is looked at again.
       if (looked && !looked.listed && live(rowOf(agent, looked.row))) looked = await look(() => true);

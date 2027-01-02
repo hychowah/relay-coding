@@ -29,7 +29,7 @@ export const sessionInput = z.strictObject({
   resume: z.boolean().default(true).describe("Reopen the same saved session if stopped. Set false for live-only delivery."),
   body: messageBody.max(SESSION_BODY_LIMIT),
   inReplyTo: z.uuid().transform(id => id.toLowerCase()).optional().describe("The message ID this answers."),
-  kind: z.enum(MESSAGE_KINDS).optional().describe("What this message is. Send finished work as hand-back, what a session must fix in its work as findings, and merged once the work is in. wait says you have the message and will deal with it later, and leaves it open. An orchestrator also sends wait when a session has nothing to do until the orchestrator writes again. Tell an orchestrator what you found with note. Without it, a reply counts as answer and anything else as note."),
+  kind: z.enum(MESSAGE_KINDS).optional().describe("What this message is. Send finished work as hand-back, what a session must fix in its work as findings, and merged once the work is in. wait says you have the message and will deal with it later, and leaves it open. An orchestrator also sends wait when a session has nothing to do until the orchestrator writes again; with resume false it counts without waking the session. Tell an orchestrator what you found with note. Without it, a reply counts as answer and anything else as note."),
 });
 const script = fileURLToPath(import.meta.url);
 
@@ -86,8 +86,10 @@ export function envelope(from: Address, body: string, { messageId, role, inReply
 /**
  * Sends one message from a session to another, or to the orchestrator of a project, and logs it in the mailbox in
  * `directory`. The answer is a receipt: `accepted`, or `waiting` when the project has no orchestrator now, whose next
- * one then finds the message. Throws `delivery_failed` or `delivery_unknown` with the reason. A log that cannot be
- * written changes nothing but `notLogged` in the receipt, except for a message to an orchestrator, which needs it.
+ * one then finds the message, or `recorded` for a live-only `wait` that did not arrive: that the session has nothing to do
+ * is a fact in the log, whether or not the session hears of it. Throws `delivery_failed` or `delivery_unknown` with the
+ * reason. A log that cannot be written changes nothing but `notLogged` in the receipt, except for a message to an
+ * orchestrator, which needs it.
  */
 export async function sendToSession(from: Address, input: z.input<typeof sessionInput>, directory: string) {
   const { sessionId, provider, body, inReplyTo, kind, resume } = sessionInput.parse(input);
@@ -118,6 +120,9 @@ export async function sendToSession(from: Address, input: z.input<typeof session
         case "codex": return deliverToCodex(recipient.id, messageId, text, resume);
         case "opencode": return deliverToOpencode(recipient.id, { messageId, from, text, resume }, directory);
       }
+    }).catch((error) => {
+      if (kind === "wait" && !resume && error instanceof Undelivered && error.outcome === "failed" && !error.notLogged) return { status: "recorded", reason: `Recorded, not delivered: ${error.message}` };
+      throw error;
     });
     return { status: "accepted", ...receipt, recipientProvider: recipient.provider, recipient: recipient.id, ...details };
   } catch (error) {

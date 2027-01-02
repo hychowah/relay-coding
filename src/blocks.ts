@@ -90,7 +90,9 @@ export interface Entry { time: number; model?: string; context?: { used: number;
   plan?: true;
   /** The record says that a turn ended here: true when its last reply was the answer, false when it was stopped or failed. An agent
       whose record does not say it gives none. */
-  replied?: boolean }
+  replied?: boolean;
+  /** Only a command that the user ran in the agent's own terminal, or what it printed: it asks the agent nothing. */
+  command?: true }
 
 /** What a page of entries shows. */
 export interface PageBlocks { blocks: Block[]; contextUsed?: number; lastUsedModel?: string }

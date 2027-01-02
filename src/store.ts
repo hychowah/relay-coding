@@ -6,6 +6,7 @@ import { STEPS, type OrchestratorChoices, type Step, type Takeover } from "./orc
 import { HOWS, SENDS, type AskRecord } from "./project-asks.ts";
 import { placeOf } from "./devices.ts";
 import type { Side } from "./mailbox-log.ts";
+import type { QuietQuestion, QuietRecord, QuietRecords } from "./quiet-sessions.ts";
 import type { VisitRecord } from "./visits.ts";
 import { SavedRecord } from "./saved-record.ts";
 import { AGENTS, isAgent, type Agent, type SessionSettings, type Target } from "./config.ts";
@@ -238,20 +239,64 @@ export class OrchestratorStore {
   }
 }
 
-/** What the user chose for a session in the graph: `later`, off their list until the next day, or `closed`, no longer
+type QuietProject = Partial<QuietRecord> & { hidden?: true };
+/** Which sessions were asked about as quiet (quiet-sessions.ts), by project path. Without it every one would be asked about
+    again, so nothing is saved over a damaged file, and a missing one begins at the time of the first look. What was named
+    stays named for good: a line is short, and a session can go on after months. */
+export class QuietStore implements QuietRecords {
+  private readonly record: SavedRecord<{ from: number; projects: Record<string, QuietProject> }>;
+
+  constructor(dataDir: string) {
+    const question: Test = (value) => isTable(value) && isText(value.id) && isTime(value.at) && orNone(isText)(value.asked) && listOf(isText)(value.sessions);
+    this.record = new SavedRecord(dataDir, "quiet-sessions.json", { empty: { from: Infinity, projects: {} }, what: "The record of which quiet sessions were asked about",
+      check: checked((saved) => isTime(saved?.from) && tableOf((project) => isTable(project) && orNone(tableOf(isTime))(project.named) && orNone(question)(project.question) && orNone(isTime)(project.from))(saved.projects)) });
+  }
+
+  get unreadable(): boolean { return !!this.record.unreadable; }
+  private get projects() { return this.record.value.projects; }
+  private raw(project: string): QuietProject { return Object.hasOwn(this.projects, project) ? this.projects[project]! : {}; }
+  private set(changed: Record<string, QuietProject>) { this.record.save(JSON.parse(JSON.stringify({ ...this.record.value, projects: { ...this.projects, ...changed } }))); }
+
+  of(project: string): QuietRecord | undefined {
+    const { from, named = {}, question, hidden } = this.raw(project);
+    return hidden ? undefined : { from: from ?? this.record.value.from, named, ...(question ? { question } : {}) };
+  }
+
+  // The rest is saved before it returns, and throws with nothing changed when it cannot be.
+  /** Marks the time of the first look ever. */
+  begin() { if (this.record.missing) this.record.save({ from: Date.now(), projects: {} }); }
+  /** Which projects are hidden now. What is asked about one goes, and it begins anew once it is shown again. */
+  hide(hidden: ReadonlySet<string>) {
+    const changed = [...new Set([...hidden, ...Object.keys(this.projects)])].filter((project) => !!this.raw(project).hidden !== hidden.has(project));
+    if (changed.length) this.set(Object.fromEntries(changed.map((project) => [project, { named: this.raw(project).named, ...(hidden.has(project) ? { hidden: true as const } : { from: Date.now() }) }])));
+  }
+  ask(project: string, question: QuietQuestion): QuietQuestion {
+    const { question: _, ...before } = this.raw(project);
+    this.set({ [project]: { ...before, named: { ...before.named, ...Object.fromEntries(question.sessions.map((side) => [side, question.at])) }, question } });
+    return question;
+  }
+  /** Ends a question. `unnamed`: its sessions can be asked about again. */
+  forget(id: string, unnamed = false) {
+    for (const [project, { question, ...rest }] of Object.entries(this.projects)) if (question?.id === id)
+      this.set({ [project]: { ...rest, ...(unnamed ? { named: Object.fromEntries(Object.entries(rest.named ?? {}).filter(([side]) => !question.sessions.includes(side))) } : {}) } });
+  }
+}
+
+/** What the user chose for a session in the graph: `closed`, no longer
     counted and gone from the graph at most 12 hours later. `replyRevision` is the
     session's latest reply when they chose, so a newer one ends the choice (session-graph.ts). A damaged file counts as empty: the
     session shows again, and the user can choose again. */
-export interface GraphChoice { choice: "later" | "closed"; at: number; replyRevision: number }
+export interface GraphChoice { choice: "closed"; at: number; replyRevision: number }
 export class GraphChoices {
   private readonly record: SavedRecord<Record<string, GraphChoice>>;
 
   constructor(dataDir: string) {
     this.record = new SavedRecord(dataDir, "graph-choices.json", { empty: {},
-      check: checked(tableOf((one) => (one?.choice === "later" || one?.choice === "closed") && isTime(one.at) && isTime(one.replyRevision))) });
+      // An earlier version also saved `later`, which no longer means anything.
+      check: checked(tableOf((one) => isText(one?.choice) && isTime(one.at) && isTime(one.replyRevision))) });
   }
 
-  get(agent: Agent, id: string): GraphChoice | undefined { return this.record.value[`${agent}:${id}`]; }
+  get(agent: Agent, id: string): GraphChoice | undefined { const saved = this.record.value[`${agent}:${id}`]; return saved?.choice === "closed" ? saved : undefined; }
   set(agent: Agent, id: string, choice: GraphChoice) { this.record.save({ ...this.record.value, [`${agent}:${id}`]: choice }); }
 }
 

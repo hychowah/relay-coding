@@ -93,16 +93,16 @@
 .node strong { font-size: 15px; line-height: 21px; font-weight: 600; }
 .node.working .node-dot { --shade: var(--going); }
 .node.asking .node-dot { --shade: var(--waiting-fill); }
-.node.halted .node-dot { background: var(--bg); border: 2px solid var(--waiting); box-shadow: none; }
-.node.asking small, .node.halted small, .hub.asking small, .hub.halted small { color: var(--waiting); }
+.node.stopped .node-dot { background: var(--bg); border: 2px solid var(--waiting); box-shadow: none; }
+.node.asking small, .node.stopped small, .hub.asking small, .hub.stopped small { color: var(--waiting); }
 .node.other small { color: var(--other); }
-.node.undelivered:not(.asking, .halted) small { color: var(--danger); }
-.node:is(.merged, .closed, .later) > * { opacity: .65; }
+.node.undelivered:not(.asking, .stopped) small { color: var(--danger); }
+.node:is(.merged, .closed) > * { opacity: .65; }
 .hub { --shade: var(--resting); width: 28px; height: 28px; border-radius: 50%; }
 .hub.working { --shade: var(--going); }
-.hub.asking, .hub.halted { --shade: var(--waiting); }
+.hub.asking, .hub.stopped { --shade: var(--waiting); }
 .hub-dot { position: absolute; inset: 2px; border: 2px solid var(--shade); border-radius: 50%; background: radial-gradient(circle, var(--shade) 5px, var(--bg) 5.5px); }
-.hub.none .hub-dot, .hub.halted .hub-dot { background: var(--bg); }
+.hub.none .hub-dot, .hub.stopped .hub-dot { background: var(--bg); }
 /* What runs has an open ring that turns. The ring draws the dot too, so that it is one layer without a mask. */
 .graph-canvas > .working :is(.node-dot, .hub-dot) { border: 0; border-radius: 0; background: none; box-shadow: none; }
 .graph-canvas > .working :is(.node-dot, .hub-dot)::after { --dot-size: 6px; --track: transparent; content: ""; position: absolute; inset: -6px; border-radius: 50%;
@@ -311,11 +311,13 @@
 .facts > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+.app-sent { font-size: 13px; color: var(--muted); }
+.app-sent p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
 .stages li { border-top: 3px solid var(--line); padding-top: 6px; white-space: nowrap; }
 .stages .past { border-color: color-mix(in srgb, var(--going) 50%, var(--line)); }
 .stages .here { border-color: var(--going); color: var(--text); }
-.stages .here.asking, .stages .here.halted { border-color: var(--waiting); }
+.stages .here.asking, .stages .here.stopped { border-color: var(--waiting); }
 .steps { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; color: var(--muted); }
 .steps li { display: flex; gap: 10px; }
 .steps li::before { content: "○"; flex: none; width: 14px; text-align: center; }
@@ -424,6 +426,10 @@
 .waiting-card .asked { font-size: 15px; white-space: pre-wrap; }
 .waiting-card .asks { max-height: 300px; overflow-y: auto; }
 .waiting-card ul { padding-left: 20px; }
+.waiting-card .quiet-sessions { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 14px; }
+.quiet-sessions li { display: flex; flex-direction: column; gap: 2px; }
+.quiet-sessions small { font-size: 13px; color: var(--muted); }
+.quiet-sessions .actions { margin-top: 6px; }
 .waiting-card textarea { width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .waiting-card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .receives { font-size: 13px; color: var(--muted); }

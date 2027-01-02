@@ -71,7 +71,7 @@ export const matterOf = ({ id, ask }) => ask?.id ?? id;
 
 /** For you as it is with these presses made and without the sessions `gone`, as the next reading will most likely be. */
 export function leftOf({ decisions, count }, held, gone = new Set()) {
-  const ids = new Set(held.map(({ id }) => id)), leaves = (one) => ids.has(matterOf(one)) || gone.has(one.session);
+  const ids = new Set(held.map(({ id }) => id)), leaves = (one) => ids.has(matterOf(one)) || one.about.every((key) => gone.has(key));
   return { decisions: decisions.filter((one) => !leaves(one)), ...(count === undefined ? {} : { count: count - decisions.filter((one) => leaves(one) && !one.answering).length }) };
 }
 

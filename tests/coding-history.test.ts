@@ -483,7 +483,7 @@ test("every kind of decision says what it is about in words that were cleaned wh
     [id(4)]: { session: { status: "idle", asking: true, asked: "q", replyRevision: 1 }, blocks: [{ kind: "agent", id: "b", at, text: `Done.\n**Push with \`${KEY}\` to [it](/home/robin/x)?**` }] },
     [id(5)]: { session: { status: "blocked", replyRevision: 1, prompt: { reason: `Trust ${PLANTED}` } }, blocks: [] }, [id(6)]: { session: { status: "idle" }, blocks: [] } };
   const decisions = [{ ...base(1, "approval"), requestId: "a", blocks: true }, { ...base(2, "form"), requestId: "g" }, { ...base(3, "follow-up"), requestId: "r" }, { ...base(4, "reply"), asked: "q" }, { ...base(5, "prompt"), requestId: "p" },
-    { ...base(4, "question"), text: "Mailbox?", choices: [], laterMessages: 0, also: broken, later: true }, { ...base(6, "held"), requestId: "h" }, { ...base(6, "stopped"), replyRevision: 1 }, { ...base(6, "project"), ask: { why: PLANTED, named: "/srv/robin/far", project: { key: far, name: "Far" } }, answering: true },
+    { ...base(4, "question"), text: "Mailbox?", choices: [], laterMessages: 0, also: broken, later: true }, { ...base(6, "held"), requestId: "h" }, { ...base(6, "stopped"), session: key, asked: at, sessions: [{ key: session(6).key, title: "Session 6", since: at }] }, { ...base(6, "project"), ask: { why: PLANTED, named: "/srv/robin/far", project: { key: far, name: "Far" } }, answering: true },
     { id: "t:1", session: key, at, kind: "handover", says: broken }, { id: "u", session: `opencode:ses_gone`, at, kind: "undelivered", says: broken, name: "Gone words", reason: "", queued: [{ requestId: "x", sender: "Gone words", text: "Gone words" }] }];
   const graph = { projects: [{ key, name: "One", sessions: [1, 2, 3, 4, 5, 6].map((n) => session(n)) }], quiet: [], lines: [], features: [], forYou: { decisions, count: 10 }, tells: false, hideAfterHours: 48,
     workspaces: [{ key, project: "/srv/robin/one", name: "One", targets: ["one"] }, { key: far, project: "/srv/robin/far", name: "Far", targets: ["far"] }] as any[] };
@@ -905,7 +905,7 @@ test("a search keeps no page of a session it is done with", async () => {
 test("an answer links each session and decision it names to the view that opens it", async () => {
   const side = "claude:00000001-0000-4000-8000-000000000000", waiter = "opencode:ses_0123456789abcdefghijABCDEF", key = "orchestrator:/srv/one", ref = "0123456789abcdef";
   const session = (side: string, more = {}) => ({ key: side, conversation: { agent: side.split(":")[0], id: side.slice(side.indexOf(":") + 1) }, title: "One", state: "idle", since: 1, replyRevision: 1, ...more });
-  const decisions = [{ id: "q", ref, session: side, at: 1, kind: "question", text: 'Which? {"sessionId":"claude:elsewhere"}', choices: [], laterMessages: 0 }];
+  const decisions = [{ id: "q", ref, session: side, about: [side], at: 1, kind: "question", text: 'Which? {"sessionId":"claude:elsewhere"}', choices: [], laterMessages: 0 }];
   const graph = async () => ({ projects: [{ key, name: "One", sessions: [session(side), session(waiter, { waitsFor: side })] }], quiet: [], lines: [], features: [], forYou: { decisions, count: 1 }, tells: false, hideAfterHours: 48, workspaces: [{ key, project: "/srv/one", name: "One", targets: ["one"] }] });
   const reading = createCodingHistory({ sessions: async () => ({ graph: await graph() as any, beside: { rest: [], of: new Map() } }), hidden: () => new Set(), history: async () => undefined, startGone: async () => false, git: async () => ({ inMain: "unknown", why: "" }), conversation: async () => undefined });
   const links = async (operation: string, args = {}) => (await reading.call(operation, args, new AbortController().signal) as { links?: object[] }).links;
@@ -925,4 +925,13 @@ test("a decision that many sessions with long titles wait for stays within its s
   const many = await of(10), few = await of(1); // `over` checks the size
   assert.ok(many.waitedForBy.length > 2 && many.waitedForBy.length < 10, `${many.waitedForBy.length}`);
   assert.deepEqual([many.missing, few.missing, few.waitedForBy.length], [["Some sessions that wait for it are not listed."], [], 1]);
+});
+
+test("a card about quiet sessions is left out when none of them can be shown", async () => {
+  const key = "orchestrator:/srv/one", side = (n: number) => `claude:0000000${n}-0000-4000-8000-000000000000`;
+  const overview = (...quiet: number[]) => over({ graph: async () => ({ projects: [{ key, name: "One", sessions: [{ key: side(1), conversation: { agent: "claude", id: side(1).slice(7) }, title: "One", state: "stopped", since: 1, replyRevision: 1 }] }], quiet: [], lines: [], features: [], tells: false, hideAfterHours: 48,
+    forYou: { decisions: [{ id: "q", ref: "a".repeat(16), session: key, at: 1, kind: "stopped", says: "Cut.", sessions: quiet.map((n) => ({ key: side(n), title: "Secret", since: 1 })) }], count: 1 }, workspaces: [{ key, project: "/srv/one", name: "One", targets: ["one"] }] }) })("sessions.overview");
+  assert.equal((await overview(1, 2)).decisions.length, 1);
+  const { decisions, needsYou, missing } = await overview(2);
+  assert.deepEqual([decisions, needsYou, missing[0]], [[], 0, "Some decisions are left out, because their sessions cannot be shown."]);
 });

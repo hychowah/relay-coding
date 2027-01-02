@@ -5,7 +5,7 @@
 import { api, html, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { recordActivity } from './bridge.js';
 import { FollowUp, GroupReply, MessageQueue } from './composer.js';
-import { cannotFor, LOST, lineFor, messageFor, postMessage, receiverFor } from './composer-send.js';
+import { LOST, lineFor, messageFor, postMessage, receiverFor } from './composer-send.js';
 import { ProjectAsk } from './project-ask.js';
 import { PERMISSION_READ_TIME, PermissionRequest, Step, pendingApprovals, pendingFollowUps } from './conversation.js';
 import { useAnswer } from './answers.js';
@@ -15,9 +15,6 @@ import { namesSessions } from './mentions.js';
 import { saysOf } from './takeover-words.js';
 import { ReplyText } from './reply.js';
 import { FileCard } from './shown-files.js';
-
-/** The one message Continue sends. */
-const CONTINUE = 'Please continue from where you stopped. Finish the work that is left, or reply to the session that waits for you.';
 
 /** What stands above the answer to a session's question: it names the question, because the session may have moved on. */
 function aboveAnswer({ id, text }) {
@@ -74,7 +71,7 @@ const short = (name) => name.length > 80 ? `${name.slice(0, 79)}…` : name;
 /** Under answers that the session cannot get and its project's orchestrator does. */
 const Redirected = ({ name, to, line }) => html`<p class="receives">${receiverFor(name, to, line, 'the words you choose')}</p>`;
 const Lost = () => html`<p class="quiet">${LOST} You can dismiss this.</p>`;
-const isLost = ({ kind, instead }) => kind !== 'stopped' && kind !== 'project' && !!instead && !instead.to;
+const isLost = ({ kind, instead }) => kind !== 'project' && !!instead && !instead.to;
 /** Names a receiver for `Answers`. */
 const keyOf = (to) => to && `${to.conversation.agent}:${to.conversation.id}`;
 /** The heading of a decision. */
@@ -113,23 +110,30 @@ function Question({ item, session, name, app, hold, failed, writing }) {
 const Project = ({ item: { ask, answering }, session, app, hold }) => html`<p class="when">${answering ? 'Your request is on its way.' : `${ask.rev ? 'You answered' : 'In its status, written'} ${time(ask.at)}`}</p>
   <${ProjectAsk} ask=${ask} session=${session} app=${app} reload=${app.reloadBar} hold=${hold} settled=${() => forget(ask.id)} />`;
 
-function Stopped({ item, session, orchestrates, app, hold, failed, writing, whole }) {
-  // Kept per stop: a retry repeats its request, and the next stop's Continue is a new message.
-  const go = useAnswer(`continue:${session.key}:${item.replyRevision}`, { hold, post: (payload) => postMessage(session, { ...payload, decision: item.id }), done: app.reloadBar });
-  const next = session.report?.next ?? [], choose = async (choice) => {
-    const { ok, body } = await api(`${pathOf(session)}/graph`, { choice, replyRevision: item.replyRevision });
-    await app.reloadBar();
-    return ok ? '' : body.error || 'The choice could not be saved.';
-  };
-  const end = orchestrates ? 'Close' : 'Mark as finished', press = (label) => label === 'Continue' ? go.send(CONTINUE, 'Continue') : hold(label, () => orchestrates ? choose('closed') : app.finishSession(session, true));
-  return html`<p class="when">Last active ${since(item.at)}, with no question and nothing to wait for</p>
-    ${!whole ? '' : next.length ? html`<p>Still to do:</p><ul>${next.map((step) => html`<li>${step}</li>`)}</ul>` : session.lastReply ? html`<p class="asked">${session.lastReply}</p>` : ''}
-    ${item.answering || go.sent ? html`<p class="quiet" role="status">It has your message.</p>` : html`${item.instead ? html`<p>${cannotFor(item.instead)} You can still read its chat.</p>` : html`<${Receives} label="Continue sends:" text=${CONTINUE} />`}
-      <${Answers} disabled=${go.sending} press=${press} answers=${[...item.instead ? [] : [{ label: 'Continue' }], { label: end, about: `${orchestrates ? 'It leaves the graph.' : 'It moves to Finished.'} ${item.instead ? 'The session stays as it is.' : 'The session and its worktree stay as they are.'}` }]} />
-      ${!item.instead && (writing || (go.text && go.text !== CONTINUE)) && html`<${OwnWords} answer=${go} other />`}
-      <div><button type="button" class="link" title="Hide it from this list until tomorrow" onClick=${async () => go.fail(await choose('later'))}>Remind me tomorrow</button></div>`}
-    <${Outcome} error=${failed ? '' : go.error} />`;
+/** What a card about quiet sessions is called by: their project, which needs no orchestrator to be there. */
+function projectOf({ sessions: quiet }, sessions) {
+  const project = quiet.map(({ key }) => sessions.get(key)?.project).find(Boolean);
+  return project && { name: project, project };
 }
+// Sessions of one project are quiet with work left, and nobody else can say what comes of them. Each is opened or ended by itself.
+function Stopped({ item, name, sessions, app, hold, failed }) {
+  const [error, setError] = useState(''), rows = item.sessions.flatMap(({ key, since }) => sessions.has(key) ? [{ key, since, ...sessions.get(key) }] : []);
+  const open = ({ session }) => app.pick({ kind: 'session', tab: 'summary' }, session.conversation);
+  const end = async ({ session, name, orchestrates }) => {
+    if (!orchestrates) return app.finishInGraph({ session, name });
+    const { ok, body } = await api(`${pathOf(session)}/graph`, { choice: 'closed', replyRevision: session.replyRevision });
+    setError(ok ? '' : body.error || 'The choice could not be saved.');
+    await app.reloadBar();
+  };
+  const again = async () => { const { ok, body } = await api('/api/for-you/ask-again', { id: item.id }); await app.reloadBar(); return ok ? '' : body.error || 'The orchestrator could not be asked.'; };
+  return html`<p class="when">${item.asked ? `Asked ${time(item.asked)}` : item.again ? 'The app could not ask the orchestrator. Its own last turn may have broken off: open it to see.' : `${name} has no orchestrator to ask`}</p>
+    <ul class="quiet-sessions">${rows.map((row) => html`<li key=${row.key}><strong>${short(row.name)}</strong><small>Quiet since ${time(row.since)}</small>${leftIn(row.session) && html`<small>Left: ${leftIn(row.session)}</small>`}
+      <div class="actions" key="actions"><button type="button" onClick=${() => open(row)}>Open</button><button type="button" title=${row.orchestrates ? 'It leaves the graph. The session stays as it is.' : 'It moves to Finished. The session and its worktree stay as they are.'} onClick=${() => end(row)}>${row.orchestrates ? 'Close' : 'Mark as finished'}</button></div></li>`)}</ul>
+    ${item.again && html`<${Answers} press=${(label) => hold(label, again)} answers=${[{ label: item.asked ? 'Ask the orchestrator again' : 'Ask the orchestrator', about: 'It has two hours again before you get a card.' }]} />`}
+    <${Outcome} error=${failed ? '' : error} />`;
+}
+/** What a session's own status says is still to do. */
+export const leftIn = ({ report }) => (report?.next ?? []).join(', ');
 
 // A reply to the session's own words: one question of Claude Code's, whose options are answers here, or a reply that
 // asks. In the user's words it is the conversation's next message, so it is the conversation's own draft, as in Chat and in Workspace.
@@ -207,7 +211,7 @@ const LONG = 140; // characters of a heading that still reads as one
 function Decision({ item, place, where, see, session, app, ...own }) {
   const [writing, setWriting] = useState(false), [busy, setBusy] = useState(false), [failure, setFailure] = useState('');
   const { back } = useHeld(), matter = matterOf(item), returned = back.get(matter);
-  const hold = (words, run, draft) => holdPress({ id: matter, words, to: item.instead?.to?.title ?? own.name, session: item.session, draft, run });
+  const hold = (words, run, draft) => holdPress({ id: matter, words, to: item.kind === 'stopped' ? `${own.name} orchestrator` : item.instead?.to?.title ?? own.name, session: item.session, draft, run });
   const put = async (action) => {
     setBusy(true);
     recordActivity(`decision.${action}`, { phase: 'started', target: 'graph' });
@@ -218,21 +222,21 @@ function Decision({ item, place, where, see, session, app, ...own }) {
     setFailure(ok ? '' : body.error || 'The choice could not be saved.');
     setBusy(false);
   };
-  const says = headOf(item), other = !isLost(item) && ((item.kind === 'question' && item.choices.length > 0) || (item.kind === 'stopped' && !item.instead));
+  const says = headOf(item), other = !isLost(item) && item.kind === 'question' && item.choices.length > 0;
   return html`<article class="waiting-card decision" aria-label=${item.says}>
-    <header><span class="from" title=${where}>${where ?? ''}</span>${see && item.kind !== 'handover' && item.kind !== 'undelivered' && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>
+    <header><span class="from" title=${where}>${where ?? ''}</span>${see && !['handover', 'undelivered', 'stopped'].includes(item.kind) && html`<button type="button" class="link" onClick=${see}>See session</button>`}<span>${place}</span></header>
     <h4 class=${says.length > LONG ? 'long' : ''}>${says}</h4>
     ${returned && html`<p class="error" role="alert">Your answer “${returned.words}”: ${returned.reason}</p>`}
     <${BODIES[item.kind] ?? Request} item=${item} session=${session} app=${app} hold=${hold} failed=${!!returned} writing=${writing} whole see=${see} ...${own} />
     ${failure && html`<p class="error" role="status">${failure}</p>`}
     ${!item.answering && item.kind !== 'undelivered' && html`<footer>${other && html`<button type="button" class="ghost" aria-pressed=${writing} onClick=${() => setWriting(!writing)}>Other answer</button>`}<span class="spacer"></span>
       ${own.moveOn && html`<button type="button" class="ghost" disabled=${busy} title="Put it at the end of the list" onClick=${() => put('later')}>Later</button>`}
-      <button type="button" class="ghost" disabled=${busy} title="Take this off your list for good. The session gets no message." onClick=${() => put('dismiss')}>Dismiss</button></footer>`}
+      <button type="button" class="ghost" disabled=${busy} title="Take this off your list for good. No session gets a message." onClick=${() => put('dismiss')}>Dismiss</button></footer>`}
   </article>`;
 }
 
 /** Whether the small card on the graph can take the answer itself: one press of at most two, or of an approval's own. */
-const isShort = ({ kind, choices, instead }) => !isLost({ kind, instead }) && (kind === 'question' ? choices.length > 0 && choices.length < 3 : ['stopped', 'approval'].includes(kind));
+const isShort = ({ kind, choices, instead }) => !isLost({ kind, instead }) && (kind === 'question' ? choices.length > 0 && choices.length < 3 : kind === 'approval');
 /**
  * One decision on a small card over the graph (graph-note.js), with the same body and so the same sending as in the list. What
  * does not show whole there, or takes more than one press, has only Open. `from` is its project, and `all` the words that lead to the list.
@@ -269,7 +273,7 @@ export function Brief({ item, session, name, from, orchestrates, app, stamp, all
  */
 export function Deck({ items, sessions, takeovers, app, stamp, see, below, first = null, only, opens, children }) {
   const cards = items.flatMap((item) => {
-    const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : item.kind === 'undelivered' ? { name: item.name } : sessions.get(item.session);
+    const takeover = item.kind === 'handover' && takeovers?.get(item.session), found = takeover ? { name: takeover.name } : item.kind === 'undelivered' ? { name: item.name } : item.kind === 'stopped' ? projectOf(item, sessions) : sessions.get(item.session);
     return found && (item.kind !== 'handover' || takeover) ? [{ item, found, takeover: takeover?.takeover }] : [];
   });
   const { back, returned } = useHeld(), [, draw] = useState(0), current = useRef(first), seen = useRef(returned), linked = useRef();
@@ -288,7 +292,7 @@ export function Deck({ items, sessions, takeovers, app, stamp, see, below, first
     addEventListener('resize', keep);
     return () => removeEventListener('resize', keep);
   }, []);
-  const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below}
+  const opened = open && html`<${Decision} key=${matterOf(open.item)} item=${open.item} session=${open.found.session} sessions=${sessions} name=${open.found.name} orchestrates=${open.found.orchestrates} takeover=${open.takeover} app=${app} stamp=${stamp} below=${below}
     place=${cards.length > 1 ? `${cards.indexOf(open) + 1} of ${cards.length}` : ''} where=${see && whereOf(open.found)} see=${see && (() => see(open.item.session))} moveOn=${cards.length > 1 ? () => pick((cards.find((card) => card !== open && !card.item.answering) ?? cards.find((card) => card !== open)).item) : undefined} />`;
   return html`<div class="waiting-list" ref=${box}>${opened}
     ${cards.length > (open ? 1 : 0) && html`<ul class="decision-lines">${cards.filter((card) => card !== open).map(({ item, found }) => html`<li key=${item.id}><button type="button" onClick=${() => pick(item)}>

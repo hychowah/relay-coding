@@ -31,10 +31,12 @@ function dataOf({ data, links }: { data: any; links?: Link[] }) {
   return data;
 }
 type Call = (operation: string, args?: Record<string, unknown>) => Promise<any>;
+/** A made-up decision is about its sessions, unless it says otherwise. */
+const aboutEach = (graph: any) => graph.forYou ? { ...graph, forYou: { ...graph.forYou, decisions: graph.forYou.decisions.map((decision: any) => ({ about: decision.sessions?.map(({ key }: any) => key) ?? [decision.session], ...decision })) } } : graph;
 /** The operations over made-up facts, for what the app itself cannot be brought to. A conversation is given as `{session, blocks, before?}`,
     with what it waits for among the session's fields. */
 export function over({ graph, beside, hidden = () => [], conversation = async () => undefined, history = async () => undefined, signal = new AbortController().signal, ...more }: Partial<Pick<Source, "history">> & { signal?: AbortSignal; graph: () => Promise<any>; beside?: object; hidden?: () => string[]; conversation?: (of: { agent: string; id: string }) => Promise<any> } & Partial<Omit<Source, "conversation" | "hidden" | "sessions">>): Call {
-  const reading = createCodingHistory({ sessions: async () => ({ graph: await graph(), beside: { rest: [], of: new Map(), ...beside } }), hidden: () => new Set(hidden()), history, startGone: async () => false, git: async () => ({ inMain: "unknown", why: "Not asked." }), ...more,
+  const reading = createCodingHistory({ sessions: async () => ({ graph: aboutEach(await graph()), beside: { rest: [], of: new Map(), ...beside } }), hidden: () => new Set(hidden()), history, startGone: async () => false, git: async () => ({ inMain: "unknown", why: "Not asked." }), ...more,
     async conversation(of) {
       const found = await conversation(of);
       if (!found) return;

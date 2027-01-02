@@ -20,7 +20,7 @@ import type { Link, Reading } from "./relay.ts";
 import { endsWithQuestion, questionsIn } from "./reply-questions.ts";
 import { fitOf, foundIn, passageOf, soughtIn, type Fit, type Sought } from "./search-words.ts";
 import { asksIn, type SessionAsk } from "./session-asks.ts";
-import { WHY_NOT, type BesideGraph, type GraphSession } from "./session-graph.ts";
+import { type BesideGraph, type GraphSession } from "./session-graph.ts";
 import { hiddenIn } from "./workspaces/places.ts";
 import type { WorkIn } from "./workspaces/work-in.ts";
 
@@ -197,7 +197,7 @@ function visible(raw: ScreenGraph, saved: ReadonlySet<string>, { graph, beside }
   const rest = new Map(beyond.flatMap(({ conversation: of, project, lastWriteAt, stage }) => sessions.has(idOf(of)) ? [] :
     [[idOf(of), { sessionId: idOf(of), project: listed(project) ? oneLine(spaces.get(project)!.name, 120) : OUTSIDE, listed: listed(project), of, lastWriteAt, ...(stage ? { stage } : {}) }] as const]));
   // Messages for a session that is gone: nobody can say whether it was in a hidden workspace.
-  const decisions = graph.forYou.decisions.filter(({ kind, session }) => names.has(session) || sessions.has(session) || (kind === "undelivered" && !hides));
+  const decisions = graph.forYou.decisions.filter(({ kind, session, about }) => (kind === "stopped" ? about.some((side) => sessions.has(side)) : names.has(session) || sessions.has(session)) || (kind === "undelivered" && !hides));
   const left = graph.forYou.decisions.filter((decision) => !decisions.includes(decision));
   if (left.length) missing.push("Some decisions are left out, because their sessions cannot be shown.");
   if (graph.incomplete) missing.push("The coding mailbox could not be read: questions asked through it are missing, and nobody can say how much needs the user.");
@@ -219,6 +219,11 @@ function asksOf({ listed: { replyRevision, lastEntryAt, activity }, page }: Word
   return asksIn({ listed: { id: "", title: "", folder: "", startedAt: 0, lastWriteAt: 0, lastEntryAt, lastReply: "", replyRevision, activity }, page: { blocks: [...asked.pending, ...(said ? [cleaned(said, undefined, isId)] : [])], waits: asked.waits } }, agentNames[agent]).asks;
 }
 
+/** The session that a decision is about, where it is one and may be shown. One about quiet sessions can be about several. */
+function shownIn(decision: Decision, { sessions }: Visible): ShownSession | undefined {
+  return decision.about.length === 1 ? sessions.get(decision.about[0]!) : undefined;
+}
+
 /** Whether a decision's words are only in its session's conversation. */
 const inConversation = (decision: Decision) => ["approval", "form", "follow-up", "reply", "prompt"].includes(decision.kind) || (decision.kind === "question" && !!decision.also);
 
@@ -226,7 +231,7 @@ const inConversation = (decision: Decision) => ["approval", "form", "follow-up",
  * A decision in its own words. Never `says` or `also`: these had marks removed and were shortened before any cleaning.
  * `asks`: what its session asks, or undefined when that could not be read.
  */
-function wordsOf(decision: Decision, asks: SessionAsk[] | undefined, { names }: Visible): { words?: string; choices?: string[] } {
+function wordsOf(decision: Decision, asks: SessionAsk[] | undefined, { names, sessions }: Visible): { words?: string; choices?: string[] } {
   // Cleaned once more: without Markdown's marks a text can show a form that they parted.
   const reply = cleaned(asks?.find(({ kind }) => kind === "reply")?.text);
   switch (decision.kind) {
@@ -240,7 +245,11 @@ function wordsOf(decision: Decision, asks: SessionAsk[] | undefined, { names }: 
     case "project": return { words: `It needs a change in ${names.get(decision.ask.project?.key ?? "") ?? "another project"}: ${decision.ask.why}` };
     case "held": return { words: "Messages of other sessions wait for the user to let them go on." };
     case "handover": return { words: "The change of this project's orchestrator needs the user." };
-    case "stopped": return { words: decision.instead ? `It stopped with work left. It cannot go on, because ${WHY_NOT[decision.instead.why]}.` : "It stopped with work left, and nothing wakes it." };
+    case "stopped": {
+      const { sessions: quiet, asked, cutOff, again } = decision, said = quiet.flatMap(({ key }) => sessions.has(key) ? [`“${sessions.get(key)!.title}”`] : []), unsaid = quiet.length - said.length;
+      const who = [...said, ...unsaid ? [`${unsaid} that cannot be shown`] : []].join(", ");
+      return { words: `${cutOff ? "Cut off in the middle of a turn" : "Quiet with work left"}: ${who}. ${asked ? "The project's orchestrator was asked about that and gave no answer for two hours" : again ? "The project's orchestrator could not be asked about that" : "The project has no orchestrator to ask"}.` };
+    }
     case "undelivered": return { words: "Messages of other sessions cannot reach an OpenCode session that is archived or gone." };
   }
 }
@@ -374,16 +383,16 @@ export function createCodingHistory(source: Source): Reading {
   const unread = "What some decisions ask could not be read.";
   /** A decision as both operations give it. `asks`: what its session asks, where that is only in its conversation. */
   function decisionOf(decision: Decision, asks: SessionAsk[] | undefined, now: Visible, most: number) {
-    const shown = now.sessions.get(decision.session), { words, choices } = wordsOf(decision, asks, now);
+    const shown = shownIn(decision, now), { words, choices } = wordsOf(decision, asks, now);
     const { text, cut } = bounded(words?.trim() || "What it asks could not be read.", most), since = time(decision.at);
     const offered = (choices ?? []).slice(0, 10).map((choice) => oneLine(choice, CHOICE_SHOWN));
     const less = !!cut || now.shortened.has(decision.id) || (choices ?? []).some((choice, index) => index >= offered.length || choice.length >= CHOICE_SHOWN);
     return { read: !!words?.trim(), less, line: { decisionId: decision.ref, ...(shown ? { sessionId: shown.sessionId, title: shown.title } : {}), ...(shown || now.names.has(decision.session) ? { project: shown?.project ?? now.names.get(decision.session) } : {}),
       kind: decision.kind, asks: text, ...(offered.length ? { choices: offered } : {}), ...(since ? { since } : {}), ...(decision.later ? { putOff: true } : {}), ...(less ? { cut: true } : {}) } };
   }
-  const conversationsOf = (decisions: Decision[], now: Visible) => decisions.flatMap((decision) => { const shown = now.sessions.get(decision.session); return inConversation(decision) && shown ? [[shown.sessionId, shown.session.conversation] as const] : []; });
+  const conversationsOf = (decisions: Decision[], now: Visible) => decisions.flatMap((decision) => { const shown = shownIn(decision, now); return inConversation(decision) && shown ? [[shown.sessionId, shown.session.conversation] as const] : []; });
   /** The shown sessions that wait for the one that asks. That another one waits is not said. */
-  const waitersOf = ({ session: asker }: Decision, now: Visible) => [...new Set(now.sessions.values())].filter(({ session }) => session.waitsFor === asker);
+  const waitersOf = (decision: Decision, now: Visible) => [...new Set(now.sessions.values())].filter(({ session }) => !!session.waitsFor && decision.about.includes(session.waitsFor));
   const openIn = (now: Visible) => now.decisions.filter(({ answering }) => !answering);
   const linesIn = ({ projects }: Visible) => projects.flatMap(({ sessions }, project) => sessions.map((shown) => ({ shown, project })));
   /** Sessions that the user is done with say nothing more, and the last words of a sleeping orchestrator are old. */
@@ -418,7 +427,7 @@ export function createCodingHistory(source: Source): Reading {
     const miss = (what: string) => { if (!answer.missing.includes(what)) answer.missing.push(what); };
     let at = start, drawn = -1;
     for (; at < decisions.length && at < start + READ_AT_ONCE; at++) {
-      const decision = decisions[at]!, shown = now.sessions.get(decision.session), words = shown && read.get(shown.sessionId);
+      const decision = decisions[at]!, shown = shownIn(decision, now), words = shown && read.get(shown.sessionId);
       const { line, read: known, less } = decisionOf(decision, words && asksOf(words, shown.session.conversation.agent), now, DECISION);
       answer.decisions.push({ ...line, ...(decision.blocks && waitersOf(decision, now).length ? { blocksOtherWork: true } : {}) });
       if (room() < 0 && answer.decisions.length > 1) { answer.decisions.pop(); break; }
@@ -427,12 +436,12 @@ export function createCodingHistory(source: Source): Reading {
     }
     if (at >= decisions.length) for (; at < all && at < start + READ_AT_ONCE; at++) {
       const { shown, project } = sessions[at - decisions.length]!, { sessionId, title, orchestrator, session } = shown, { agent } = session.conversation, since = time(session.since);
-      const words = read.get(sessionId), latest = words && latestOf(words, agent, now, decisions.flatMap((decision) => decision.kind === "question" && now.sessions.get(decision.session) === shown ? [decision.text] : []));
+      const words = read.get(sessionId), latest = words && latestOf(words, agent, now, decisions.flatMap((decision) => decision.kind === "question" && shownIn(decision, now) === shown ? [decision.text] : []));
       const report = session.report, doing = (report?.now ?? report?.purpose ?? "").trim(), told = Math.max(now.of.get(sessionId)?.toldAt ?? 0, latest?.userAt ?? 0);
       const passage = (at: number, { text, cut }: { text: string; cut?: true }) => ({ ...(time(at) ? { at: time(at) } : {}), text, ...(cut ? { cut } : {}) });
       const begun = (text: string) => { const line = oneLine(text, LINE); return { text: wellFormed(line), ...(oneLine(text, LINE + 1).length > LINE || text.length >= LINE ? { cut: true as const } : {}) }; };
       const waitsFor = session.waitsFor && (now.sessions.get(session.waitsFor)?.sessionId ?? now.rest.get(session.waitsFor)?.sessionId ?? (now.names.has(session.waitsFor) ? `the orchestrator of ${now.names.get(session.waitsFor)}` : "a session that is not shown"));
-      const line = { sessionId, title, agent: agentNames[agent], ...(orchestrator ? { orchestrator } : {}), state: stateOf(session), ...(since ? { since } : {}), ...(session.stage ? { stage: session.stage } : {}), ...(session.stage === "merged" ? { inMain: inMain.get(sessionId) ?? "unknown" } : {}),
+      const line = { sessionId, title, agent: agentNames[agent], ...(orchestrator ? { orchestrator } : {}), state: session.state, ...(since ? { since } : {}), ...(session.stage ? { stage: session.stage } : {}), ...(session.stage === "merged" ? { inMain: inMain.get(sessionId) ?? "unknown" } : {}),
         ...(doing && report!.at >= told ? { says: passage(report!.at, begun(doing)) } : {}), ...(latest?.reply?.text && session.state !== "asleep" ? { latestReply: passage(latest.reply.at, endOf(latest.reply.text, LINE)) } : {}),
         ...(latest?.may ? { mayNeedYou: passage(latest.may.at, begun(latest.may.text)) } : {}), ...(waitsFor ? { waitsFor } : {}) };
       const fresh = drawn !== project;
@@ -462,7 +471,7 @@ export function createCodingHistory(source: Source): Reading {
     }
     const madeAt = time(Date.now());
     if (!found) return { madeAt, complete: true, missing: [], stands: false, why: NOT_OPEN };
-    const shown = now.sessions.get(found.session), read = shown && words.get(shown.sessionId), asks = read && asksOf(read, shown.session.conversation.agent);
+    const shown = shownIn(found, now), read = shown && words.get(shown.sessionId), asks = read && asksOf(read, shown.session.conversation.agent);
     const waiters = waitersOf(found, now), waiting = waiters.slice(0, 10).map(({ sessionId, title }) => ({ sessionId, title }));
     const whole = (most: number) => {
       const { line, read: known, less } = decisionOf(found, asks, now, most);
@@ -517,7 +526,7 @@ export function createCodingHistory(source: Source): Reading {
 
     const stage = shown ? shown.session.stage : rest!.stage;
     const answer = { madeAt: time(Date.now()), complete: true, missing: [...(now.unsure ? [now.unsure] : []), ...(lost ? ["Older messages could not be read."] : [])], sessionId: idOf(of), title: shown?.title ?? titleOf(calledIn(opened), rest!, now), project: (shown ?? rest!).project,
-      state: shown ? stateOf(shown.session) : "at rest", ...(stage ? { stage } : {}), ...(git ? { git: gitOf(git) } : {}), messages: [] as Message[], earlier: undefined as string | undefined };
+      state: shown ? shown.session.state : "at rest", ...(stage ? { stage } : {}), ...(git ? { git: gitOf(git) } : {}), messages: [] as Message[], earlier: undefined as string | undefined };
     let full = false;
     for (const { at, blocks } of pages) for (let index = blocks.length - 1; index >= 0 && !full; index--) {
       const came = messageOf(blocks[index]!, of.agent, now), message = came && shownMessage(came);
@@ -648,6 +657,3 @@ export function createCodingHistory(source: Source): Reading {
       catch (error) { if (error instanceof NoAnswer) return { refused: error.message }; throw error; }
     } };
 }
-
-/** As the screen says it. */
-const stateOf = ({ state }: GraphSession) => state === "halted" ? "stopped" : state;

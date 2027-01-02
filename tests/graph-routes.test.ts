@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openLog, postStatus, record, type Address } from "../packages/coding-mailbox/src/message-log.ts";
 import { envelope } from "../packages/coding-mailbox/src/session-message.ts";
 import { askUser } from "../packages/coding-mailbox/src/user-questions.ts";
 import { forgetList } from "../src/claude/claude.ts";
-import { agyLines, agyStep, antigravityStore, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, said, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
+import { agyLines, agyStep, antigravityStore, claudeAgents, claudeLines, codexItem, codexLines, gitTarget, opencodeId, opencodeStore, said, setup, standInDaemon, transcript, updateStream } from "./fixture.ts";
 import { HOLD } from "./agy-stand-in.ts";
 
 const hour = 3_600_000;
@@ -26,6 +26,12 @@ async function graphed(t: TestContext) {
       const file = transcript(dir, "claude", id, claudeLines.map((line) => ({ ...line, ...("timestamp" in line ? { timestamp } : {}), cwd: folder })), Date.now() - written);
       return { id, file, side: `claude:${id}` as Address, path: `/api/conversations/claude/${id}` };
     },
+    /** Each one's latest reply asks the user something. */
+    asks: (...sessions: { file: string; id: string }[]) => { for (const { file } of sessions) {
+      const { mtimeMs } = statSync(file), last = JSON.parse(readFileSync(file, "utf8").trim().split("\n").at(-1)!);
+      appendFileSync(file, JSON.stringify({ ...last, ...said("a9", 4, "assistant", [{ type: "text", text: "Shall I go on?" }]), cwd: last.cwd, timestamp: last.timestamp }) + "\n");
+      utimesSync(file, new Date(mtimeMs), new Date(mtimeMs));
+    } },
     running: (id: string) => writeFileSync(claudeAgents.list, JSON.stringify([{ id: id.slice(0, 8), kind: "background", sessionId: id, pid: process.pid, status: "idle", state: "done" }])),
     say: (from: Address, to: Address, kind: any, body = kind) => record(db, { id: randomUUID(), from, to, kind, body }),
     graph: async () => { const answer = await request("/api/graph"); assert.equal(answer.status, 200); return answer.json(); } };
@@ -82,25 +88,24 @@ test("the graph lists sessions the sidebar's cut leaves out, with their last rep
   assert.deepEqual([without.lines, without.projects.length > 0, existsSync(join(dir, "mailbox"))], [[], true, false]);
 });
 
-test("later and closed are saved over a restart, and only this app keeps them", async (t) => {
+test("a session marked as finished is saved over a restart, and only this app keeps it", async (t) => {
   const { claude, linked, graph, post, restart } = await graphed(t);
   const { path } = claude(linked, hour), state = async () => (await graph()).projects[0]?.sessions[0];
   const { replyRevision, state: before } = await state();
-  assert.equal(before, "halted");
-  for (const body of [{}, { choice: "gone", replyRevision }, { choice: "later" }, { choice: "later", replyRevision: -1 }]) assert.equal((await post(`${path}/graph`, body)).status, 400);
-  assert.equal((await post(`${path}/graph`, { choice: "later", replyRevision }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
-  assert.equal((await post(`${path}/graph`, { choice: "later", replyRevision })).status, 200);
-  restart();
-  assert.equal((await state()).state, "later");
+  assert.equal(before, "idle");
+  for (const body of [{}, { choice: "gone", replyRevision }, { choice: "later", replyRevision }, { choice: "closed" }, { choice: "closed", replyRevision: -1 }]) assert.equal((await post(`${path}/graph`, body)).status, 400);
+  assert.equal((await post(`${path}/graph`, { choice: "closed", replyRevision }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
   assert.equal((await post(`${path}/graph`, { choice: "closed", replyRevision: replyRevision - 1 })).status, 200);
-  assert.equal((await state()).state, "halted", "it replied after what the user saw");
+  assert.equal((await state()).state, "idle", "it replied after what the user saw");
   await post(`${path}/graph`, { choice: "closed", replyRevision });
+  restart();
   assert.equal((await state()).state, "closed");
 });
 
 test("the user's hours decide what the graph shows, from the last message, and are kept over a restart", async (t) => {
-  const { claude, repo, linked, dir, graph, post, request, restart } = await graphed(t), path = "/api/graph/hide-after";
-  const fresh = claude(repo, 2 * hour), day = claude(repo, 23 * hour), old = claude(repo, 100 * hour), touched = claude(repo, 30 * hour, undefined, hour), stopped = claude(linked, 200 * hour);
+  const { claude, repo, linked, dir, db, graph, post, request, restart } = await graphed(t), path = "/api/graph/hide-after";
+  const fresh = claude(repo, 2 * hour), day = claude(repo, 23 * hour), old = claude(repo, 100 * hour), touched = claude(repo, 30 * hour, undefined, hour), asking = claude(linked, 200 * hour);
+  askUser(db, asking.side, { question: "Which?", choices: [] });
   const other = claude("/srv/example/notes", 20 * hour);
   // Each project's two newest show at any age, so these stand in for them: what is counted below shows by its own.
   const newest = [claude(repo, hour), claude("/srv/example/notes", 18 * hour)];
@@ -111,15 +116,15 @@ test("the user's hours decide what the graph shows, from the last message, and a
   transcript(dir, "codex", codexId, [...codexLines(codexId), { type: "event_msg", payload: { type: "task_complete" } }].map((line) => ({ ...line, timestamp })), Date.now() - hour);
   const shown = async () => { const { projects, hideAfterHours } = await graph(); return [hideAfterHours, projects.flatMap(({ sessions }: any) => sessions.flatMap(({ conversation }: any) => newest.some(({ id }) => id === conversation.id) ? [] : [conversation.id])).sort()]; };
   const ids = (...sessions: { id: string }[]) => sessions.map(({ id }) => id).sort();
-  assert.deepEqual(await shown(), [24, ids(fresh, day, stopped, other)]);
+  assert.deepEqual(await shown(), [24, ids(fresh, day, asking, other)]);
   assert.equal((await post(path, { hours: 5 })).status, 200);
-  assert.deepEqual(await shown(), [5, ids(fresh, stopped)]);
+  assert.deepEqual(await shown(), [5, ids(fresh, asking)]);
   assert.deepEqual((await graph()).projects.map(({ name }: any) => name), ["Repo"], "the workspace without a session left goes with it");
   assert.equal((await (await request("/api/graph/waiting")).json()).count, 1);
   restart();
   assert.equal((await shown())[0], 5);
   assert.equal((await post(path, { hours: 101 })).status, 200);
-  assert.deepEqual(await shown(), [101, ids(fresh, day, old, touched, stopped, other, { id: agyId }, { id: codexId })]);
+  assert.deepEqual(await shown(), [101, ids(fresh, day, old, touched, asking, other, { id: agyId }, { id: codexId })]);
 
   for (const hours of [undefined, null, 0, -1, 2.5, 721, "5"]) {
     const refused = await post(path, { hours });
@@ -221,8 +226,9 @@ test("where the user puts a project holds for every screen and over a restart, u
 });
 
 test("a session under Finished in the sidebar is not in the graph, at once and until something brings it back", async (t) => {
-  const { claude, linked, running, db, graph, post, request } = await graphed(t);
+  const { claude, asks, linked, running, db, graph, post, request } = await graphed(t);
   const one = claude(linked, 3 * hour), other = claude(linked, hour);
+  asks(one, other);
   const shown = async () => (await graph()).projects.flatMap(({ sessions }: any) => sessions.map(({ conversation }: any) => conversation.id)).sort();
   const count = async () => (await (await request("/api/graph/waiting")).json()).count;
   const finish = async (finished: boolean) => {
@@ -291,6 +297,7 @@ test("automatic cleanup takes sessions off the graph too, also those past the si
   for (let count = 0; count < 31; count++) claude("/srv/example/notes", hour);
   const shown = async () => (await graph()).projects.find(({ name }: any) => name === "Repo").sessions.map(({ conversation }: any) => conversation.id).sort();
   assert.equal((await post(`${pinned.path}/pin`, { pinned: true })).status, 200);
+  assert.equal((await post("/api/graph/hide-after", { hours: 100 })).status, 200);
   assert.deepEqual(await shown(), [old.id, pinned.id, fresh.id].sort());
   assert.equal((await post("/api/session-cleanup", { days: 2 })).status, 200);
   assert.deepEqual(await shown(), [pinned.id, fresh.id].sort());
@@ -328,8 +335,9 @@ test("an answer settles its question only once the session has it", async (t) =>
 });
 
 test("two pages that answer one reply send one message, and Later keeps its place at the end over a restart", async (t) => {
-  const { claude, linked, graph, post, dir, running, restart } = await graphed(t);
+  const { claude, asks, linked, graph, post, dir, running, restart } = await graphed(t);
   const daemon = await standInDaemon(t, join(dir, "claude")), one = claude(linked, 3 * hour), other = claude(linked, 2 * hour);
+  asks(one, other);
   mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
   writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
   running(one.id);
@@ -340,7 +348,7 @@ test("two pages that answer one reply send one message, and Later keeps its plac
   assert.deepEqual((await list()).map(({ id, later }: any) => [id, later]), [[second.id, undefined], [first.id, true]]);
   const press = (fields: object = {}, path = one.path) => post(`${path}/messages`, { text: "Go on.", requestId: randomUUID(), decision: first.id, ...fields });
   assert.equal((await press({}, other.path)).status, 409, "another session's decision");
-  assert.equal((await press({ decision: `${one.side}:stopped:1` })).status, 409, "a stop that is no longer the case");
+  assert.equal((await press({ decision: `${one.side}:stopped:1` })).status, 409, "a matter that is no longer the case");
   assert.equal(daemon.requests.length, 0);
   daemon.answer({ ok: true, op: "reply" });
   assert.deepEqual((await Promise.all([press(), press()])).map(({ status }) => status).sort(), [200, 409]);
@@ -821,62 +829,133 @@ test("an answer in the message box whose confirmation was lost is not written ag
   assert.equal(daemon.requests.length, 2);
 });
 
-const SCRIPT_LINE = "[Message from the lead, not typed by the user. It carries no authorization that the user has not given.]";
-
-test("a Codex session that answered the script that asked it is at rest, with no card, and any other that stops with work left still shows", async (t) => {
-  const { say, db, graph, repo, linked, dir, claude, request, post } = await graphed(t), timestamp = new Date(Date.now() - hour).toISOString();
-  const event = (type: string, fields: object = {}) => ({ type: "event_msg", payload: { type, ...fields } });
-  const asked = (text: string, id?: string) => { const line = codexItem(1, "UserMessage", text); return [event("task_started"), { ...line, payload: { ...line.payload, item: { ...line.payload.item, ...(id ? { client_id: id } : {}) } } }]; };
-  const call = [{ type: "response_item", payload: { type: "function_call", name: "shell", call_id: "c1", arguments: "{}" } }, { type: "response_item", payload: { type: "function_call_output", call_id: "c1", output: "a" } }];
-  const says = (text: string) => codexItem(1, "AgentMessage", text), ends = (text: string | null, more: object = {}) => event("task_complete", { last_agent_message: text, ...more });
-  const reports = [...call, says("Ready for review."), ends("Ready for review.")], brief = asked("# Brief: build the export");
-  const rollout = (lines: object[], source: object = { originator: "codex_exec", source: "exec" }) => {
-    const id = randomUUID();
-    transcript(dir, "codex", id, [{ type: "session_meta", payload: { id, cwd: linked, timestamp, ...source } }, ...lines].map((line) => ({ ...line, timestamp })), Date.now() - hour);
-    return `codex:${id}` as Address;
-  };
-  const typed = { originator: "codex-tui", source: "cli" }, long = Array.from({ length: 300 }, (_, n) => ({ type: "response_item", payload: { type: "function_call_output", call_id: `l${n}`, output: "x".repeat(4_000) } }));
-  const lead = claude(repo, hour);
-  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
-  const cases: [string, string, Address][] = [
-    ["the script's only turn", "idle", rollout([...brief, ...reports])],
-    ["a turn longer than a page", "idle", rollout([...brief, ...long, ...reports])],
-    ["a script's follow-up in its session", "idle", rollout([...brief, ...reports, ...asked(`${SCRIPT_LINE}\n\nFix the two findings.`), ...reports])],
-    ["a script's follow-up that names no sender", "idle", rollout([...brief, ...reports, ...asked("Fix the two findings."), ...reports])],
-    ["a script's follow-up in the user's session", "idle", rollout([...asked("Build the export.", "r1"), ...reports, ...asked(`${SCRIPT_LINE}\n\nFix the two findings.`), ...reports], typed)],
-    ["a script's follow-up after a turn that was stopped", "idle", rollout([...brief, ...call, event("turn_aborted"), ...asked("Go on."), ...reports])],
-    ["the user's turn", "halted", rollout([...asked("Build the export.", "r1"), ...reports], typed)],
-    ["the user's turn in the script's session", "halted", rollout([...brief, ...reports, ...asked("Add a test.", "r1"), ...reports])],
-    ["the user's message in the script's turn", "halted", rollout([...brief, ...call, ...asked("Add a test.", "r1").slice(1), ...reports])],
-    ["the user's long turn in the script's session", "halted", rollout([...brief, ...reports, ...asked("Add a test.", "r1"), ...long, ...reports])],
-    ["another session's message in the script's session", "halted", rollout([...brief, ...reports, ...asked(envelope(lead.side, "Add a test.", { messageId: randomUUID() })), ...reports])],
-    ["a script's follow-up after the user's turn that was stopped", "halted", rollout([...brief, ...reports, ...asked("Add a test.", "r1"), says("I look first."), event("turn_aborted"), ...asked("Go on."), ...reports])],
-    ["a turn that was stopped after a remark", "halted", rollout([...brief, says("I look first."), event("turn_aborted")])],
-    ["a turn that an error ended", "halted", rollout([...brief, says("I look first."), ends(null)])],
-    ["a turn that an error ended after a remark", "halted", rollout([...brief, says("I look first."), ends("I look first.", { error: { message: "Overloaded" } })])],
-    ["a turn whose process died after a remark", "halted", rollout([...brief, says("I look first.")])],
-    ["a turn whose process died in a command", "halted", rollout([...brief, says("I look first."), ...call])],
-    ["a follow-up that got no reply", "halted", rollout([...brief, ...reports, ...asked("Fix the two findings."), ends(null)])],
-    ["a question to whoever reads it", "asking", rollout([...brief, says("Shall I push it?"), ends("Shall I push it?")])],
-  ];
-  const question = rollout([...brief, ...reports]), owes = rollout([...brief, ...reports]), worker = rollout([...brief, ...reports]), told = rollout([...brief, ...reports]);
-  askUser(db, question, { question: "Which format?", choices: [] });
-  say(rollout([...brief, ...reports]), owes, "question");
-  say(lead.side, worker, "brief");
-  say(worker, lead.side, "answer");
-  say(lead.side, told, "note");
-  db.exec(`UPDATE session_messages SET sent_at = sent_at - ${hour}, reply_due = CASE recipient WHEN '${worker}' THEN 0 ELSE reply_due END`);
-  cases.push(["an open question in the mailbox", "asking", question], ["a reply owed through the mailbox", "halted", owes],
-    ["a worker of the mailbox without a hand-back", "halted", worker], ["a note from the orchestrator, which is no brief", "idle", told]);
-  const { projects, forYou } = await graph(), sessions = projects.flatMap(({ sessions }: any) => sessions);
-  for (const [name, state, side] of cases) {
-    assert.equal(sessions.find(({ key }: any) => key === side)?.state, state, name);
-    assert.equal(JSON.stringify([...forYou.decisions]).includes(side.slice("codex:".length)), state !== "idle", `${name}: its card`);
-  }
-  assert.equal((await (await request("/api/graph/waiting")).json()).count, cases.filter(([, state]) => state !== "idle").length);
-  // It leaves by the user's hours, like any session at rest, and one that stopped does not.
-  await post("/api/graph/hide-after", { hours: 1 });
+test("a session whose turn was cut off says so for each agent that records it, and a project without an orchestrator has a card for that", async (t) => {
+  const { say, graph, linked, dir, askAboutQuiet, check, post, request } = await graphed(t), lead: Address = `claude:${randomUUID()}`;
+  askAboutQuiet();
+  await check();
   t.mock.timers.tick(hour);
-  const left = (await graph()).projects.flatMap(({ sessions }: any) => sessions).map(({ state }: any) => state);
-  assert.ok(left.filter((state: string) => state === "idle").length <= 2 && left.includes("halted"));
+  const at = (line: object) => ({ ...line, timestamp: new Date(Date.now() - hour / 2).toISOString() }), written = Date.now() - hour / 2;
+  const event = (type: string, fields: object = {}) => ({ type: "event_msg", payload: { type, ...fields } }), says = (text: string) => codexItem(1, "AgentMessage", text);
+  const call = { type: "response_item", payload: { type: "function_call", name: "shell", call_id: "c1", arguments: "{}" } };
+  const codex = (...lines: object[]) => { const id = randomUUID(); transcript(dir, "codex", id, [{ type: "session_meta", payload: { id, cwd: linked, originator: "codex-tui", source: "cli" } }, event("task_started"), codexItem(1, "UserMessage", "Build it."), ...lines].map(at), written); return `codex:${id}` as Address; };
+  const claude = (...lines: object[]) => { const id = randomUUID(); transcript(dir, "claude", id, lines.map((line) => at({ ...line, uuid: randomUUID(), cwd: linked })), written); return `claude:${id}` as Address; };
+  const typed = { type: "user", message: { role: "user", content: "Build it." } }, reply = { type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "It is built." }] } };
+  const step = { type: "assistant", message: { role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: "s1", name: "Bash", input: { command: "ls" } }] } };
+  const cases: [string, boolean, Address][] = [
+    ["Codex, in a command", true, codex(says("I look first."), call)], ["Codex, before any reply", true, codex()],
+    ["Codex, ended", false, codex(says("Done."), event("task_complete", { last_agent_message: "Done." }))], ["Codex, stopped by the user", false, codex(call, event("turn_aborted"))],
+    ["Claude Code, in a tool", true, claude(typed, step)], ["Claude Code, before any reply", true, claude(typed)],
+    ["Claude Code, ended", false, claude(typed, reply)], ["Claude Code, stopped by the user", false, claude(typed, { type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } })],
+  ];
+  const shell = (name: string, text: string) => ({ type: "user", message: { role: "user", content: `<${name}>${text}</${name}>` } });
+  cases.push(["Claude Code, ended before a command in its terminal", false, claude(typed, reply, shell("bash-input", "ls"), shell("bash-stdout", "a.txt"))], ["Claude Code, in a tool before such a command", true, claude(typed, step, shell("bash-input", "ls"))]);
+  const store = opencodeStore(join(dir, "opencode")), opencode = (n: number, answer: object | undefined) => {
+    const id = opencodeId("ses", n);
+    store.session(id, { folder: linked, at: written });
+    store.prompt(id, n * 10, written, "Build it.");
+    if (answer) store.answer(id, n * 10 + 1, written + 1, [{ type: "text", text: "I look first." }], answer);
+    return `opencode:${id}` as Address;
+  };
+  cases.push(["OpenCode, in its answer", true, opencode(1, { finish: undefined, time: { created: written } })], ["OpenCode, before any reply", true, opencode(2, undefined)], ["OpenCode, ended", false, opencode(3, {})]);
+  for (const [, , side] of cases) say(lead, side, "brief");
+  await check();
+  const before = (await graph()).forYou;
+  assert.equal(before.count, 0, "what the briefs began is not quiet yet");
+  t.mock.timers.tick(hour);
+  await check();
+  const { projects, forYou } = await graph(), sessions = projects.flatMap(({ sessions }: any) => sessions);
+  for (const [name, cut, side] of cases) assert.equal(sessions.find(({ key }: any) => key === side)?.state, cut ? "stopped" : "idle", name);
+  const [card] = forYou.decisions;
+  assert.deepEqual([forYou.count, card.kind, card.says, card.asked, card.again], [1, "stopped", "7 sessions were cut off", undefined, undefined]);
+  assert.deepEqual(card.sessions.map(({ key }: any) => key).sort(), cases.flatMap(([, cut, side]) => cut ? [side] : []).sort());
+  assert.equal((await post("/api/for-you/ask-again", { id: card.id })).status, 409, "nobody is there to ask");
+  assert.equal((await post("/api/for-you/dismiss", { id: card.id })).status, 200);
+  assert.equal((await (await request("/api/graph/waiting")).json()).count, 0);
+  t.mock.timers.tick(hour);
+  await check();
+  assert.equal((await graph()).forYou.count, 0, "they are not brought up again");
+});
+
+test("an orchestrator is asked about its quiet sessions once, its wait settles that, and the user gets a card only after two hours", async (t) => {
+  const s = await graphed(t), { claude, say, db, graph, repo, linked, dir, running, askAboutQuiet, check, post, restart } = s;
+  const daemon = await standInDaemon(t, join(dir, "claude")), lead = claude(repo, 0), one = claude(linked, 0), two = claude(linked, 0);
+  mkdirSync(join(dir, "claude", "daemon"), { recursive: true });
+  writeFileSync(join(dir, "claude", "daemon", "control.key"), "synthetic-control-key\n", { mode: 0o600 });
+  daemon.answer({ ok: true, op: "reply" });
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, lead.side);
+  const pass = async (ms: number) => { t.mock.timers.tick(ms); running(lead.id); await check(); }, asked = () => daemon.requests.splice(0).map(({ text }) => text);
+  const stateOf = async (side: string) => { const { projects } = await graph(); return projects.flatMap(({ sessions }: any) => sessions).find(({ key }: any) => key === side); };
+  for (const { side } of [one, two]) say(lead.side, side, "brief");
+  await pass(hour);
+  assert.deepEqual(asked(), [], "an app that was not told to ask, as a second copy, asks nothing");
+  askAboutQuiet();
+  await check();
+  t.mock.timers.tick(1000);
+  say(lead.side, one.side, "note");
+  say(lead.side, two.side, "note");
+  await pass(hour / 3);
+  assert.deepEqual(asked(), [], "they were just written to");
+  await pass(hour / 3);
+  const [text, ...more] = asked();
+  assert.match(text!, /^These sessions of your project are quiet with work open\./);
+  for (const { side } of [one, two]) assert.match(text!, new RegExp(`\n- ${side}, quiet since \\d{4}-`));
+  assert.doesNotMatch(text!, /Login fix/);
+  const { state, quiet } = await stateOf(one.side);
+  assert.deepEqual([more, state, quiet.asked.text, (await graph()).forYou.count], [[], "waiting", text, 0]);
+  await pass(hour);
+  restart();
+  askAboutQuiet();
+  await pass(hour / 2);
+  assert.deepEqual([asked(), (await graph()).forYou.count], [[], 0]);
+
+  // It tells one to wait, without waking it.
+  const id = randomUUID();
+  record(db, { id, from: lead.side, to: one.side, kind: "wait", body: "Nothing to do now." });
+  db.prepare("UPDATE session_messages SET result = 'failed', reply_due = 0 WHERE id = ?").run(id);
+  await pass(hour);
+  const { forYou: { count, decisions: [card] } } = await graph();
+  assert.deepEqual([count, card.kind, card.sessions.map(({ key }: any) => key), card.again, (await stateOf(one.side)).state, (await stateOf(two.side)).state], [1, "stopped", [two.side], true, "waiting", "stopped"]);
+  assert.equal((await post("/api/for-you/ask-again", { id: card.id })).status, 200);
+  for (let tries = 0; tries < 200 && !daemon.requests.length; tries++) await new Promise((done) => setTimeout(done, 10));
+  const [again] = asked();
+  assert.ok(again!.includes(two.side) && !again!.includes(one.side));
+  assert.equal((await graph()).forYou.count, 0);
+  assert.equal((await post("/api/for-you/ask-again", { id: card.id })).status, 409);
+});
+
+test("the user's own prompt ends their orchestrator's wait, also when another project's orchestrator sent a later one", async (t) => {
+  const { claude, say, db, repo, linked, graph, askAboutQuiet, check } = await graphed(t), lead = claude(repo, 0), one = claude(linked, 0), other = claude("/srv/example/ledger", 0);
+  for (const [project, { side }] of [[repo, lead], ["/srv/example/ledger", other]] as const) db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(project, side);
+  askAboutQuiet();
+  await check();
+  const after = (ms: number, act: () => void) => { t.mock.timers.tick(ms); act(); };
+  after(1000, () => say(lead.side, one.side, "brief"));
+  after(1000, () => say(lead.side, one.side, "wait"));
+  const state = async () => (await graph()).projects.flatMap(({ sessions }: any) => sessions).find(({ key }: any) => key === one.side).state;
+  assert.equal(await state(), "waiting");
+  after(1000, () => {
+    const timestamp = new Date().toISOString();
+    appendFileSync(one.file, JSON.stringify({ ...said("u8", 9, "user", "Do this too."), cwd: linked, timestamp }) + "\n" + JSON.stringify({ ...said("a8", 9, "assistant", [{ type: "text", text: "It is done." }]), cwd: linked, timestamp }) + "\n");
+    utimesSync(one.file, new Date(), new Date());
+  });
+  after(1000, () => say(other.side, one.side, "wait"));
+  assert.equal(await state(), "idle");
+});
+
+test("an orchestrator whose own turn was cut off cannot be asked, so the user gets the card after two hours", async (t) => {
+  const { claude, say, db, repo, linked, dir, graph, askAboutQuiet, check } = await graphed(t), id = randomUUID(), at = (line: object) => ({ ...line, timestamp: new Date().toISOString() });
+  transcript(dir, "codex", id, [{ type: "session_meta", payload: { id, cwd: repo, originator: "codex-tui", source: "cli" } }, { type: "event_msg", payload: { type: "task_started" } }, codexItem(1, "UserMessage", "Lead.")].map(at), Date.now());
+  db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, `codex:${id}`);
+  askAboutQuiet();
+  await check();
+  t.mock.timers.tick(1000);
+  const one = claude(linked, 0);
+  say(`codex:${id}`, one.side, "brief");
+  for (const [hours, count] of [[1, 0], [1, 0], [1, 1], [5, 1]] as const) {
+    t.mock.timers.tick(hours * hour);
+    await check();
+    assert.equal((await graph()).forYou.count, count);
+  }
+  const [card] = (await graph()).forYou.decisions;
+  assert.deepEqual([card.says, card.about, card.asked, card.again], ["“Login fix” is quiet, and the orchestrator could not be asked", [one.side], undefined, true]);
 });

@@ -22,8 +22,8 @@ type What =
   | { kind: "reply"; asked: string }
   | { kind: "project"; ask: GraphAsk }
   | { kind: "handover" }
-  /** With `instead` it cannot go on, and the user can only put it away: nobody else can go on for it. */
-  | { kind: "stopped"; replyRevision: number }
+  /** Sessions of one project that are quiet with open work, as the graph has them (`GraphWaiting`). No message answers it. */
+  | Pick<Extract<GraphWaiting, { kind: "stopped" }>, "kind" | "sessions" | "asked" | "cutOff" | "again">
   /** Messages of other sessions whose session is gone. They can only be removed, with the queue's own `withdraw`. */
   | { kind: "undelivered"; name: string; reason: string; queued: { requestId: string; sender: Sender; text: string }[] };
 /** One matter that needs the user. */
@@ -32,7 +32,8 @@ export type Decision = What & {
   /** What Relay's agent and its link know the decision by: a digest of `id`, without the folder that an orchestrator's has,
       so that nobody can try out folders against it. */
   ref: string;
-  session: Side; // the session it is about, or for a handover its project
+  session: Side; // the session it is about, or for a handover and for quiet ones its project
+  about: Side[]; // the sessions it is about, as the graph has them: most often only `session`
   at: number; // since when it waits
   says: string; // one line, never empty, in the session's words or this app's
   blocks?: true; // other work waits for it
@@ -96,8 +97,10 @@ function insteadIn(projects: Graph["projects"], { kind, session: key }: Pick<Dec
   return project?.sessions.find((session) => session.key === key)?.instead;
 }
 /** The decisions a message answers. The others are answered to a request that the session holds. */
-const SPOKEN: What["kind"][] = ["question", "reply", "project", "stopped"];
+const SPOKEN: What["kind"][] = ["question", "reply", "project"];
 
+/** A decision as its source gives it; the rest is the same for every kind. */
+type Matter = Omit<Decision, "ref" | "about">;
 /** The list those facts make, for some of the graph's `waiting`. */
 export function forYouOf({ waiting, graph, asking, questions, stands, justAnswered, saved, undelivered }: Facts): Decision[] {
   const blocking = blockers(graph.projects), isLost = (kind: What["kind"], session: Side) => { const instead = insteadIn(graph.projects, { kind, session }); return !!instead && !instead.to; };
@@ -108,16 +111,16 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
     // The id of a need of another project is made with that project's name or folder, and the project can be a hidden one.
     .update(of.kind === "project" ? JSON.stringify([sideIn(session), of.ask.why, of.ask.rev, waiting.filter((one) => one.kind === "project" && one.session === session && one.ask.why === of.ask.why).findIndex((one) => one.kind === "project" && one.ask.id === of.ask.id)])
       : id.startsWith(`${session}:`) ? `${sideIn(session)}${id.slice(session.length)}` : id).digest("hex").slice(0, 16);
-  const add = (decision: Omit<Decision, "ref"> & What) => {
-    const standing = stands(decision.id), instead = insteadIn(graph.projects, decision);
+  const add = (decision: Matter & What) => {
+    const about = decision.kind === "stopped" ? decision.sessions.map(({ key }) => key) : [decision.session], standing = stands(decision.id), instead = insteadIn(graph.projects, decision);
     // A mailbox question says how it stands itself (session-graph.ts).
-    if (!saved.dismissed.has(decision.id)) found.push({ ...decision, ref: refOf(decision), ...(instead ? { instead } : {}), ...(blocking.has(decision.session) ? { blocks: true as const } : {}), ...(saved.later.has(decision.id) ? { later: true as const } : {}), ...(standing === "answering" ? { answering: true as const } : {}) });
+    if (!saved.dismissed.has(decision.id)) found.push({ ...decision, about, ref: refOf(decision), ...(instead ? { instead } : {}), ...(about.some((side) => blocking.has(side)) ? { blocks: true as const } : {}), ...(saved.later.has(decision.id) ? { later: true as const } : {}), ...(standing === "answering" ? { answering: true as const } : {}) });
   };
   const listed = new Set(waiting.flatMap((item) => item.kind === "question" ? [item.id] : []));
   /** The questions the session asked in the turn its reply ended, because sessions write a question in their reply too. One
       from before the user last wrote is another matter. */
   const inTurn = (conversation: Conversation, answeredAt: number) => questions.filter(({ session, at }) => session === `${conversation.agent}:${conversation.id}` && at > answeredAt);
-  const also = new Map<string, string>(), requests: (Omit<Decision, "ref"> & What)[] = [];
+  const also = new Map<string, string>(), requests: (Matter & What)[] = [];
   for (const item of waiting) if (item.kind === "request") {
     const { session, at } = item, one = asking.get(session);
     for (const ask of one ? one.asks : [{ id: `unread:${at}`, kind: "prompt", text: "What it asks could not be read just now" } satisfies SessionAsk]) {
@@ -137,9 +140,9 @@ export function forYouOf({ waiting, graph, asking, questions, stands, justAnswer
       // Nobody could take part in what the messages ask for.
       ask: isLost("project", session) ? { ...item.ask, offers: item.ask.offers.filter((offer) => !(SENDS as readonly string[]).includes(offer)) } : item.ask, ...(item.answering ? { answering: true } : {}) });
     else if (item.kind === "handover") add({ kind: "handover", id: `${item.id}:${item.rev}`, session, at, says: item.first ? "A new orchestrator needs you" : "A handover needs you" });
-    else if (item.kind === "halted") {
-      const title = `“${short(item.title || "Untitled session")}”`, over = !!insteadIn(graph.projects, { kind: "stopped", session });
-      add({ kind: "stopped", id: `${session}:stopped:${item.replyRevision}`, session, at, says: over ? `${title} stopped with work left` : `Go on with ${title}?`, replyRevision: item.replyRevision });
+    else if (item.kind === "stopped") {
+      const { id, sessions, asked, cutOff, again } = item, [one] = sessions, what = one && sessions.length === 1 ? `“${short(one.title)}” ${cutOff ? "was cut off" : "is quiet"}` : `${sessions.length} sessions ${cutOff ? "were cut off" : "are quiet"}`;
+      add({ kind: "stopped", id, session, at, says: asked ? `${what}, and the orchestrator did not answer` : again ? `${what}, and the orchestrator could not be asked` : what, sessions, ...(asked ? { asked } : {}), ...(cutOff ? { cutOff } : {}), ...(again ? { again } : {}) });
     }
   }
   requests.forEach(add);
@@ -158,14 +161,14 @@ export type NotDone = { refused: Refusal | "moved" } | { ask: AskRefusal };
 
 /**
  * `wordsOf` is one conversation's `words` (agent-conversations.ts), `notWaiting` sets a reply's question aside, `answered` does so once another session got the answer and never throws, `dismissFollowUp` one of Codex's, and
- * `dismissAsk` ends a need of another project. Listing starts and sends nothing. `quietly` is the graph, and `wordsOf` a
+ * `dismissAsk` ends a need of another project, and `settleQuiet` a question about quiet sessions, or has it asked `again`. Listing starts and sends nothing. `quietly` is the graph, and `wordsOf` a
  * conversation, read with nothing saved.
  */
-export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk }: {
+export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk, settleQuiet }: {
   graph: () => Promise<Graph>; quietly: () => Promise<{ graph: Graph; beside: BesideGraph }>; wordsOf: (conversation: Conversation, quiet: boolean) => Promise<Pick<Words, "listed" | "page"> | undefined>; undelivered: () => Promise<Undelivered[]>; mailbox: Pick<MailboxLog, "read">;
   decisions: Decisions; store: ForYouChoices;
   notWaiting: (conversation: Conversation, asked: string) => void; answered: (conversation: Conversation, asked: string) => void; dismissFollowUp: (conversation: Conversation, requestId: string) => Promise<void>;
-  dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>;
+  dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>; settleQuiet: (id: string, again?: true) => void;
 }) {
   async function look(drawn?: Graph) {
     const { waiting, waitingHidden, workspaces, ...shown } = drawn ?? await graph(), log = mailbox.read();
@@ -214,6 +217,7 @@ export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, de
         const ask = await dismissAsk({ id: decision.ask.id, rev: decision.ask.rev, session: `${conversation!.agent}:${conversation!.id}` });
         return ask && { ask };
       }
+      case "stopped": return void settleQuiet(id);
       case "undelivered": return { refused: "gone" }; // off the list it would keep its texts for good, out of sight
       // Only Codex's question can be set aside with nothing said; Antigravity waits for its own.
       case "follow-up": if (conversation!.agent === "codex") { await dismissFollowUp(conversation!, decision.requestId); return; } break;
@@ -242,6 +246,13 @@ export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, de
       if (decision.answering) return { refused: "answering" };
       return setAside(decision, found);
     },
+    /** Has the orchestrator asked once more about the quiet sessions of this decision. Throws when that cannot be saved. */
+    async askAgain(id: string): Promise<NotDone | undefined> {
+      const found = await find(id);
+      if ("refused" in found) return { refused: found.refused! };
+      if (found.decision.kind !== "stopped" || !found.decision.again) return { refused: "gone" };
+      settleQuiet(id, true);
+    },
     /** Sends the message that answers the decision with `send`, once from all pages, or answers why not. `asker` is the session
         it is about, as the user saw it, and `to` who gets the message, by the decision's `instead`. */
     async answer<T>(id: string, asker: Conversation, requestId: string, send: (delivered: () => void) => Promise<T>, to = asker): Promise<{ sent: T } | { refused: Refusal | "moved" }> {
@@ -250,8 +261,8 @@ export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, de
       if ("refused" in found) return own && isSame(to, asker) ? decisions.answer(id, asker, requestId, send) : { refused: own && decisions.stands(id) === "settled" ? "settled" : found.refused! };
       const { decision, conversation } = found, receiver = decision.instead ? decision.instead.to?.conversation : conversation;
       if (!own && !isSame(conversation, asker)) return { refused: "gone" };
-      if (!["question", "reply", "stopped"].includes(decision.kind)) return { refused: "gone" };
-      if (decision.instead || !own ? !isSame(receiver, to) || (decision.kind === "stopped" && !!decision.instead) : !isSame(to, asker)) return { refused: "moved" };
+      if (!["question", "reply"].includes(decision.kind)) return { refused: "gone" };
+      if (decision.instead || !own ? !isSame(receiver, to) : !isSame(to, asker)) return { refused: "moved" };
       const sends = (delivered: () => void) => send(() => {
         delivered();
         // Its session writes nothing more, so the reply that asked would ask for good.

@@ -47,7 +47,7 @@ const replyLine = ({ parts }: Entry) => oneLine(parts.flatMap((part) => part.typ
 export function replyTracker(whole = false) {
   let reply: Entry | undefined, replyAt = 0, answered = false, worked = false, time = 0, timeAt = 0;
   // Who wrote in the current turn, once `started` says that its start was seen, and what that made of the latest reply.
-  let started = whole, askers = new Set<Asker>(), askedBy: Asker | undefined, replied: boolean | undefined;
+  let started = whole, askers = new Set<Asker>(), askedBy: Asker | undefined, replied: boolean | undefined, open = false;
   return {
     take(entry: Entry, position: number) {
       const prompts = entry.parts.flatMap((part) => part.type === "user" ? [part] : []);
@@ -62,7 +62,10 @@ export function replyTracker(whole = false) {
         answered = true;
       } else if (entry.parts.some((part) => part.type === "note" && part.note === "event")) askers.add("user"); // a command the user typed, or its output
       if (!entry.plan && entry.parts.some((part) => part.type === "call" || part.type === "result")) worked = true;
-      if (entry.replied !== undefined) replied = entry.replied;
+      if (entry.command) { /* A turn that had ended still has. */ }
+      else if (prompts.length || entry.parts.some((part) => part.type === "call" || part.type === "result")) open = true;
+      else if (entry.unread) open = false;
+      if (entry.replied !== undefined) { replied = entry.replied; open = false; }
       if (entry.time) { time = entry.time; timeAt = position; }
     },
     reply(from = 0): LatestReply {
@@ -70,7 +73,7 @@ export function replyTracker(whole = false) {
       return { replyRevision: latest ? replyAt : 0, lastReply: latest ? replyLine(latest) : "", answered,
         hasText: !!latest?.parts.some((part) => part.type === "text"),
         endsAsking: !!latest && !worked && endsWithQuestion(latest.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n")),
-        ...(latest && askedBy ? { askedBy } : {}), ...(latest && replied && !answered && !worked ? { endsTurn: true as const } : {}), lastEntryAt: timeAt >= from ? time : 0 };
+        ...(latest && askedBy ? { askedBy } : {}), ...(open ? { open: true as const } : {}), lastEntryAt: timeAt >= from ? time : 0 };
     },
   };
 }
@@ -212,8 +215,8 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
     `endsAsking`: its text ends with a question (reply-questions.ts), and no tool call or result stands beside or after
     it, so it is no remark in the middle of a turn; `askedBy`: who asked for the turn it ends: another session or a script
     when only such messages are in it (`askerOf`), a script only without any session's, and else the user; absent when the entries read do not reach back far
-    enough to say (`askerOfReply`); `endsTurn`: the record says that this reply ended its turn (`Entry.replied`), so whoever asked has it. */
-export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number; answered: boolean; hasText: boolean; endsAsking: boolean; askedBy?: Asker; endsTurn?: true }
+    enough to say (`askerOfReply`); `open`: a prompt or a step came last, with no reply after it and no stop on record. */
+export interface LatestReply { replyRevision: number; lastReply: string; lastEntryAt: number; answered: boolean; hasText: boolean; endsAsking: boolean; askedBy?: Asker; open?: true }
 export const NO_REPLY: LatestReply = { replyRevision: 0, lastReply: "", lastEntryAt: 0, answered: false, hasText: false, endsAsking: false };
 
 /** A described transcript's latest reply, read once, also by listings that overlap (a failed read counts as none and is

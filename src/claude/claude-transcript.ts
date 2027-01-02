@@ -200,7 +200,7 @@ export function decoder(attachmentRoot?: string) {
       // Claude Code keeps a tool's own result beside the text the model read; the step shows the tool's own.
       parts.push({ type: "result", id: part.tool_use_id, output: outputText(raw.toolUseResult ?? part.content), error: !!part.is_error });
     }
-    return entry(typed !== undefined && !injectedText ? "user" : "other", parts);
+    return entry(typed !== undefined && !injectedText ? "user" : "other", parts, typed === undefined ? {} : INTERRUPTED.test(typed) ? { replied: false } : typed.trim() && !typedOf(typed).trim() ? { command: true } : {});
   }
 }
 

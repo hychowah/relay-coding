@@ -2,7 +2,7 @@
 // (`Graph`, src/session-graph.ts) and holds no rule about a session of its own. It says what each place and line looks like;
 // where they stand is graph-layout.js's, and graph-motion.js moves them there, on a computer in graph-map.js and on a phone
 // in graph-lanes.js. Loaded when the graph first opens.
-import { api, html, oneAtATime, pathOf, since, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
+import { ago, api, html, oneAtATime, pathOf, since, time, useEffect, useLayoutEffect, useRef, useState } from './ui.js';
 import { useMemo } from './preact.js';
 import { showStatus } from './drafts.js';
 import { arrange, crosses, homeOf, laneTracks, lanesOf, mapTracks, YOU } from './graph-layout.js';
@@ -13,7 +13,7 @@ import { reachable } from './graph-motion.js';
 import { GraphLanes } from './graph-lanes.js';
 import { StageBar } from './change-progress.js';
 import { Overlay } from './session-overlay.js';
-import { KIND_LABELS } from './messages.js';
+import { KIND_LABELS, wasLost } from './messages.js';
 import { featureOf } from './shared-feature.js';
 import { hiddenWords } from './shown-workspaces.js';
 import { FinishedNotes } from './finish.js';
@@ -39,23 +39,24 @@ const ROW = { phone: 48, computer: 56 };
 const surely = (graph) => !graph.incomplete && !graph.warning;
 
 /** The line under a session's name. `line` names whom it waits for. */
-function saying(session, names, failed) {
-  const { state, report, lastReply } = session;
+/** `alone`: its project has no orchestrator, so nobody is asked about it. */
+function saying(session, names, failed, alone) {
+  const { state, report, lastReply, quiet, stage } = session;
   if (state === 'asking') return 'Waiting for you';
-  if (state === 'halted') return `Stopped ${since(session.since)}`;
-  if (state === 'later') return 'Stopped, back tomorrow';
+  if (state === 'stopped') return quiet.cutOff ? `Cut off ${since(quiet.since)}` : `Quiet for ${ago(quiet.since)}`;
   if (state === 'closed') return 'Closed';
   if (state === 'merged') return 'Merged';
   if (failed) return 'Message not delivered';
-  if (state === 'waiting') return session.waitsFor ? `Waiting for ${names.get(session.waitsFor) ?? session.waitsForName ?? 'another session'}` : 'Told to wait';
+  if (state === 'waiting') return session.waitsFor ? `Waiting for ${names.get(session.waitsFor) ?? session.waitsForName ?? 'another session'}` : quiet ? `Quiet for ${ago(quiet.since)}, orchestrator asked` : 'Told to wait';
+  if (alone && state === 'idle' && (stage === 'building' || stage === 'fixing-findings')) return `At rest since ${time(session.since)}`;
   return report?.now || lastReply || (state === 'working' ? 'Working' : 'Idle');
 }
-function hubSaying({ orchestrator, messagesWaiting, takeover }, reviews) {
+function hubSaying({ orchestrator, messagesWaiting, takeover, sessions }, reviews) {
   if (takeover) return takeover.needsUser ? titleOf(takeover) : orchestrator?.state === 'asking' ? 'Asks you' : takeover.from ? 'Handing over' : 'Starting an orchestrator';
   if (!orchestrator) return messagesWaiting ? `No orchestrator, ${waitingFor(messagesWaiting)}` : 'No orchestrator';
-  const { state, since: at, report } = orchestrator;
-  return state === 'asking' ? 'Asks you' : state === 'halted' ? `Stopped ${since(at)}, owes a reply` : state === 'working' ? report?.now || (reviews ? 'Dealing with a message' : 'Working')
-    : state === 'later' ? 'Stopped, back tomorrow' : state === 'closed' ? 'Closed' : 'Asleep';
+  const { state, report } = orchestrator;
+  return state === 'asking' ? 'Asks you' : state === 'working' ? report?.now || (reviews ? 'Dealing with a message' : 'Working')
+    : state === 'closed' ? 'Closed' : [orchestrator, ...sessions].some(({ state, quiet }) => state === 'stopped' && quiet.asked) ? 'Asleep, has not answered' : 'Asleep';
 }
 
 /** `phone`: whether the style sheet's condition for a phone holds; a width measured here would change with the scrollbar
@@ -269,7 +270,7 @@ const dims = (panel, ends, beside, key) => !!panel && !ends.includes(key) && (pa
 function messageLines(graph, at) {
   const now = Date.now();
   return graph.lines.filter(({ a, b }) => at.has(a) && at.has(b)).map((line) => {
-    const crossing = crosses({ at }, line.a, line.b), failed = line.newest.delivery === 'failed', left = Math.min(1, 1 - (now - line.newest.at) / (crossing ? CROSSING_FADES : FADES));
+    const crossing = crosses({ at }, line.a, line.b), failed = wasLost(line.newest), left = Math.min(1, 1 - (now - line.newest.at) / (crossing ? CROSSING_FADES : FADES));
     return { ...line, crossing, failed, left: line.due || failed ? 1 : crossing ? left : Math.max(.3, left) };
   }).filter(({ left }) => left > 0);
 }
@@ -277,7 +278,7 @@ function messageLines(graph, at) {
 /** Every line, from the thinnest: a session's to its project, the messages, and yours. `ends`: what was picked, or what the decision that is open in You is about, and `beside` what a line joins to it.
  * `tracksOf`: the layout's own, for which way a line between projects goes. */
 function useDrawing({ graph, names, sessions, picked, panel, app, opened }, at, queue, tracksOf) {
-  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? opened ? [opened.session] : waitingKeys(graph, sessions, 'asking', 'halted') : picked ? [picked] : [];
+  const ends = panel?.kind === 'pair' ? [panel.a, panel.b] : panel?.kind === 'feature' ? featureOf(graph.features, panel.key)?.halves.map(({ key }) => key) ?? [] : panel?.kind === 'you' ? opened ? [opened.session, ...opened.about] : waitingKeys(graph, sessions, 'asking', 'stopped') : picked ? [picked] : [];
   const touches = (a, b) => ['pair', 'feature'].includes(panel?.kind) ? ends.includes(a) && ends.includes(b) : ends.includes(a) || ends.includes(b);
   const lines = graph.projects.flatMap((project) => project.sessions.map(({ key }) => ({ key: `thread|${key}`, from: key, to: project.key, thread: true })));
   for (const key of queue) if (at.has(homeOf(key))) lines.push({ key: `thread|${homeOf(key)}`, from: homeOf(key), to: at.get(key).project, thread: true });
@@ -325,15 +326,15 @@ function Line({ id, thread, tracks, colour, light, strength, dim, label, pick })
 
 /** You, the queue, then project by project from the top: also the keyboard's order. */
 function Places({ graph, at, names, queue, asked, ends, beside, panel, app, upright }) {
-  const undelivered = new Set(graph.lines.filter(({ newest }) => newest.delivery === 'failed').map(({ newest }) => newest.from));
+  const undelivered = new Set(graph.lines.filter(({ newest }) => wasLost(newest)).map(({ newest }) => newest.from));
   const reviews = new Set(graph.lines.flatMap(({ due }) => due ? [due.to] : [])), order = (list) => upright ? list : [...list].sort((a, b) => at.get(a.key).y - at.get(b.key).y);
-  const open = (session) => app.pick({ kind: 'session', tab: 'summary' }, session.conversation), all = new Map(), owners = new Map();
+  const open = (session) => app.pick({ kind: 'session', tab: 'summary' }, session.conversation), all = new Map(), owners = new Map(), alone = new Set(graph.projects.flatMap(({ orchestrator, takeover, sessions }) => orchestrator || takeover ? [] : sessions.map(({ key }) => key)));
   for (const project of graph.projects) for (const session of project.sessions) { all.set(session.key, session); owners.set(session.key, project.name); }
   const lane = (key) => upright ? { '--label': `${at.get(key).label}px` } : undefined;
   const node = (session, asking) => {
     const { key } = session, other = session.state === 'waiting' && session.waitsFor && at.has(session.waitsFor) && crosses({ at }, key, session.waitsFor);
     return html`<${Session} key=${key} session=${session} style=${lane(key)} other=${other} undelivered=${undelivered.has(key)} dim=${dims(panel, ends, beside, key)} pick=${() => open(session)}
-      text=${asking && asked.has(key) ? `${owners.get(key)}, asked ${since(asked.get(key))}` : saying(session, names, undelivered.has(key))} upright=${upright} />`;
+      text=${asking && asked.has(key) ? `${owners.get(key)}, asked ${since(asked.get(key))}` : saying(session, names, undelivered.has(key), alone.has(key))} upright=${upright} />`;
   };
   // One list, so that a session on its way to the queue stays the same element.
   return [!upright && html`<${You} key=${YOU} graph=${graph} app=${app} />`, ...queue.map((key) => node(all.get(key), true)),

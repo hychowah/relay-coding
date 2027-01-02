@@ -33,7 +33,7 @@ about what they do now. The lines show who waits for whom:
 | Grey | Nothing is due |
 
 **For you** is one list for all projects: questions, approvals, sessions that need another project, and sessions that
-stopped before they finished. Choose **You** to open it. It shows one decision at a time. You answer there, you have
+went quiet with work left, when their orchestrator does not answer for them. Choose **You** to open it. It shows one decision at a time. You answer there, you have
 5 seconds to undo, and then the answer goes to the session. While you work in one project, the number on **Graph** says
 how much there is for you.
 
@@ -46,7 +46,7 @@ long a session at rest stays on the graph.
 
 **On a phone** the same projects stand under each other, with **You** at the bottom.
 
-<img src="docs/images/phone.png" alt="The graph on a phone: four projects under each other with their sessions and what each does now, the bar with the projects at rest, and You at the bottom with two decisions for you." width="340"> <img src="docs/images/waiting.png" alt="The list For you on a phone. The open decision asks whether to go on with a session that stopped, says what is left to do, and offers Continue and Mark as finished. Two more stand under it, a line each: a question about half an egg, and a session that needs another project." width="340">
+<img src="docs/images/phone.png" alt="The graph on a phone: four projects under each other with their sessions and what each does now, the bar with the projects at rest, and You at the bottom with two decisions for you." width="340"> <img src="docs/images/waiting.png" alt="The list For you on a phone. The open decision says that a session is quiet and its orchestrator did not answer. It shows what is left to do, and offers Open, Mark as finished and Ask the orchestrator again. Two more stand under it, a line each: a question about half an egg, and a session that needs another project." width="340">
 
 [More about the graph](docs/using.md#workspace-and-graph)
 

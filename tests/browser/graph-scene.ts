@@ -8,6 +8,7 @@ import { Undelivered, delivered, openLog, postStatus, record, type Address } fro
 import { askUser } from '../../packages/coding-mailbox/src/user-questions.ts';
 import { chooseWorkspace, claudeAgents, gitTarget, parent, said, setup, standInDaemon, transcript } from '../fixture.ts';
 import type { Target } from '../../src/config.ts';
+import { quietText } from '../../src/quiet-sessions.ts';
 import { answerFrom, servedPage } from './served-page.ts';
 
 const minute = 60_000;
@@ -32,12 +33,13 @@ export const message = (page: Page) => page.getByRole('textbox', { name: 'Messag
 
 /**
  * The screen over three synthetic projects: Repo, a configured workspace, with an orchestrator, a session that asks
- * the user, one that waits for its orchestrator, one that stopped, one that works and one merged; Ledger, whose
+ * the user, one that waits for its orchestrator, one that went quiet and about which its orchestrator gave no answer, one that works and one merged; Ledger, whose
  * orchestrator owes Repo's a reply; and Atlas, with no orchestrator. Its mailbox and agents are stand-ins.
  * `direct` opens the listener itself, for a test that needs a stream, such as a terminal's output. `awayFor`: the user
  * was last here that many minutes ago, at the session called `at`. `agents`: those that Repo's workspace offers.
+ * `quiet`: the sessions the app has asked Repo's orchestrator about, or `project`'s, `ago` minutes ago, half an hour after they went quiet; with `asked` false nobody was there to ask.
  */
-export async function graphScene(t: TestContext, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, direct = false, { awayFor, at, agents: offered = ['claude'] }: { awayFor?: number; at?: string; agents?: Target['agents'] } = {}) {
+export async function graphScene(t: TestContext, options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }, direct = false, { awayFor, at, agents: offered = ['claude'], quiet = {} }: { awayFor?: number; at?: string; agents?: Target['agents']; quiet?: { project?: string; titles?: string[]; ago?: number; asked?: boolean } } = {}) {
   // One id per title: the app keeps Claude Code's list for 5 s, also from the scene before this one.
   const idOf = (title: string) => {
     const hash = createHash('sha256').update(title).digest('hex');
@@ -48,6 +50,10 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
       mkdirSync(join(dir, 'data'), { recursive: true });
       writeFileSync(join(dir, 'data', 'visits.json'), JSON.stringify({ seenAt: Date.now() - awayFor * minute, ...(at ? { last: { conversation: { agent: 'claude', id: idOf(at) }, was: 'working' } } : {}) }));
     }
+    const { project = join(dir, 'repo'), titles = ['Clean up the date helpers'], ago = 150, asked = true } = quiet, named = titles.map((title) => `claude:${idOf(title)}`), sent = Date.now() - ago * minute;
+    mkdirSync(join(dir, 'data'), { recursive: true });
+    writeFileSync(join(dir, 'data', 'quiet-sessions.json'), JSON.stringify({ from: 1, projects: { [project]: { named: Object.fromEntries(named.map((side) => [side, sent])),
+      question: { id: randomUUID(), at: sent, ...(asked ? { asked: quietText(named.map((key) => ({ key, since: sent - 30 * minute }))) } : {}), sessions: named } } } }));
     return [{ ...gitTarget(dir), agents: offered }];
   }), { dir } = app;
   const repo = join(dir, 'repo'), linked = join(dir, 'repo-fix-x'), config = join(dir, 'claude');
@@ -73,11 +79,11 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
   };
   const lead = role(repo, session('Repo orchestrator', repo, 3, 'busy'));
   const asks = session('Read the new export format', linked, 6, 'idle'), waits = session('Show totals per month', linked, 9, 'idle');
-  const halted = session('Clean up the date helpers', linked, 95), works = session('Speed up the import', linked, 1, 'busy'), merged = session('Fix the time zone', linked, 40);
+  const stopped = session('Clean up the date helpers', linked, 185), works = session('Speed up the import', linked, 1, 'busy'), merged = session('Fix the time zone', linked, 40);
   const ledger = '/srv/example/ledger', other = role(ledger, session('Ledger orchestrator', ledger, 2, 'busy'));
   const ledgerWorks = session('Publish the export schema', `${ledger}/.claude/worktrees/schema`, 2, 'busy'), undelivered = session('Retire the old endpoint', `${ledger}/.claude/worktrees/old`, 30, 'busy');
   const atlas = session('Draw the coast lines', '/srv/example/atlas', 4, 'busy');
-  for (const side of [asks, waits, halted, works, merged]) await say(lead, side, 'brief', 'Build this change as the plan says.');
+  for (const side of [asks, waits, stopped, works, merged]) await say(lead, side, 'brief', 'Build this change as the plan says.');
   await say(waits, lead, 'hand-back', 'Branch totals, one commit. Totals show per month.');
   await say(lead, merged, 'merged', 'Merged at 1a2b3c4.');
   await say(lead, other, 'request', 'Repo needs the export schema published before its import can change.');
@@ -86,12 +92,12 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
   postStatus(db, lead, { purpose: 'Orchestrates Repo', now: 'Reviewing the totals', reviewing: [waits] });
   postStatus(db, asks, { purpose: 'Repo reads the export format that Ledger publishes.', done: ['Read both formats'], now: 'Waiting for the choice', next: ['Write the reader', 'Test it'], decided: ['Old files stay readable'] });
   postStatus(db, waits, { purpose: 'Totals per month on the first page.', done: ['Built the totals', 'Handed it back'] });
-  postStatus(db, halted, { purpose: 'One place for date helpers.', done: ['Found the copies'], next: ['Move the callers', 'Delete the copies'] });
+  postStatus(db, stopped, { purpose: 'One place for date helpers.', done: ['Found the copies'], next: ['Move the callers', 'Delete the copies'] });
   postStatus(db, works, { purpose: 'The import takes minutes.', now: 'Measuring the import', next: ['Fix the slow step'] });
   postStatus(db, ledgerWorks, { purpose: 'Other projects read the schema.', now: 'Writing the schema' });
-  // A session counts as stopped only after a quiet quarter of an hour.
-  db.prepare('UPDATE session_messages SET sent_at = sent_at - ? WHERE recipient = ?').run(95 * minute, halted);
-  db.prepare('UPDATE session_statuses SET updated_at = updated_at - ? WHERE session = ?').run(95 * minute, halted);
+  db.prepare('UPDATE session_messages SET sent_at = sent_at - ? WHERE recipient = ?').run(185 * minute, stopped);
+  db.prepare('UPDATE session_statuses SET updated_at = updated_at - ? WHERE session = ?').run(185 * minute, stopped);
+  app.askAboutQuiet();
   const question = askUser(db, asks, { question: 'Should a file without a version count as the old format?', choices: ['Yes, as the old format', 'No, refuse it'] });
   t.after(() => writeFileSync(claudeAgents.list, '[]'));
   mkdirSync(join(config, 'daemon'), { recursive: true });
@@ -108,7 +114,7 @@ export async function graphScene(t: TestContext, options: BrowserContextOptions 
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
     await route.fulfill({ response: await answerFrom(local, route) });
   });
-  return { ...app, page, local, failures, db, daemon, question, session, say, sides: { lead, asks, waits, halted, works, merged, other, ledgerWorks, undelivered, atlas },
+  return { ...app, page, local, failures, db, daemon, question, session, say, sides: { lead, asks, waits, stopped, works, merged, other, ledgerWorks, undelivered, atlas },
     open: () => page.goto(`${direct ? local : ORIGIN}/_relay/view?token=test&parentOrigin=${encodeURIComponent(parent)}`),
     /** Opens the screen in Workspace, on a phone in its first workspace, then the graph. */
     async openGraph() {

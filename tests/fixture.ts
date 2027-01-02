@@ -141,8 +141,10 @@ export async function setup(t: { after: (fn: () => void) => void }, extraTargets
   return { app, codex, opencode, agy, agyModels, antigravity, dir, dataFile, seen, request, call, draft, status, screen, action, post, claudePermissions, permissionSocket, restart,
     /** A message the coding mailbox hands over for an OpenCode conversation. */
     take: (...handed: Parameters<typeof app.opencodeMail.take>) => app.opencodeMail.take(...handed),
-    /** What the server's timer does for the orchestrators. */
-    check: () => app.check() };
+    /** What the server's timer does for the orchestrators and quiet sessions. */
+    check: () => app.check(),
+    /** From now on `check` asks about quiet sessions too, as the app does once it runs alone on its mailbox. */
+    askAboutQuiet: () => app.askAboutQuiet() };
 }
 
 /**

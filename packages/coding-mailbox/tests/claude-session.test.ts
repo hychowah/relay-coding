@@ -54,9 +54,9 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
     cwd: root, stderr: "pipe",
     env: { ...environment, AGENT: "1", OPENCODE: "1", OPENCODE_PID: "1", OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SERVER_PASSWORD: "synthetic", OPENCODE_CONSOLE_TOKEN: "synthetic" },
   }));
-  async function send(id: string, resume?: boolean, body = "Ready") {
+  async function send(id: string, resume?: boolean, body = "Ready", kind?: string) {
     const result = await client.callTool({ name: "send_to_session", arguments: {
-      sessionId: id, provider: "claude", inReplyTo: original, body, resume,
+      sessionId: id, provider: "claude", inReplyTo: original, body, resume, kind,
     } });
     assert.ok(Array.isArray(result.content) && result.content[0].type === "text");
     return { error: !!result.isError, text: result.content[0].text };
@@ -109,6 +109,10 @@ test("a Claude mailbox message reaches a running worker, resumes a stopped one, 
   assert.equal(liveOnly.error, true);
   assert.ok(liveOnly.text.includes(`delivery_failed for ${stopped}`), liveOnly.text);
   assert.match(liveOnly.text, /Live-only delivery/);
+  // A wait is a fact in the log, so that one is no error.
+  const recorded = JSON.parse((await send(stopped, false, "Nothing to do now", "wait")).text);
+  assert.deepEqual([recorded.status, recorded.recipient], ["recorded", stopped]);
+  assert.match(recorded.reason, /^Recorded, not delivered: .*Live-only delivery/);
   assert.deepEqual(claudeAgents.ran(), []);
   assert.equal(daemon.requests.length, 0);
   const reopened = await send(stopped);

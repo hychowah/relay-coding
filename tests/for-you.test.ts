@@ -20,7 +20,7 @@ function world(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "for-you-"));
   t.after(() => rmSync(dir, { recursive: true }));
   const waiting: GraphWaiting[] = [], away: GraphWaiting[] = [], questions: AskedQuestion[] = [], pages = new Map<string, any>(), waitsFor = new Map<string, string>();
-  const state = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [];
+  const state: { incomplete: boolean; messagesWaiting?: number } = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [], quieted: string[] = [];
   const stands = new Map<string, object>(), cut = new Map<string, Instead>(); // a session's state and title, and which cannot get a message
   const undelivered: Undelivered[] = [], lead: { id?: string } = {};
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
@@ -28,14 +28,14 @@ function world(t: TestContext) {
   const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys()])].filter((key) => !key.startsWith("orchestrator:"));
   const list = (store = new ForYouChoices(dir)) => createForYou({ quietly: async () => { throw new Error("Not read here"); }, decisions, store, undelivered: async () => undelivered,
     graph: async () => ({ ...(state.incomplete ? { incomplete: true } : {}), waiting: waiting.filter(({ kind, ...item }) => kind !== "question" || decisions.stands((item as any).id) !== "settled"), waitingHidden: new Map([["orchestrator:/srv/hidden", away]]),
-      projects: [{ key: "orchestrator:/srv/one", name: "One", ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id }, status: "idle", instead: cut.get("orchestrator:/srv/one") } } : {}), sessions: known().map((key) => ({ key, ...stands.get(key), instead: cut.get(key), conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
+      projects: [{ key: "orchestrator:/srv/one", name: "One", messagesWaiting: state.messagesWaiting, ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id }, status: "idle", instead: cut.get("orchestrator:/srv/one") } } : {}), sessions: known().map((key) => ({ key, ...stands.get(key), instead: cut.get(key), conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
       quiet: [],
       workspaces: [{ key: "orchestrator:/srv/one" }, { key: "orchestrator:/srv/hidden", hidden: true }] }) as any,
     wordsOf: async ({ agent, id }) => pages.get(`${agent}:${id}`), mailbox: { read: () => ({ questions }) as any },
-    notWaiting: (_, id) => { aside.push(id); }, answered: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; } });
+    notWaiting: (_, id) => { aside.push(id); }, answered: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; }, settleQuiet: (id, again) => { quieted.push(again ? `${id} again` : id); } });
   const forYou = list();
   const of = (key: string) => ({ agent: key.split(":")[0] as "claude", id: key.split(":")[1]! });
-  return { stands, cut, undelivered, lead, waiting, away, questions, waitsFor, state, aside, followUps, asked, decisions, forYou, list, of, pages, dir,
+  return { stands, cut, undelivered, lead, waiting, away, questions, waitsFor, state, aside, followUps, asked, quieted, decisions, forYou, list, of, pages, dir,
     session: (agent = "claude") => `${agent}:${randomUUID()}`,
     question(session: string, at: number, text: string) {
       const id = randomUUID();
@@ -48,7 +48,12 @@ function world(t: TestContext) {
       into.push({ kind: "request", session, at: start + at * minute, conversation: of(session) });
       pages.set(session, { listed: { replyRevision: at, lastEntryAt: start + at * minute, lastReply: reply, activity }, page: { waits, blocks: [{ kind: "user", text: "Do it", at: start + userAt * minute }, { kind: "agent", id: `r${at}`, text: reply }, ...blocks] } });
     },
-    stop(session: string, at: number, title = "A change", into = waiting) { into.push({ kind: "halted", session, at: start + at * minute, title, replyRevision: at }); },
+    /** Sessions of one project are quiet, and its orchestrator gave no answer, or with `asked` false there is none. */
+    stop(sessions: string[], at: number, { title = "A change", into = waiting, asked = true }: { title?: string; into?: GraphWaiting[]; asked?: boolean } = {}) {
+      const id = randomUUID();
+      into.push({ kind: "stopped", session: "orchestrator:/srv/one", at: start + at * minute, id, ...(asked ? { asked: start, again: true as const } : { cutOff: true as const }), sessions: sessions.map((key) => ({ key, title, since: start })) });
+      return id;
+    },
     read: async () => (await forYou.read()).forYou,
     kinds: async () => (await forYou.read()).forYou.decisions.map(({ kind }) => kind) };
 }
@@ -56,27 +61,28 @@ const approval = (requestId: string, title = "Run command"): Block => ({ kind: "
 
 test("what blocks other work comes first, then the oldest, then what the user put off, in that order", async (t) => {
   const w = world(t), [old, young, blocks, stopped] = [w.session(), w.session(), w.session(), w.session()];
-  w.question(young, 60, "Young?"); w.question(old, 10, "Old?"); w.stop(stopped, 30, "A".repeat(500)); w.question(blocks, 90, "Blocks?");
+  w.question(young, 60, "Young?"); w.question(old, 10, "Old?"); w.stop([stopped], 30, { title: "A".repeat(500) }); w.question(blocks, 90, "Blocks?");
   w.waitsFor.set(w.session(), blocks);
   const says = async () => (await w.read()).decisions.map(({ says }) => says.slice(0, 7));
-  assert.deepEqual(await says(), ["Blocks?", "Old?", "Go on w", "Young?"]);
+  assert.deepEqual(await says(), ["Blocks?", "Old?", "“AAAAAA", "Young?"]);
   const { decisions, count } = await w.read();
-  assert.deepEqual([count, decisions[0]!.blocks, decisions[2]!.says.length < 110], [4, true, true], "a title can be a whole prompt");
+  assert.deepEqual([count, decisions[0]!.blocks, decisions[2]!.says.length < 140], [4, true, true], "a title can be a whole prompt");
   await w.forYou.later(decisions[0]!.id);
   await new Promise((done) => setTimeout(done, 5));
   await w.forYou.later(decisions[1]!.id);
-  assert.deepEqual(await says(), ["Go on w", "Young?", "Blocks?", "Old?"]);
+  assert.deepEqual(await says(), ["“AAAAAA", "Young?", "Blocks?", "Old?"]);
   assert.equal((await w.read()).count, 4, "what waits for later still waits");
-  assert.deepEqual((await w.list().read()).forYou.decisions.map(({ says }) => says.slice(0, 7)), ["Go on w", "Young?", "Blocks?", "Old?"], "also after a restart");
+  assert.deepEqual((await w.list().read()).forYou.decisions.map(({ says }) => says.slice(0, 7)), ["“AAAAAA", "Young?", "Blocks?", "Old?"], "also after a restart");
 });
 
 test("a decision has a reference that stays with it and gives away no folder", async (t) => {
   const w = world(t), one = w.session(), lead = "orchestrator:/srv/one";
   w.lead.id = randomUUID();
-  w.stop(lead, 30); w.stop(one, 20); w.question(one, 10, "Which?");
+  w.waiting.push({ kind: "request", session: lead, at: start + 30 * minute, conversation: { agent: "claude", id: w.lead.id } });
+  const stop = w.stop([one], 20); w.question(one, 10, "Which?");
   const refs = async () => (await w.read()).decisions.map(({ id, ref }) => [id, ref] as const), found = await refs();
   const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
-  assert.deepEqual(found.map(([id, ref]) => [id, ref]), [[found[0]![0], digest(found[0]![0])], [`${one}:stopped:20`, digest(`${one}:stopped:20`)], [`${lead}:stopped:30`, digest(`claude:${w.lead.id}:stopped:30`)]]);
+  assert.deepEqual(found.map(([id, ref]) => [id, ref]), [[found[0]![0], digest(found[0]![0])], [stop, digest(stop)], [`${lead}:unread:${start + 30 * minute}`, digest(`claude:${w.lead.id}:unread:${start + 30 * minute}`)]]);
   assert.deepEqual((await w.list().read()).forYou.decisions.map(({ ref }) => ref), found.map(([, ref]) => ref), "also after a restart");
 });
 
@@ -172,36 +178,36 @@ test("each request of a session is a decision of its own, and another request is
 });
 
 test("Dismiss does for each source what its card did, and any later state shows again", async (t) => {
-  const w = world(t), reply = w.session(), stopped = w.session(), codex = w.session("codex"), needs = w.session();
-  w.asks(reply, 1); w.stop(stopped, 2);
+  const w = world(t), reply = w.session(), codex = w.session("codex"), needs = w.session();
+  w.asks(reply, 1);
+  const stop = w.stop([w.session()], 2);
   w.asks(codex, 3, { blocks: [{ ...approval("f"), approval: { requestId: "f", state: "pending", followUp: { id: "f", text: "Blue?", options: [] } } } as any], activity: { status: "idle", asking: true } });
   w.waiting.push({ kind: "project", session: needs, at: start + 4 * minute, ask: { id: "ask", rev: 2, why: "Its schema must change." } as any });
   w.waiting.push({ kind: "handover", session: "orchestrator:/srv/one", at: start + 5 * minute, id: "t", rev: 1 });
   const { decisions } = await w.read();
-  assert.deepEqual(decisions.map(({ kind, id }) => [kind, id.split(":").slice(-1)[0]]), [["reply", "a".repeat(64)], ["stopped", "2"], ["follow-up", "f"], ["project", "2"], ["handover", "1"]]);
+  assert.deepEqual(decisions.map(({ kind, id }) => [kind, id.split(":").slice(-1)[0]]), [["reply", "a".repeat(64)], ["stopped", stop], ["follow-up", "f"], ["project", "2"], ["handover", "1"]]);
   for (const { id } of decisions) assert.equal(await w.forYou.dismiss(id), undefined);
-  assert.deepEqual([w.aside, w.followUps, w.asked], [["a".repeat(64)], ["f"], ["ask"]]);
-  assert.deepEqual(await w.kinds(), ["reply", "follow-up", "project"], "those three end in the session's own records, which stand still here");
+  assert.deepEqual([w.aside, w.followUps, w.asked, w.quieted], [["a".repeat(64)], ["f"], ["ask"], [stop]]);
+  assert.deepEqual(await w.kinds(), ["reply", "stopped", "follow-up", "project"], "those four end in their own records, which stand still here");
   assert.deepEqual(await w.forYou.dismiss("claude:x:gone"), { refused: "gone" });
-  (w.waiting[1] as any).replyRevision = 9;
   (w.waiting.at(-1) as any).rev = 2;
-  assert.deepEqual((await w.read()).decisions.map(({ kind }) => kind).filter((kind) => kind === "stopped" || kind === "handover"), ["stopped", "handover"]);
+  assert.deepEqual((await w.read()).decisions.map(({ kind }) => kind).filter((kind) => kind === "handover"), ["handover"]);
 });
 
 test("a decision takes one message from all pages, for its own session, and only while it stands", async (t) => {
-  const w = world(t), one = w.session(), stopped = w.session();
-  w.asks(one, 1); w.stop(stopped, 2);
-  const [reply, stop] = (await w.read()).decisions;
+  const w = world(t), one = w.session(), other = w.session();
+  w.asks(one, 1); w.asks(other, 2);
+  const [reply, next] = (await w.read()).decisions;
   let sends = 0, arrive = () => {};
   const send = async (delivered: () => void) => { sends++; await new Promise<void>((done) => { arrive = done; }); delivered(); return "ok"; };
-  const first = w.forYou.answer(stop!.id, w.of(stopped), "r1", send);
+  const first = w.forYou.answer(next!.id, w.of(other), "r1", send);
   while (!sends) await new Promise(setImmediate);
-  assert.deepEqual(await w.forYou.answer(stop!.id, w.of(stopped), "r2", send), { refused: "answering" }, "a second tab");
+  assert.deepEqual(await w.forYou.answer(next!.id, w.of(other), "r2", send), { refused: "answering" }, "a second tab");
   assert.deepEqual((await w.read()).count, 1);
   arrive();
   assert.deepEqual(await first, { sent: "ok" });
-  assert.deepEqual(await w.forYou.answer(stop!.id, w.of(stopped), "r3", send), { refused: "answering" }, "it has the message, and has not shown yet that it goes on");
-  assert.deepEqual(await w.forYou.answer(reply!.id, w.of(stopped), "r4", send), { refused: "gone" }, "another session's");
+  assert.deepEqual(await w.forYou.answer(next!.id, w.of(other), "r3", send), { refused: "answering" }, "it has the message, and has not shown yet that it goes on");
+  assert.deepEqual(await w.forYou.answer(reply!.id, w.of(other), "r4", send), { refused: "gone" }, "another session's");
   assert.deepEqual(await w.forYou.answer(reply!.id, w.of(one), "r5", async () => "failed"), { sent: "failed" });
   assert.equal((await w.read()).count, 1, "a send that failed leaves it open");
   w.waiting.length = 0;
@@ -212,7 +218,7 @@ test("a decision takes one message from all pages, for its own session, and only
 test("a hidden workspace's number comes from the same list, and nobody counts while the mailbox cannot be read", async (t) => {
   const w = world(t), there = w.session();
   w.asks(there, 1, { blocks: [approval("one"), approval("two")], activity: { status: "waiting", asking: true } }, w.away);
-  w.stop(w.session(), 2, "Hidden", w.away);
+  w.stop([w.session()], 2, { title: "Hidden", into: w.away });
   const { forYou, workspaces } = await w.forYou.read();
   assert.deepEqual([forYou, workspaces.map(({ waiting }) => waiting)], [{ decisions: [], count: 0 }, [undefined, 3]]);
   assert.deepEqual(await w.forYou.dismiss(`${there}:one`), { refused: "gone" }, "what does not show cannot be pressed");
@@ -270,32 +276,21 @@ test("the answer to a question or a reply of a session that is cut off goes to t
   assert.deepEqual(await press(question, w.of(one), next), { refused: "settled" });
 });
 
-test("a stopped session that is cut off cannot go on, and its words go to nobody else", async (t) => {
-  const w = world(t), session = w.session(), id = `${session}:stopped:20`, { sent, press } = presses(w), lead = { agent: "claude" as const, id: randomUUID() };
-  w.lead.id = lead.id;
-  w.stop(session, 20);
-  const card = async () => { const [one] = (await w.read()).decisions; assert.equal(one!.kind, "stopped"); return one!; };
-  const { instead, says } = await card();
-  assert.deepEqual([instead, says], [undefined, "Go on with “A change”?"]);
-
-  // The same matter, so what the user put off or dismissed stays so.
-  w.cut.set(session, toLead(lead.id));
-  const one = await card();
-  assert.deepEqual([one.id, one.says, one.instead], [id, "“A change” stopped with work left", toLead(lead.id)]);
-  assert.deepEqual([await press(id, w.of(session)), await press(id, w.of(session), lead), sent], [{ refused: "moved" }, { refused: "moved" }, []]);
-  w.cut.clear();
-  assert.equal((await card()).says, "Go on with “A change”?");
-  assert.equal(await w.forYou.dismiss(id), undefined);
-  w.cut.set(session, { why: "folder-gone" });
-  assert.deepEqual(await w.kinds(), []);
-});
-
-test("an orchestrator that is cut off cannot go on, and nobody gets its words", async (t) => {
-  const w = world(t), role = "orchestrator:/srv/one";
-  w.lead.id = randomUUID();
-  w.cut.set(role, { why: "folder-gone" });
-  w.stop(role, 20);
-  assert.deepEqual((await w.read()).decisions.map(({ instead, says }) => [instead, says.endsWith("stopped with work left")]), [[{ why: "folder-gone" }, true]]);
+test("quiet sessions of a project are one matter, which no message answers and only a press asks about again", async (t) => {
+  const w = world(t), [one, two] = [w.session(), w.session()], { sent, press } = presses(w);
+  w.stop([one, two], 20);
+  w.stop([one], 21); w.stop([one], 22, { asked: false }); w.stop([one, two], 23, { asked: false });
+  const { decisions } = await w.read(), [card, , cut] = decisions;
+  assert.deepEqual(decisions.map(({ says }) => says), ["2 sessions are quiet, and the orchestrator did not answer", "“A change” is quiet, and the orchestrator did not answer", "“A change” was cut off", "2 sessions were cut off"]);
+  assert.deepEqual([card!.session, (card as any).sessions.map(({ key }: any) => key), card!.instead, (await w.read()).count], ["orchestrator:/srv/one", [one, two], undefined, 4]);
+  for (const session of [one, two]) assert.deepEqual(await press(card!.id, w.of(session)), { refused: "gone" });
+  assert.deepEqual([await w.forYou.askAgain(card!.id), await w.forYou.askAgain(cut!.id), await w.forYou.askAgain("gone"), sent, w.quieted], [undefined, { refused: "gone" }, { refused: "gone" }, [], [`${card!.id} again`]]);
+  w.cut.set(one, { why: "folder-gone" });
+  w.state.messagesWaiting = 1;
+  assert.deepEqual((await w.read()).decisions.map(({ blocks }) => blocks), [undefined, undefined, undefined, undefined], "messages that wait for an orchestrator wait for none of them");
+  w.waitsFor.set(w.session(), two);
+  const [first] = (await w.read()).decisions;
+  assert.deepEqual([first!.blocks, first!.instead], [true, undefined], "another session waits for one of them");
 });
 
 test("messages for a session that is gone are one matter, which says when the first may have arrived and cannot be dismissed", async (t) => {

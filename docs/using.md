@@ -96,16 +96,16 @@ sidebar no longer has room for), is not in the graph and does not count, until s
 One under **Finished** that still asks you something through the mailbox stays until you answer or dismiss the question
 (**Mark as finished** in the graph dismisses it), and one that needs another project until both sessions are told, you
 dismiss it, or it takes the need out of its status before you asked. A finished orchestrator
-keeps its ring only while another session, a start, a handover or your own move keeps its project there, and never shows as stopped.
+keeps its ring only while another session, a start, a handover or your own move keeps its project there, and is never asked about.
 Otherwise its project is at rest (below), from where it opens.
 
 **Hide after 24 h**, on the right of the switch, is how long a session at rest stays in the graph after its last
 message. Press it and enter 1 to 720 whole hours; it holds for every screen of the app. It counts for every session
-that is idle, waits for another session or was put off until tomorrow. A merged or closed one leaves after 12 hours or
+that is idle or waits. A merged or closed one leaves after 12 hours or
 after your number, whichever comes first, counted from the merge or from when you closed it. When you write to a session
 after its merge, or its orchestrator sends it a new brief, that is new work: it no longer says Merged, and at rest it
 stays for your number of hours after its last message, like any other. A goodbye after the merge or an answer to another
-session is no new work. A session that works, asks you something or shows as stopped always stays, so
+session is no new work. A session that works, asks you something or is quiet with work left (below) always stays, so
 the number on **Graph** does not change. A question you dismissed keeps no session here. A project on the graph also shows
 at least its two newest sessions, however old; a session that you marked as finished, or that automatic cleanup finished, is
 not among them, and neither is an orchestrator. An orchestrator
@@ -119,7 +119,7 @@ Press one to open its orchestrator, or where there is none the panel to start on
 
 A project goes up by itself when it gets something to do: its ring rises from the bar to its place, on a phone at the top, and its sessions come out of it. When it comes
 to rest it goes back. An orchestrator has something to do while it works, asks you,
-stopped before it finished, still owes a reply (also when you put it off until tomorrow), has a message coming in, or starts or hands over; it then stays on the graph
+still owes a reply, has a message coming in, or starts or hands over; it then stays on the graph
 however long that lasts. One that only waits, for a reply or for a message of its own to arrive, stays for the hours of **Hide after**.
 
 **Find a workspace** at the left of the bar, or the **/** key while you type nowhere else, searches every workspace by name and folder, also those on the graph and the
@@ -134,7 +134,7 @@ Going up, a dashed ring shows where it will stand, on the side of **You** where 
 for it. **Escape**, or a drop where it came from, changes nothing. Without dragging, and on a phone, open the project:
 **Move up to the graph** or **Move down to the bar** stands under the title. Your choice holds for every screen, also over a restart, until you
 make the other one: a project you moved up stays however old its sessions are, and one you moved down rests although it has
-recent sessions. What needs you still comes up. While something there asks you, stopped, works or has work left, or while its
+recent sessions. What needs you still comes up. While something there asks you, works or has work left, or while its
 orchestrator has something to do or is changing, the project stays on the graph, and its panel and the
 drag say why; one that you moved down comes up by itself for that long and goes back after it. When a
 project turns out to be busy as you move it down, your choice is kept and a note at the bottom says that it goes later. When your
@@ -287,17 +287,24 @@ off your list for good and sends nothing; a new question of that session comes a
   request. Two requests of one session are two decisions.
 - **A handover** or **a new orchestrator needs you**: a handover or start (below) that goes no further without you.
   **See what it needs** opens the panel with its buttons.
-- **Go on with a session that stopped?** A session with work left that has been quiet for 15 minutes, asks nothing and waits for
-  nobody, or an orchestrator that owes a reply. **Continue** sends the message on the card. **Remind me tomorrow** hides it until
-  the next midnight. **Mark as finished** takes it off the graph and moves it to **Finished**, as the check mark in the
-  sidebar does. An orchestrator has **Close** instead: it stops counting. The session itself does not change.
-  A Codex session whose latest turn only a script asked for, with `codex exec`, gets no such card once it has answered, also when you started the
-  session: its reply went to the script, and whoever runs that decides what is next. In a session that you started, the app knows a script only by the line with
-  which the codex-agent helper begins its messages. It shows as idle and leaves the graph after the hours of **Hide after**, also with work that is not merged.
-  The card still comes when you or another session wrote in its latest turn, when that turn ended without a reply, such as after an error, when it owes another session a reply,
-  and when an orchestrator gave it the work through the mailbox and it has not handed it back.
-  When the session can no longer get messages (below), as after its worktree was removed, it cannot go on. The
-  card says so and has no **Continue** and no **Other answer**. Its chat stays readable.
+- **Quiet sessions**: sessions of a project went quiet with work left, and its orchestrator gave no answer for two hours
+  (**Quiet sessions**, below). One card has all of them, each with what its status says is left, **Open** and **Mark as finished**, which moves it to **Finished**.
+  An orchestrator has **Close** instead: it stops counting. **Ask the orchestrator again** gives it two more hours. **Dismiss** ends the matter. None of these
+  sends a message to the sessions.
+
+**Quiet sessions.** When a session has had work left and been quiet for half an hour, the app asks its project's orchestrator, not you. Work left means that
+the mailbox has a brief or findings the session has not handed back, or a message it still owes a reply to. A session that waits for an answer is not
+quiet while the one it waits for can still act. The message names the sessions by id and time, and asks the orchestrator to write to each or to send
+it a `wait` if it may rest. The session then shows **Quiet for 50m, orchestrator asked**, and its panel has the time until which you need do nothing and the
+text the app sent. After a `wait` it shows **Told to wait** and is left alone until a message, or you, give it something new.
+
+- The app asks about the same matter once. A project has one open question at a time, and what goes quiet meanwhile comes into the next.
+- It does not ask during the orchestrator's turn, while it asks you something, or during a handover. Asking can wake a stopped orchestrator, as your own message does.
+- You get a card only after two hours without an answer, and not while the orchestrator has a question of its own open to you.
+- When the orchestrator does nothing and cannot be asked for two hours, as when its own turn was cut off, you get the card too. It says that the orchestrator could not be asked.
+- In a project without an orchestrator nobody can be asked. You get a card there only for an unfinished change, one on the mailbox's
+  record or in a worktree of its own, whose turn was cut off before its reply, as when the computer restarted. Any other unfinished change shows **At rest since** and a time. Antigravity does not record this, so its sessions get no such card.
+- What was quiet before the app first looked, or while its workspace was hidden, is left alone.
 
 **When a session can no longer get messages**, because its folder on this computer was removed and nothing runs it, your
 words go to its project's orchestrator instead. The form names the orchestrator before you press and shows the line that
@@ -324,7 +331,7 @@ you last asked, and other words can be asked. It is not offered with files attac
 
 **While you were away** opens by itself when you come back after a quarter of an hour or more without the app on any of
 your screens, if something happened. It names the session you were at and what it was doing when you left, shows the
-list **For you** as it stands now, and then says what each session did meanwhile: asked you something, was merged, stopped
+list **For you** as it stands now, and then says what each session did meanwhile: asked you something, was merged, went quiet
 with work left, could not deliver a message, got review findings, was handed back, started or had other new activity. Each session is
 there once, with the most important of these, and choosing its name opens it. It is a record of that time, so it does not change as the sessions
 go on; only the cards do. It lists 12 sessions and counts the rest. A hidden workspace adds nothing to it.
@@ -791,7 +798,7 @@ A message whose answer did not come back is not sent again: check the conversati
   30 sessions. The session's age still shows the last transcript write.
   In the graph, use **Mark as finished** beside **Open in Workspace** on the
   panel of an idle or stopped session that is no orchestrator, or on the card
-  of one that stopped. If it still asks you something, you confirm first, and
+  about quiet sessions. If it still asks you something, you confirm first, and
   its open mailbox questions are dismissed with it. If it still needs another
   project, or your message is on its way, it says to deal with that first. The
   session leaves the graph at once. The bar that says so has **Undo**, which

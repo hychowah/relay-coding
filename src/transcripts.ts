@@ -180,7 +180,8 @@ export function messages(entry: Described<unknown>, file: TranscriptFile, decode
         const entry = decode(line);
         if (!entry?.time) continue;
         if (entry.time <= time) reached = true;
-        else if (entry.parts.some((part) => part.type === "user" && counts(part.text))) at = Math.min(at ?? Infinity, entry.time);
+        // A command in the agent's terminal, or the line a stop leaves, asks nothing of it.
+        else if (!entry.command && entry.replied === undefined && entry.parts.some((part) => part.type === "user" && counts(part.text))) at = Math.min(at ?? Infinity, entry.time);
       }
       if (start === from) break;
       // Without a line in it, the window lies within one.

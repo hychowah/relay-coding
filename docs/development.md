@@ -318,7 +318,10 @@ Whether a turn was cut off before its reply is read from each agent's own record
 (2027-01-02), and each session it named did end in the middle of a turn: 96 of 289 quiet Claude Code sessions, 7 of 2,483 in Codex and 1 of 7 in OpenCode. Of Claude
 Code's, 93 were short runs of another program, which ends them after a command; only a session with an unfinished change on the mailbox's record counts, and none of
 the 96 had one. Only some of Claude Code's are known to come from a restart of the computer. That Claude Code records a turn ended with `claude stop` as stopped by the user was not seen, so such a session may count as
-cut off. Antigravity's record was not checked, so its sessions never count as cut off.
+cut off, and so may one whose last turn ended with only thinking and no text. Antigravity's record was not checked, so its sessions never count as cut off.
+
+The question never goes to an orchestrator that is seen in a turn, but one gap is left: when the user's own message wakes a stopped orchestrator just then, the
+question can wait behind it in that conversation's queue and arrive in the turn it started.
 
 A second copy of the app on the same mailbox asks no orchestrator and makes no card about quiet sessions: `createCodingApp` begins that only when told to
 (`askAboutQuiet`), and the app does so unless another one listens for the mailbox's messages already.

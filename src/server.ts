@@ -751,7 +751,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     undelivered: () => Promise.all(opencodeConversations.undelivered().map(async ({ id, title, queued, ...rest }) => ({ ...rest, session: sideOf({ agent: "opencode", id }), title: names.get("opencode", id) ?? title,
       queued: (await senders.signQueue(queued.map(({ messageId, from, text }) => ({ requestId: messageId, from, text })))).map(({ requestId, sender, text }) => ({ requestId, sender, text })) }))),
     notWaiting: setNotWaiting, answered: setAsideAfter,
-    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"), settleQuiet: (id, again) => again ? quietSessions.askAgain(id) : quietSessions.settle(id) });
+    dismissFollowUp: async ({ id }, requestId) => { await codexConversations.answerFollowUp(id, requestId, { dismiss: true }); }, dismissAsk: (press) => asks.settle(press, "dismiss"), settleQuiet: (id) => quietSessions.settle(id), askQuiet: (id) => quietSessions.askAgain(id) });
   // What Relay's agent may ask. Reading goes past every route, so it is no visit, starts nothing and saves nothing it saw.
   const reading = createCodingHistory({ sessions: forYou.quietly, hidden: () => graphHidden.certain,
     conversation: async ({ agent, id }) => {
@@ -814,7 +814,8 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
     const found = mailbox.between(sides);
     return "unavailable" in found ? c.json({ error: found.unavailable }, 502) : c.json(found);
   });
-  const notAnswered = (c: Context, how: Refusal | "moved") => c.json({ error: {
+  const notAnswered = (c: Context, how: Refusal | "moved" | "stuck") => c.json({ error: {
+    stuck: "The orchestrator still cannot be asked. Open it to see.",
     moved: "Who can get this answer has changed. Look at the card again, then answer.",
     settled: "You already answered or dismissed this.", gone: "This no longer waits for you.",
     answering: "Your answer to this is on its way.", unreadable: settled.unreadable ? `${settled.unreadable}. Nothing was sent.` : "The coding mailbox could not be read just now. Try again." }[how] }, how === "unreadable" ? 502 : 409);

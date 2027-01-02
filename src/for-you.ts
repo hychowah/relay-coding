@@ -157,18 +157,18 @@ const countOf = (decisions: Decision[]) => decisions.filter(({ answering }) => !
 
 /** Why nothing was done with a decision. `ask`: what the rules of a need of another project say (project-asks.ts). */
 /** `moved`: the answer would go to another session than the card said. */
-export type NotDone = { refused: Refusal | "moved" } | { ask: AskRefusal };
+export type NotDone = { refused: Refusal | "moved" | "stuck" } | { ask: AskRefusal };
 
 /**
  * `wordsOf` is one conversation's `words` (agent-conversations.ts), `notWaiting` sets a reply's question aside, `answered` does so once another session got the answer and never throws, `dismissFollowUp` one of Codex's, and
- * `dismissAsk` ends a need of another project, and `settleQuiet` a question about quiet sessions, or has it asked `again`. Listing starts and sends nothing. `quietly` is the graph, and `wordsOf` a
+ * `dismissAsk` ends a need of another project, `settleQuiet` a question about quiet sessions, and `askQuiet` puts it to the orchestrator again or says why not. Listing starts and sends nothing. `quietly` is the graph, and `wordsOf` a
  * conversation, read with nothing saved.
  */
-export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk, settleQuiet }: {
+export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk, settleQuiet, askQuiet }: {
   graph: () => Promise<Graph>; quietly: () => Promise<{ graph: Graph; beside: BesideGraph }>; wordsOf: (conversation: Conversation, quiet: boolean) => Promise<Pick<Words, "listed" | "page"> | undefined>; undelivered: () => Promise<Undelivered[]>; mailbox: Pick<MailboxLog, "read">;
   decisions: Decisions; store: ForYouChoices;
   notWaiting: (conversation: Conversation, asked: string) => void; answered: (conversation: Conversation, asked: string) => void; dismissFollowUp: (conversation: Conversation, requestId: string) => Promise<void>;
-  dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>; settleQuiet: (id: string, again?: true) => void;
+  dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>; settleQuiet: (id: string) => void; askQuiet: (id: string) => Promise<"stuck" | "unreadable" | undefined>;
 }) {
   async function look(drawn?: Graph) {
     const { waiting, waitingHidden, workspaces, ...shown } = drawn ?? await graph(), log = mailbox.read();
@@ -251,7 +251,8 @@ export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, de
       const found = await find(id);
       if ("refused" in found) return { refused: found.refused! };
       if (found.decision.kind !== "stopped" || !found.decision.again) return { refused: "gone" };
-      settleQuiet(id, true);
+      const refused = await askQuiet(id);
+      return refused && { refused };
     },
     /** Sends the message that answers the decision with `send`, once from all pages, or answers why not. `asker` is the session
         it is about, as the user saw it, and `to` who gets the message, by the decision's `instead`. */

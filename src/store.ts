@@ -247,7 +247,7 @@ export class QuietStore implements QuietRecords {
   private readonly record: SavedRecord<{ from: number; projects: Record<string, QuietProject> }>;
 
   constructor(dataDir: string) {
-    const question: Test = (value) => isTable(value) && isText(value.id) && isTime(value.at) && orNone(isText)(value.asked) && listOf(isText)(value.sessions);
+    const question: Test = (value) => isTable(value) && isText(value.id) && isTime(value.at) && orNone(isText)(value.asked) && (value.unreached === undefined || value.unreached === true) && listOf(isText)(value.sessions);
     this.record = new SavedRecord(dataDir, "quiet-sessions.json", { empty: { from: Infinity, projects: {} }, what: "The record of which quiet sessions were asked about",
       check: checked((saved) => isTime(saved?.from) && tableOf((project) => isTable(project) && orNone(tableOf(isTime))(project.named) && orNone(question)(project.question) && orNone(isTime)(project.from))(saved.projects)) });
   }
@@ -270,16 +270,29 @@ export class QuietStore implements QuietRecords {
     const changed = [...new Set([...hidden, ...Object.keys(this.projects)])].filter((project) => !!this.raw(project).hidden !== hidden.has(project));
     if (changed.length) this.set(Object.fromEntries(changed.map((project) => [project, { named: this.raw(project).named, ...(hidden.has(project) ? { hidden: true as const } : { from: Date.now() }) }])));
   }
-  ask(project: string, question: QuietQuestion): QuietQuestion {
-    const { question: _, ...before } = this.raw(project);
+  /** `again`: the sessions of the question it takes the place of can be asked about again. */
+  ask(project: string, question: QuietQuestion, again = false): QuietQuestion {
+    const { question: _, ...before } = again ? unnamed(this.raw(project)) : this.raw(project);
     this.set({ [project]: { ...before, named: { ...before.named, ...Object.fromEntries(question.sessions.map((side) => [side, question.at])) }, question } });
     return question;
   }
-  /** Ends a question. `unnamed`: its sessions can be asked about again. */
-  forget(id: string, unnamed = false) {
-    for (const [project, { question, ...rest }] of Object.entries(this.projects)) if (question?.id === id)
-      this.set({ [project]: { ...rest, ...(unnamed ? { named: Object.fromEntries(Object.entries(rest.named ?? {}).filter(([side]) => !question.sessions.includes(side))) } : {}) } });
+  /** The project of a question that is saved. */
+  projectOf(id: string): string | undefined { return Object.keys(this.projects).find((project) => this.raw(project).question?.id === id); }
+  /** What would be saved with this question forgotten, and its sessions free to be asked about again. */
+  without(id: string): QuietRecords {
+    return { of: (project) => { const found = this.of(project); return found?.question?.id === id ? { ...found, ...unnamed(found), question: undefined } : found; } };
   }
+  /** Ends a question. `again`: its sessions can be asked about again. */
+  forget(id: string, again = false) {
+    const project = this.projectOf(id);
+    if (project === undefined) return;
+    const { question: _, ...rest } = again ? unnamed(this.raw(project)) : this.raw(project);
+    this.set({ [project]: rest });
+  }
+}
+/** Without its question, and as if that one's sessions were never asked about. */
+function unnamed({ question, ...rest }: QuietProject): QuietProject & { named: Record<Side, number> } {
+  return { ...rest, named: Object.fromEntries(Object.entries(rest.named ?? {}).filter(([side]) => !question?.sessions.includes(side))) };
 }
 
 /** What the user chose for a session in the graph: `closed`, no longer

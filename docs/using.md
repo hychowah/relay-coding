@@ -294,14 +294,14 @@ off your list for good and sends nothing; a new question of that session comes a
 
 **Quiet sessions.** When a session has had work left and been quiet for half an hour, the app asks its project's orchestrator, not you. Work left means that
 the mailbox has a brief or findings the session has not handed back, or a message it still owes a reply to. A session that waits for an answer is not
-quiet while the one it waits for can still act. The message names the sessions by id and time, and asks the orchestrator to write to each or to send
+quiet while the one it waits for can still act. When that one is quiet too and nobody is asked about it, because its project is hidden or has no orchestrator, this one counts as quiet. The message names the sessions by id and time, and asks the orchestrator to write to each or to send
 it a `wait` if it may rest. The session then shows **Quiet for 50m, orchestrator asked**, and its panel has the time until which you need do nothing and the
 text the app sent. After a `wait` it shows **Told to wait** and is left alone until a message, or you, give it something new.
 
 - The app asks about the same matter once. A project has one open question at a time, and what goes quiet meanwhile comes into the next.
 - It does not ask during the orchestrator's turn, while it asks you something, or during a handover. Asking can wake a stopped orchestrator, as your own message does.
 - You get a card only after two hours without an answer, and not while the orchestrator has a question of its own open to you.
-- When the orchestrator does nothing and cannot be asked for two hours, as when its own turn was cut off, you get the card too. It says that the orchestrator could not be asked.
+- When the orchestrator does nothing and cannot be asked for two hours, as when its own turn was cut off, you get the card too. It says that the orchestrator could not be asked. **Ask the orchestrator** then leaves the card as it is, and says so, until the orchestrator can be asked; the two hours start when the question goes out.
 - In a project without an orchestrator nobody can be asked. You get a card there only for an unfinished change, one on the mailbox's
   record or in a worktree of its own, whose turn was cut off before its reply, as when the computer restarted. Any other unfinished change shows **At rest since** and a time. Antigravity does not record this, so its sessions get no such card.
 - What was quiet before the app first looked, or while its workspace was hidden, is left alone.

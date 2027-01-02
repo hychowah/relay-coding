@@ -295,4 +295,9 @@ test("the first prompt after a time is found however much came after it, and a l
   appendFileSync(path, next.slice(half) + line(6, "assistant", long) + line(7, "user", "Second") + line(8, "assistant", "Done."));
   assert.equal((await look(1, cut.end)).at, time(5), "also one that was half written at the last look");
   assert.deepEqual([(await look(1)).at, (await look(5)).at, (await look(7)).at], [time(5), time(7), undefined]);
+  // What the user does in the agent's terminal asks it nothing, so it is no new work, nor an end of what it was told.
+  for (const [second, text] of [[9, "[Request interrupted by user]"], [10, "[Request interrupted by user for tool use]"], [11, "<bash-input>ls</bash-input>"], [12, "<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>"]] as const) appendFileSync(path, line(second, "user", text));
+  assert.equal((await look(7)).at, undefined);
+  appendFileSync(path, line(13, "user", "<bash-stdout>a.txt</bash-stdout>\nRemove that file"));
+  assert.equal((await look(7)).at, time(13), "but what stands beside such a line does");
 });

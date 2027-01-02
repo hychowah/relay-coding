@@ -67,7 +67,7 @@ export interface OlderConversation extends Conversation { lastWriteAt: number; c
  *
  * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
  * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order. `older` has the
- * rest, the newest write first. `quiet`: as for the agents' `words`.
+ * rest, the newest write first. `unread`: the agents with a `warning`, so a conversation of theirs that is missing may exist. `quiet`: as for the agents' `words`.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement) {
@@ -129,7 +129,7 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
         return row && needsUser(row) ? { ...row, status: "idle", asking: undefined, asked: undefined, held: undefined } : row;
       } });
     }
-    return { rows, older: older.sort((a, b) => b.lastWriteAt - a.lastWriteAt), warning: warningOf(answers) };
+    return { rows, older: older.sort((a, b) => b.lastWriteAt - a.lastWriteAt), warning: warningOf(answers), unread: new Set(answers.flatMap(({ agent, warning }) => warning ? [agent] : [])) };
   }
   async function sidebar(accept: (folder: string) => boolean = () => true, leaveEnded: (agent: Agent, id: string) => boolean = () => false) {
     const answers = await gather();

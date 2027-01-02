@@ -20,7 +20,7 @@ function world(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "for-you-"));
   t.after(() => rmSync(dir, { recursive: true }));
   const waiting: GraphWaiting[] = [], away: GraphWaiting[] = [], questions: AskedQuestion[] = [], pages = new Map<string, any>(), waitsFor = new Map<string, string>();
-  const state: { incomplete: boolean; messagesWaiting?: number } = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [], quieted: string[] = [];
+  const state: { incomplete: boolean; messagesWaiting?: number; stuck?: boolean } = { incomplete: false }, aside: string[] = [], followUps: string[] = [], asked: string[] = [], quieted: string[] = [];
   const stands = new Map<string, object>(), cut = new Map<string, Instead>(); // a session's state and title, and which cannot get a message
   const undelivered: Undelivered[] = [], lead: { id?: string } = {};
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
@@ -32,7 +32,7 @@ function world(t: TestContext) {
       quiet: [],
       workspaces: [{ key: "orchestrator:/srv/one" }, { key: "orchestrator:/srv/hidden", hidden: true }] }) as any,
     wordsOf: async ({ agent, id }) => pages.get(`${agent}:${id}`), mailbox: { read: () => ({ questions }) as any },
-    notWaiting: (_, id) => { aside.push(id); }, answered: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; }, settleQuiet: (id, again) => { quieted.push(again ? `${id} again` : id); } });
+    notWaiting: (_, id) => { aside.push(id); }, answered: (_, id) => { aside.push(id); }, dismissFollowUp: async (_, id) => { followUps.push(id); }, dismissAsk: async ({ id }) => { asked.push(id); return undefined; }, settleQuiet: (id) => { quieted.push(id); }, askQuiet: async (id) => { quieted.push(`${id} again`); return state.stuck ? "stuck" : undefined; } });
   const forYou = list();
   const of = (key: string) => ({ agent: key.split(":")[0] as "claude", id: key.split(":")[1]! });
   return { stands, cut, undelivered, lead, waiting, away, questions, waitsFor, state, aside, followUps, asked, quieted, decisions, forYou, list, of, pages, dir,
@@ -285,6 +285,8 @@ test("quiet sessions of a project are one matter, which no message answers and o
   assert.deepEqual([card!.session, (card as any).sessions.map(({ key }: any) => key), card!.instead, (await w.read()).count], ["orchestrator:/srv/one", [one, two], undefined, 4]);
   for (const session of [one, two]) assert.deepEqual(await press(card!.id, w.of(session)), { refused: "gone" });
   assert.deepEqual([await w.forYou.askAgain(card!.id), await w.forYou.askAgain(cut!.id), await w.forYou.askAgain("gone"), sent, w.quieted], [undefined, { refused: "gone" }, { refused: "gone" }, [], [`${card!.id} again`]]);
+  w.state.stuck = true;
+  assert.deepEqual([await w.forYou.askAgain(card!.id), (await w.read()).decisions[0]!.id], [{ refused: "stuck" }, card!.id]);
   w.cut.set(one, { why: "folder-gone" });
   w.state.messagesWaiting = 1;
   assert.deepEqual((await w.read()).decisions.map(({ blocks }) => blocks), [undefined, undefined, undefined, undefined], "messages that wait for an orchestrator wait for none of them");

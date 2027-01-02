@@ -643,6 +643,12 @@ test("a session the user gave new work after its merge stays by its last message
   t.mock.timers.tick(minute);
   turn(sent("In.", "merged"), "Bye.");
   assert.deepEqual(await shown(), each("merged", "merged", "Bye."), "the new work is merged too");
+
+  t.mock.timers.tick(minute);
+  const typed = ["<bash-input>ls</bash-input>", "<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>", "[Request interrupted by user]"];
+  appendFileSync(files.claude, typed.map((text) => JSON.stringify({ ...said(randomUUID(), 1, "user", text), cwd: linked, timestamp: new Date().toISOString() }) + "\n").join(""));
+  utimesSync(files.claude, Date.now() / 1000, Date.now() / 1000);
+  assert.equal((await shown())[0]?.[0], "merged", "what the user does in the terminal is no new work");
 });
 
 test("what a merged session found and told its orchestrator waits for nothing, and does not hold the project on the graph", async (t) => {
@@ -943,7 +949,7 @@ test("the user's own prompt ends their orchestrator's wait, also when another pr
 });
 
 test("an orchestrator whose own turn was cut off cannot be asked, so the user gets the card after two hours", async (t) => {
-  const { claude, say, db, repo, linked, dir, graph, askAboutQuiet, check } = await graphed(t), id = randomUUID(), at = (line: object) => ({ ...line, timestamp: new Date().toISOString() });
+  const { claude, say, db, repo, linked, dir, graph, askAboutQuiet, check, post } = await graphed(t), id = randomUUID(), at = (line: object) => ({ ...line, timestamp: new Date().toISOString() });
   transcript(dir, "codex", id, [{ type: "session_meta", payload: { id, cwd: repo, originator: "codex-tui", source: "cli" } }, { type: "event_msg", payload: { type: "task_started" } }, codexItem(1, "UserMessage", "Lead.")].map(at), Date.now());
   db.prepare("INSERT INTO orchestrators (project, session, changed_at) VALUES (?, ?, 1)").run(repo, `codex:${id}`);
   askAboutQuiet();
@@ -958,4 +964,11 @@ test("an orchestrator whose own turn was cut off cannot be asked, so the user ge
   }
   const [card] = (await graph()).forYou.decisions;
   assert.deepEqual([card.says, card.about, card.asked, card.again], ["“Login fix” is quiet, and the orchestrator could not be asked", [one.side], undefined, true]);
+  const pressed = await post("/api/for-you/ask-again", { id: card.id });
+  assert.deepEqual([pressed.status, (await pressed.json()).error], [409, "The orchestrator still cannot be asked. Open it to see."]);
+  assert.equal((await graph()).forYou.decisions[0].id, card.id, "the same card stays");
+  db.prepare("UPDATE orchestrators SET session = NULL").run();
+  t.mock.timers.tick(hour);
+  await check();
+  assert.deepEqual((await graph()).forYou.decisions.map(({ id, says, again }: any) => [id, says, again]), [[card.id, "“Login fix” is quiet", undefined]], "also once the role is free");
 });

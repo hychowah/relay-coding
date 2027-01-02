@@ -212,6 +212,55 @@ test("a session asked about waits for two hours, then the project has one card, 
   assert.equal("again" in w.graph(later).waiting[0]!, false, "nobody is there to ask again");
 });
 
+test("an agent that could not be read now names nobody, blames no orchestrator and ends only questions of others", () => {
+  const w = world(), one = w.session({ lastWriteAt: now - 3 * hour }), other = "opencode:ses_gone", unread = { unread: new Set(["opencode" as const]) };
+  const lead = w.orchestrator({ agent: "opencode", status: "running" });
+  w.say(role, one, "brief", { replyDue: true, at: now - 5 * hour });
+  w.say(one, other, "question", { replyDue: true, at: now - 4 * hour });
+  assert.deepEqual([keysDue(w), keysDue(w, unread), keysDue(w, { unread: new Set(["codex"]) })], [[one], [], [one]], "the one it waits for may work");
+  w.askedAbout([one], { ago: hour });
+  assert.deepEqual([dueIn(w, unread).over, w.find(one, unread)?.state], [false, "waiting"], "nor does that guess end its question");
+  w.quiet.clear();
+  w.log.messages.pop();
+  w.rows.splice(w.rows.findIndex(({ id }) => lead.endsWith(id)), 1);
+  assert.deepEqual([dueIn(w).stuck, dueIn(w, unread).stuck, dueIn(w, { unread: new Set(["codex"]) }).stuck], [true, false, true], "its orchestrator may work");
+  w.askedAbout([other], { ago: hour });
+  assert.deepEqual([dueIn(w, unread).over, dueIn(w, { unread: new Set(["antigravity"]) }).over], [false, true], "its session may still be quiet");
+});
+
+test("a session that waits for one nobody will be asked about is quiet itself", () => {
+  const w = world(), one = w.session(), there = w.session({ folder: "/srv/else", lastWriteAt: now - 29 * minute });
+  w.orchestrator();
+  w.say(role, one, "brief", { replyDue: true, at: now - 5 * hour });
+  w.say(one, there, "question", { replyDue: true, at: now - 4 * hour });
+  assert.deepEqual([keysDue(w), keysDue(w, { now: now + minute })], [[], [one]], "once that one is quiet too");
+  const lead = w.session({ folder: "/srv/else", lastWriteAt: now - 5 * hour }), later = { now: now + minute };
+  w.log.orchestrators.set("/srv/else", lead);
+  assert.deepEqual(keysDue(w, later), [], "its orchestrator is asked about it");
+  const shown = (path: string) => w.quiet.get(path) ?? { from: 0, named: {} };
+  assert.deepEqual(keysDue(w, { ...later, quiet: { of: (path) => path === "/srv/else" ? undefined : shown(path) } }), [one], "but not while its project is hidden");
+});
+
+test("many sessions that wait for each other cost one look at each", { timeout: 5_000 }, () => {
+  const w = world(), all = Array.from({ length: 30 }, () => w.session());
+  w.orchestrator();
+  for (const from of all) for (const to of all) if (from !== to) w.say(from, to, "question", { replyDue: true, at: now - 4 * hour });
+  for (const side of all) w.say(role, side, "brief", { replyDue: true, at: now - 5 * hour });
+  assert.equal(keysDue(w).length, all.length);
+});
+
+test("an orchestrator that could not be asked and then gives its role up leaves the card", () => {
+  const w = world(), one = w.stopped();
+  w.orchestrator();
+  const { asked: _, ...question } = w.quiet.get(project)!.question!;
+  w.quiet.set(project, { ...w.quiet.get(project)!, question: { ...question, unreached: true } });
+  assert.deepEqual([w.find(one)?.state, (w.graph().waiting[0] as any).again], ["stopped", true]);
+  w.log.orchestrators.clear();
+  assert.deepEqual([w.find(one)?.state, dueIn(w).over, "again" in w.graph().waiting[0]!], ["stopped", false, false]);
+  w.orchestrator();
+  assert.equal((w.graph().waiting[0] as any).again, true, "the next one can be asked");
+});
+
 test("a matter is asked about once, and only new work makes another", () => {
   const w = world(), one = w.session();
   w.orchestrator();

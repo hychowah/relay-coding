@@ -27,7 +27,7 @@ about what they do now. The lines show who waits for whom:
 | Line | Meaning |
 |---|---|
 | Green | A message between two sessions still needs a reply. A light runs towards the one that owes it |
-| Blue | The same, between two projects. The line stays for a while after the reply |
+| Blue | The same, between two projects. The line stays and keeps moving for a while after the reply |
 | Amber | A session asks you something |
 | Red | The newest message was not delivered |
 | Grey | Nothing is due |

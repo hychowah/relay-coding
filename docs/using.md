@@ -178,7 +178,7 @@ graph on a phone). The lines come from the coding mailbox:
 | Line | Meaning |
 |---|---|
 | Green, moving | A message still waits for a reply; the light runs towards the session that owes it |
-| Blue, moving while it waits for a reply | Between two projects. Once nothing is due it dims over 30 minutes from its newest message and then goes, until the next one |
+| Blue, moving | Between two projects. The light runs towards the session that owes a reply, or once nothing is due the way the newest message went. Then the line and its light dim over 30 minutes from that message and go, until the next one |
 | Amber, moving | A session asks you |
 | Red | The newest message was not delivered |
 | Grey | Nothing is due. It dims over about an hour |

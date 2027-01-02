@@ -23,7 +23,7 @@ import { titleOf } from './takeover-words.js';
 
 const REFRESH = 15_000; // as often as the sidebar asks
 const READ_LIMIT = 60_000; // a read that never settles must not hold up the next one
-// The light on a line that waits for a reply: strokes on one path, each shorter and further on than the one before, so
+// The light that runs along a line: strokes on one path, each shorter and further on than the one before, so
 // it brightens towards its front. Fewer of them cost less to draw.
 const LIGHT = [46, 40, 34, 28, 22, 16, 10, 5];
 const FADES = 70 * 60_000; // ms in which a settled line dims
@@ -284,12 +284,14 @@ function useDrawing({ graph, names, sessions, picked, panel, app, opened }, at, 
   const messages = messageLines(graph, at), beside = new Set(messages.flatMap(({ a, b }) => [...ends.includes(a) ? [b] : [], ...ends.includes(b) ? [a] : []]));
   for (const { a, b, newest, due, crossing, failed, left } of messages) {
     const { from, to } = due ?? newest;
-    lines.push({ key: `${a}|${b}`, from, to, colour: failed ? 'failed' : crossing ? 'crossing' : due ? 'due' : 'settled', moves: !!due,
+    lines.push({ key: `${a}|${b}`, from, to, colour: failed ? 'failed' : crossing ? 'crossing' : due ? 'due' : 'settled',
+      // One between projects moves for as long as it shows, and its light dims with it.
+      light: due || crossing && !failed ? left : 0,
       strength: failed ? [.9, .35, .1] : crossing ? [.3 * left, .45 * left, .9 * left] : due ? [.04, .3, .8] : [.04, .3 * left, .85 * left], dim: panel && !touches(a, b),
       label: `${KIND_LABELS[newest.kind]} from ${names.get(newest.from)} to ${names.get(newest.to)}, ${since(newest.at)}${due ? ', waiting for a reply' : ''}`, pick: () => app.pick({ kind: 'pair', a, b }) });
   }
   const asks = [...new Set([...queue, ...waitingKeys(graph, sessions, 'asking')])];
-  for (const key of asks) lines.push({ key: `${key}|${YOU}`, from: key, to: YOU, colour: 'asking', moves: true, strength: [.04, .35, .95],
+  for (const key of asks) lines.push({ key: `${key}|${YOU}`, from: key, to: YOU, colour: 'asking', light: 1, strength: [.04, .35, .95],
     dim: panel && !ends.includes(key) });
   // Each reading makes the places and lines anew, mostly the same as before, so they count by what they hold.
   const same = [...at, ...lines.map(({ from, to }) => [from, to])].map((one) => JSON.stringify(one)).sort().join();
@@ -306,7 +308,7 @@ function useRises(value) {
 }
 
 let drawn = 0; // a number of its own for each line and place, so that a new one leaves the motion of the others alone
-function Line({ id, thread, tracks, colour, moves, strength, dim, label, pick }) {
+function Line({ id, thread, tracks, colour, light, strength, dim, label, pick }) {
   const [number] = useState(() => ++drawn);
   if (thread) return html`<g data-line=${id}><path class="thread" /></g>`;
   const delay = { animationDelay: `${-.7 * (number % 12)}s` };
@@ -314,8 +316,8 @@ function Line({ id, thread, tracks, colour, moves, strength, dim, label, pick })
     <defs><linearGradient id=${`graph-line-${number}`} gradientUnits="userSpaceOnUse">
       ${strength.map((opacity, stop) => html`<stop offset=${[0, .55, 1][stop]} stop-opacity=${opacity} />`)}</linearGradient></defs>
     <path class="stroke" stroke=${`url(#graph-line-${number})`} />
-    ${moves && html`<g class="light" style=${delay}>${LIGHT.map((length, layer) => html`<path pathLength="100" stroke-dasharray=${`${length} 400`}
-      style=${{ '--from': length, '--to': length - 170, ...delay }} stroke-opacity=${layer === LIGHT.length - 1 ? .55 : .17} />`)}</g>`}
+    ${light > 0 && html`<g class="light" style=${delay}>${LIGHT.map((length, layer) => html`<path pathLength="100" stroke-dasharray=${`${length} 400`}
+      style=${{ '--from': length, '--to': length - 170, ...delay }} stroke-opacity=${(layer === LIGHT.length - 1 ? .55 : .17) * light} />`)}</g>`}
     ${pick && html`<path class="touch" role="button" tabindex="0" aria-label=${label} data-place=${id} onClick=${pick}
       onKeyDown=${(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); } }}><title>${label}</title></path>`}
   </g>`;

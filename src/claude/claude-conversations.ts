@@ -194,7 +194,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   }
 
   // Claude Code says in its list that a reply asks. Whether it still does once the process has exited is not known
-  // (docs/development.md), so each look at a conversation keeps its word for that reply (`keepAsking`).
+  // (docs/development.md), so each look at a conversation that is not `quiet` keeps its word for that reply (`keepAsking`).
   const keptAsking = (id: string, { replyRevision }: LatestReply) => !!replyRevision && asked.get("claude", id) === replyQuestion(replyRevision);
   function keepAsking({ id, mtime }: TranscriptFile, live: claudeCode.Running | undefined, reply: LatestReply) {
     if (!live?.asking || live.busy || keptAsking(id, reply)) return;
@@ -238,7 +238,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
   // A listed transcript's row for the sidebar, described through this listing's cache.
   async function look(file: TranscriptFile, running: claudeCode.Roster | undefined, described: Listing<About>,
-    accept: (folder: string) => boolean) {
+    accept: (folder: string) => boolean, quiet: boolean) {
     const entry = await described(file, () => ours(file));
     if (!entry) return;
     const { about } = entry;
@@ -246,7 +246,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     if (!listed && !live && !questions.mayAsk("claude", file.id, file.mtime)) return;
     // One not listed needs its reply only at rest, to tell whether it asks.
     const reply = !listed && (live?.busy || live?.blocked) ? NO_REPLY : await latestReply(entry, file, () => claudeTranscript.decoder());
-    keepAsking(file, live, reply);
+    if (!quiet) keepAsking(file, live, reply);
     const row = rowOf(conversation(file, about, running, await addressed(file, live, reply)));
     if (!listed) return live || row.activity.asking ? { row, listed } : undefined;
     return { row, listed, messages: messages(entry, file, () => claudeTranscript.decoder()) };
@@ -275,7 +275,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
   const waitsOf = ({ id, prompt }: Transcript) => ({ prompt, permissionRequest: permissions.held(id) });
 
   /** Its row and its newest page, for `read` and `words`. */
-  async function opened(id: string) {
+  async function opened(id: string, quiet = false) {
     const list = claudeCode.roster(claudePath).catch(() => undefined);
     const file = await claudeTranscript.newest(id);
     const about = file && await ours(file);
@@ -283,7 +283,7 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
     // The page keeps its entries' own type, which answering a question prompt needs.
     const newest = await page(file, () => claudeTranscript.decoder(attachmentRoot));
     const running = await list, live = running?.get(id);
-    keepAsking(file, live, newest);
+    if (!quiet) keepAsking(file, live, newest);
     const listed = conversation(file, about, running, await addressed(file, live, newest));
     const prompt = listed.blocked ? await claudeCode.pendingPrompt(id, live, claudeTranscript.questionTurn(newest.entries)) : undefined;
     return { row: rowOf(listed), before: newest.before, transcript: { ...listed, prompt, listedName: running && claudeCode.listedName(running, id), entries: newest.entries } };
@@ -291,12 +291,12 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
 
   const conversations: AgentConversations = {
     // Every root transcript, and Claude Code's list of running sessions: a conversation in it may run wherever it is.
-    async candidates() {
+    async candidates(quiet = false) {
       const [files, running] = await Promise.all([transcriptFiles(),
         claudeCode.roster(claudePath).catch(() => undefined)]);
       const described = listing(files);
       return { candidates: files.map((file) => ({ id: file.id, lastWriteAt: file.mtime,
-          look: (accept: (folder: string) => boolean) => look(file, running, described, accept) })),
+          look: (accept: (folder: string) => boolean) => look(file, running, described, accept, quiet) })),
         ...(!running ? { warning: "Claude Code could not say which of its conversations are running (claude agents --json failed)." } : {}) };
     },
 
@@ -305,8 +305,8 @@ export function createClaudeConversations(claudePath: string, attachmentRoot: st
       return found && { listed: found.row, before: found.before, page: await pageOf(found.transcript) };
     },
 
-    async words(id) {
-      const found = await opened(id);
+    async words(id, quiet) {
+      const found = await opened(id, quiet);
       return found && { listed: found.row, before: found.before, page: { blocks: pageBlocks(found.transcript.entries, found.transcript.folder).blocks, waits: waitsOf(found.transcript) } };
     },
 

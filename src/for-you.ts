@@ -2,6 +2,7 @@
 // list, the number on You, the one on Graph and a hidden workspace's all come from here. What waits comes from the graph
 // (session-graph.ts), from each asking session's own words (session-asks.ts) and, for messages to a session that no list
 // has any more, from OpenCode's queue. Whether an answer may go is decided when it is sent, through decisions.ts.
+import { createHash } from "node:crypto";
 import type { Words } from "./agent-conversations.ts";
 import { agentNames, type Agent } from "./config.ts";
 import type { Decisions, Refusal } from "./decisions.ts";
@@ -9,7 +10,7 @@ import type { AskedQuestion, MailboxLog, ShownFile, Side } from "./mailbox-log.t
 import { SENDS, type AskRefusal } from "./project-asks.ts";
 import type { Sender } from "./writers.ts";
 import { asksIn, type SessionAsk } from "./session-asks.ts";
-import type { Graph, GraphAsk, GraphSession, GraphWaiting, GraphWorkspace, Instead } from "./session-graph.ts";
+import type { BesideGraph, Graph, GraphAsk, GraphSession, GraphWaiting, GraphWorkspace, Instead } from "./session-graph.ts";
 import type { ForYouChoices } from "./store.ts";
 
 type Conversation = GraphSession["conversation"];
@@ -28,6 +29,9 @@ type What =
 /** One matter that needs the user. */
 export type Decision = What & {
   id: string; // another matter has another, and so has a later state of the same: a new request, a later reply, another stop
+  /** What Relay's agent and its link know the decision by: a digest of `id`, without the folder that an orchestrator's has,
+      so that nobody can try out folders against it. */
+  ref: string;
   session: Side; // the session it is about, or for a handover its project
   at: number; // since when it waits
   says: string; // one line, never empty, in the session's words or this app's
@@ -98,16 +102,18 @@ const SPOKEN: What["kind"][] = ["question", "reply", "project", "stopped"];
 export function forYouOf({ waiting, graph, asking, questions, stands, justAnswered, saved, undelivered }: Facts): Decision[] {
   const blocking = blockers(graph.projects), isLost = (kind: What["kind"], session: Side) => { const instead = insteadIn(graph.projects, { kind, session }); return !!instead && !instead.to; };
   const found: Decision[] = [];
-  const add = (decision: Decision) => {
+  const conversations = new Map([...graph.projects, ...graph.quiet].flatMap(({ key, orchestrator }) => orchestrator ? [[key, `${orchestrator.conversation.agent}:${orchestrator.conversation.id}`] as const] : []));
+  const refOf = ({ id, session }: Pick<Decision, "id" | "session">) => createHash("sha256").update(id.startsWith(`${session}:`) ? `${conversations.get(session) ?? session.replace(/^orchestrator:[^]*/, "orchestrator")}${id.slice(session.length)}` : id).digest("hex").slice(0, 16);
+  const add = (decision: Omit<Decision, "ref"> & What) => {
     const standing = stands(decision.id), instead = insteadIn(graph.projects, decision);
     // A mailbox question says how it stands itself (session-graph.ts).
-    if (!saved.dismissed.has(decision.id)) found.push({ ...decision, ...(instead ? { instead } : {}), ...(blocking.has(decision.session) ? { blocks: true as const } : {}), ...(saved.later.has(decision.id) ? { later: true as const } : {}), ...(standing === "answering" ? { answering: true as const } : {}) });
+    if (!saved.dismissed.has(decision.id)) found.push({ ...decision, ref: refOf(decision), ...(instead ? { instead } : {}), ...(blocking.has(decision.session) ? { blocks: true as const } : {}), ...(saved.later.has(decision.id) ? { later: true as const } : {}), ...(standing === "answering" ? { answering: true as const } : {}) });
   };
   const listed = new Set(waiting.flatMap((item) => item.kind === "question" ? [item.id] : []));
   /** The questions the session asked in the turn its reply ended, because sessions write a question in their reply too. One
       from before the user last wrote is another matter. */
   const inTurn = (conversation: Conversation, answeredAt: number) => questions.filter(({ session, at }) => session === `${conversation.agent}:${conversation.id}` && at > answeredAt);
-  const also = new Map<string, string>(), requests: Decision[] = [];
+  const also = new Map<string, string>(), requests: (Omit<Decision, "ref"> & What)[] = [];
   for (const item of waiting) if (item.kind === "request") {
     const { session, at } = item, one = asking.get(session);
     for (const ask of one ? one.asks : [{ id: `unread:${at}`, kind: "prompt", text: "What it asks could not be read just now" } satisfies SessionAsk]) {
@@ -148,23 +154,24 @@ export type NotDone = { refused: Refusal | "moved" } | { ask: AskRefusal };
 
 /**
  * `wordsOf` is one conversation's `words` (agent-conversations.ts), `notWaiting` sets a reply's question aside, `answered` does so once another session got the answer and never throws, `dismissFollowUp` one of Codex's, and
- * `dismissAsk` ends a need of another project. Listing starts and sends nothing.
+ * `dismissAsk` ends a need of another project. Listing starts and sends nothing. `quietly` is the graph, and `wordsOf` a
+ * conversation, read with nothing saved.
  */
-export function createForYou({ graph, wordsOf, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk }: {
-  graph: () => Promise<Graph>; wordsOf: (conversation: Conversation) => Promise<Pick<Words, "listed" | "page"> | undefined>; undelivered: () => Promise<Undelivered[]>; mailbox: Pick<MailboxLog, "read">;
+export function createForYou({ graph, quietly, wordsOf, undelivered, mailbox, decisions, store, notWaiting, answered, dismissFollowUp, dismissAsk }: {
+  graph: () => Promise<Graph>; quietly: () => Promise<{ graph: Graph; beside: BesideGraph }>; wordsOf: (conversation: Conversation, quiet: boolean) => Promise<Pick<Words, "listed" | "page"> | undefined>; undelivered: () => Promise<Undelivered[]>; mailbox: Pick<MailboxLog, "read">;
   decisions: Decisions; store: ForYouChoices;
   notWaiting: (conversation: Conversation, asked: string) => void; answered: (conversation: Conversation, asked: string) => void; dismissFollowUp: (conversation: Conversation, requestId: string) => Promise<void>;
   dismissAsk: (press: { id: string; rev: number; session: Side }) => Promise<AskRefusal | undefined>;
 }) {
-  async function look() {
-    const { waiting, waitingHidden, workspaces, ...shown } = await graph(), log = mailbox.read();
+  async function look(drawn?: Graph) {
+    const { waiting, waitingHidden, workspaces, ...shown } = drawn ?? await graph(), log = mailbox.read();
     const everything = [...waiting, ...[...waitingHidden.values()].flat()], asking = new Map<Side, Asking | undefined>(), conversations = new Map<Side, Conversation>();
     for (const { key, conversation } of shown.projects.flatMap(({ orchestrator, sessions }) => [...orchestrator ? [orchestrator] : [], ...sessions])) conversations.set(key, conversation);
     await Promise.all(everything.map(async (item) => {
       if (item.kind !== "request" || asking.has(item.session)) return;
       const { session, conversation } = item;
       asking.set(session, undefined);
-      const opened = await wordsOf(conversation).catch(() => undefined);
+      const opened = await wordsOf(conversation, !!drawn).catch(() => undefined);
       if (opened) asking.set(session, asksIn(opened, agentNames[conversation.agent]));
     }));
     const facts = { graph: shown, asking, questions: "unavailable" in log ? [] : log.questions, stands: decisions.stands, justAnswered: decisions.justAnswered, saved: store };
@@ -212,6 +219,11 @@ export function createForYou({ graph, wordsOf, undelivered, mailbox, decisions, 
 
   return {
     read: async (): Promise<ScreenGraph> => (await look()).answer,
+    /** What `read` answers at that moment, and what the graph leaves out, for the reading operations. Nothing that is seen is saved. */
+    async quietly(): Promise<{ graph: ScreenGraph; beside: BesideGraph }> {
+      const { graph, beside } = await quietly();
+      return { graph: (await look(graph)).answer, beside };
+    },
     /** To the end of the list. Throws when that cannot be saved. */
     async later(id: string): Promise<NotDone | undefined> {
       const found = await find(id);

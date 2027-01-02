@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ function world(t: TestContext) {
   const decisions = createDecisions({ settled: new SettledQuestions(dir), queued: () => false,
     mailbox: { question: (id) => questions.find((question) => question.id === id) } });
   const known = () => [...new Set([...waiting.map(({ session }) => session), ...waitsFor.keys()])].filter((key) => !key.startsWith("orchestrator:"));
-  const list = (store = new ForYouChoices(dir)) => createForYou({ decisions, store, undelivered: async () => undelivered,
+  const list = (store = new ForYouChoices(dir)) => createForYou({ quietly: async () => { throw new Error("Not read here"); }, decisions, store, undelivered: async () => undelivered,
     graph: async () => ({ ...(state.incomplete ? { incomplete: true } : {}), waiting: waiting.filter(({ kind, ...item }) => kind !== "question" || decisions.stands((item as any).id) !== "settled"), waitingHidden: new Map([["orchestrator:/srv/hidden", away]]),
       projects: [{ key: "orchestrator:/srv/one", name: "One", ...(lead.id ? { orchestrator: { key: "orchestrator:/srv/one", conversation: { agent: "claude", id: lead.id }, status: "idle", instead: cut.get("orchestrator:/srv/one") } } : {}), sessions: known().map((key) => ({ key, ...stands.get(key), instead: cut.get(key), conversation: { agent: key.split(":")[0], id: key.split(":")[1] }, waitsFor: waitsFor.get(key) })) }],
       quiet: [],
@@ -68,6 +68,16 @@ test("what blocks other work comes first, then the oldest, then what the user pu
   assert.deepEqual(await says(), ["Go on w", "Young?", "Blocks?", "Old?"]);
   assert.equal((await w.read()).count, 4, "what waits for later still waits");
   assert.deepEqual((await w.list().read()).forYou.decisions.map(({ says }) => says.slice(0, 7)), ["Go on w", "Young?", "Blocks?", "Old?"], "also after a restart");
+});
+
+test("a decision has a reference that stays with it and gives away no folder", async (t) => {
+  const w = world(t), one = w.session(), lead = "orchestrator:/srv/one";
+  w.lead.id = randomUUID();
+  w.stop(lead, 30); w.stop(one, 20); w.question(one, 10, "Which?");
+  const refs = async () => (await w.read()).decisions.map(({ id, ref }) => [id, ref] as const), found = await refs();
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+  assert.deepEqual(found.map(([id, ref]) => [id, ref]), [[found[0]![0], digest(found[0]![0])], [`${one}:stopped:20`, digest(`${one}:stopped:20`)], [`${lead}:stopped:30`, digest(`claude:${w.lead.id}:stopped:30`)]]);
+  assert.deepEqual((await w.list().read()).forYou.decisions.map(({ ref }) => ref), found.map(([, ref]) => ref), "also after a restart");
 });
 
 test("a mailbox question and the reply of the same turn are one matter; pairs that only look alike are not", async (t) => {

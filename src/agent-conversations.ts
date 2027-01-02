@@ -30,16 +30,17 @@ export interface ConversationNow {
     place that picks an agent. Start, send and stop are not here; they still branch on the agent in server.ts. */
 export interface AgentConversations {
   /** Every conversation the sidebar may show, in any order, each with when it was last written. Reads no transcript.
-      `warning`: agent state that could not be read; the candidates that could be read still come. Throws nothing. */
-  candidates(): Promise<{ candidates: Candidate[]; warning?: string }>;
+      `warning`: agent state that could not be read; the candidates that could be read still come. `quiet`: as for `words`. Throws nothing. */
+  candidates(quiet?: boolean): Promise<{ candidates: Candidate[]; warning?: string }>;
   /** The conversation's snapshot parts: its row, the agent's page and the position before that page.
       Undefined when it could not be found here. May throw `Unreadable` (agent-shared.ts) when agent state it needs
       exists but cannot be read now, so that is not taken for absent (Antigravity's unreadable list and OpenCode's unreadable or unsupported database do).
       Starts and attaches nothing. */
   read(id: string): Promise<Opened | undefined>;
   /** The same conversation as `read` answers it at that moment, without what only its page draws: no settings, models or plan
-      are looked up, so no agent's program is asked for them. Undefined and throws as `read` does. */
-  words(id: string): Promise<Words | undefined>;
+      are looked up, so no agent's program is asked for them. `quiet`: nothing that is seen is saved, as a page or the graph
+      lets this app do. Undefined and throws as `read` does. */
+  words(id: string, quiet?: boolean): Promise<Words | undefined>;
   /** What runs in it now, read afresh. Where `read` shows a conversation as idle because nothing was written for a
       while, an open turn counts here however quiet it is. Undefined when it could not be found here; throws `Unreadable`
       when that cannot be told now. Starts and attaches nothing. */

@@ -724,7 +724,7 @@ ${raw(screen.head)}</head><body><div id="root"></div></body></html>`);
   /** The same once another session got the answer, which stands whether or not this can be saved. */
   const setAsideAfter: typeof setNotWaiting = (conversation, asked) => { try { setNotWaiting(conversation, asked); } catch { console.warn("That an answered reply no longer waits could not be saved."); } };
   // The user's one list of what needs them (for-you.ts), with the graph the screen draws.
-  const choices = new ForYouChoices(dataDir), forYou = createForYou({ graph: graph.read, wordsOf: ({ agent, id }) => agents[agent].words(id), mailbox, decisions: questions, store: choices,
+  const choices = new ForYouChoices(dataDir), forYou = createForYou({ graph: graph.read, quietly: graph.quietly, wordsOf: ({ agent, id }, quiet) => agents[agent].words(id, quiet), mailbox, decisions: questions, store: choices,
     undelivered: () => Promise.all(opencodeConversations.undelivered().map(async ({ id, title, queued, ...rest }) => ({ ...rest, session: sideOf({ agent: "opencode", id }), title: names.get("opencode", id) ?? title,
       queued: (await senders.signQueue(queued.map(({ messageId, from, text }) => ({ requestId: messageId, from, text })))).map(({ requestId, sender, text }) => ({ requestId, sender, text })) }))),
     notWaiting: setNotWaiting, answered: setAsideAfter,

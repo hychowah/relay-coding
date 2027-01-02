@@ -163,9 +163,16 @@ export interface Graph {
   warning?: string; // an agent that could not say which of its sessions run
 }
 
+/** A session that the graph does not draw, of any age, also one that is finished or in a hidden project. `project` is the key
+    it has there. */
+export interface RestingSession { conversation: GraphSession["conversation"]; project: Side; lastWriteAt: number; mayBeHidden?: true }
+/** What only the reading for Relay's agent (coding-history.ts) gets beside the graph, and no screen. `of` has each drawn
+    session by its conversation: its folder, and when the mailbox last brought it something or moved its stage (ms, or zero). */
+export interface BesideGraph { rest: RestingSession[]; of: ReadonlyMap<Side, { folder: string; toldAt: number }> }
+
 export interface GraphFacts {
   rows: FullRow[]; mailbox?: MailboxState; places: Places; now: number;
-  older?: Pick<OlderConversation, "agent" | "id" | "folder" | "lastWriteAt">[]; // what the listing left out, which here only says when a project was last active
+  older?: Pick<OlderConversation, "agent" | "id" | "folder" | "lastWriteAt">[]; // what the listing left out, which says when a project was last active, and what the graph leaves out
   recordOf(session: Side): ChangeRecord | undefined; // recordsOf, else what was kept
   choiceOf(agent: Agent, id: string): GraphChoice | undefined;
   stands(questionId: string): Standing;
@@ -468,10 +475,8 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
     if (lead !== undefined) drawn.waitsForName = orchestratorOf(nameOf(lead));
     else if (session) drawn.waitsForName = hiddenName(session);
   }
-  if (hidden.size) {
-    const folderOf = new Map(places.projects.map(({ path, folder }) => [path, folder])), isOwn = facts.ownRepositories?.([...hidden].flatMap((project) => [project, folderOf.get(project) ?? project]));
-    for (const { drawn, row, project } of shown) if (!isOwn?.(row.folder, folderOf.get(project) ?? project)) drawn.mayBeHidden = true;
-  }
+  const isOwn = surelyOwn(facts);
+  for (const { drawn, row, project } of shown) if (!isOwn(row.folder, project)) drawn.mayBeHidden = true;
   const lines = new Map<string, GraphLine>();
   for (const { from, to, kind, at, delivery, reason, replyDue } of messages) {
     if (!to || from === to || !ends.has(from) || !ends.has(to)) continue;
@@ -524,6 +529,38 @@ export function graphOf(facts: GraphFacts): Omit<Graph, "notice" | "warning" | "
   return { projects, lines: [...lines.values()], features, waiting, waitingHidden, hideAfterHours, quiet, workspaces };
 }
 
+/** Whether a session's folder is surely its project's and no hidden one's (`mayBeHidden`), each folder asked once. */
+function surelyOwn({ hidden: saved, places, ownRepositories }: GraphFacts): (folder: string, project: string) => boolean {
+  const hidden = hiddenIn(saved, places), known = new Map<string, boolean>();
+  if (!hidden.size) return () => true;
+  const folderOf = new Map(places.projects.map(({ path, folder }) => [path, folder])), isOwn = ownRepositories?.([...hidden].flatMap((project) => [project, folderOf.get(project) ?? project]));
+  return (folder, project) => {
+    const asked = JSON.stringify([folder, project]), own = known.get(asked) ?? !!isOwn?.(folder, folderOf.get(project) ?? project);
+    known.set(asked, own);
+    return own;
+  };
+}
+
+/** What `graph`, made of those facts, leaves out. */
+function besideOf(facts: GraphFacts, { projects, quiet }: Pick<Graph, "projects" | "quiet">): BesideGraph {
+  const { rows, older = [], mailbox, places, recordOf } = facts, roleOf = rolesIn(mailbox, places), isOwn = surelyOwn(facts);
+  const drawn = new Map([...projects, ...quiet].flatMap(({ orchestrator, ...rest }) => [...orchestrator ? [orchestrator] : [], ..."sessions" in rest ? rest.sessions : []]).map((session) => [sideOf(session.conversation), session]));
+  const told = new Map<Side, number>();
+  for (const { from, to, kind, at, delivery } of mailbox?.messages ?? []) {
+    if (delivery === "failed" && kind !== "merged") continue;
+    for (const side of [to, ...kind === "hand-back" ? [from] : []]) if (side) told.set(side, Math.max(at, told.get(side) ?? 0));
+  }
+  const rest = new Map<Side, RestingSession>();
+  for (const { agent, id, folder, lastWriteAt } of [...rows, ...older]) {
+    const side = sideOf({ agent, id }), project = projectOf(folder, roleOf.get(side), recordOf(side), places);
+    if (!drawn.has(side)) rest.set(side, { conversation: { agent, id }, project: roleSide(project), lastWriteAt, ...(isOwn(folder, project) ? {} : { mayBeHidden: true as const }) });
+  }
+  return { rest: [...rest.values()], of: new Map(rows.flatMap(({ agent, id, folder }) => {
+    const side = sideOf({ agent, id }), session = drawn.get(side);
+    return session ? [[side, { folder, toldAt: Math.max(told.get(side) ?? 0, told.get(session.key) ?? 0) }] as const] : [];
+  })) };
+}
+
 /** Whether the folder of a session is on this computer and is not there. */
 const isGone = async (folder: string) => placeOf(folder).device === LOCAL_DEVICE && await folderGone(folder);
 
@@ -543,7 +580,7 @@ const noMessage = ({ needsFolder, folder }: Pick<FullRow, "needsFolder" | "folde
 
 /** The graph over this computer's sessions, mailbox and saved choices. `placed` has where the user put projects, and `places` answers the projects as last listed. */
 export function createSessionGraph({ listing, mailbox, records: kept, choices, questions, asks, hideAfter, hidden, places, placed, takeovers, absence }: {
-  listing: (wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean) => Promise<{ rows: FullRow[]; older: OlderConversation[]; warning?: string }>;
+  listing: (wanted: (conversation: { agent: Agent; id: string; folder: string; lastWriteAt: number }) => boolean, quiet?: boolean) => Promise<{ rows: FullRow[]; older: OlderConversation[]; warning?: string }>;
   mailbox: Pick<MailboxLog, "read">; records: Pick<ChangeRecords, "get" | "keep">;
   choices: Pick<GraphChoices, "get">; questions: Pick<Decisions, "stands">; asks: Pick<ProjectAskRules, "of" | "covers" | "sessions" | "possible">; hideAfter: Pick<GraphHideAfter, "hours">; hidden: Pick<GraphHidden, "projects">; placed: Pick<GraphPlaces, "projects">; places: () => Promise<Places>;
   takeovers: () => Promise<Map<string, TakeoverView>>; absence: () => (Absence & { happened: Happened }) | undefined;
@@ -584,15 +621,16 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
     return rows;
   }
   /** What every answer rests on, over each session a rule could show and each one `also` takes. `whole`: with the newest
-      sessions of every project that is on the graph, led or was put somewhere, which only the graph itself needs. */
-  async function factsNow({ also = () => false, whole }: { whole?: true; also?: (conversation: { agent: Agent; id: string; lastWriteAt: number }) => boolean }): Promise<{ facts: GraphFacts; notice?: string; warning?: string }> {
+      sessions of every project that is on the graph, led or was put somewhere, which only the graph itself needs.
+      `quiet`: nothing is saved. */
+  async function factsNow({ also = () => false, whole, quiet = false }: { whole?: true; quiet?: boolean; also?: (conversation: { agent: Agent; id: string; lastWriteAt: number }) => boolean }): Promise<{ facts: GraphFacts; notice?: string; warning?: string }> {
     const found = mailbox.read(), log = "unavailable" in found ? undefined : found, known = await places(), under = await takeovers(), now = Date.now(), hideAfterHours = hideAfter.hours, incomplete = "unavailable" in found && !found.missing;
     // What works or needs the user comes anyway.
     const named = new Set<Side>([...asks.sessions(), ...log?.reports.keys() ?? [], ...log?.questions.map(({ session }) => session) ?? [],
       ...[...log?.reports.values() ?? []].flatMap(({ feature }) => feature?.sessions ?? []), ...[...log?.orchestrators.values() ?? []].flatMap((session) => session ?? []), ...log?.messages.flatMap(({ from, to }) => [from, to ?? from]) ?? []]);
     const told = log ? recordsOf(log, (session) => kept.get(session)) : new Map<Side, ChangeRecord>(), toldOf = (session: Side) => told.get(session) ?? kept.get(session);
     const { rows: listed, older, warning } = await listing((conversation) => named.has(sideOf(conversation)) || now - conversation.lastWriteAt < hideAfterHours * HOUR
-      || known.placeOf(conversation.folder).linked || choices.get(conversation.agent, conversation.id) !== undefined || also(conversation));
+      || known.placeOf(conversation.folder).linked || choices.get(conversation.agent, conversation.id) !== undefined || also(conversation), quiet);
     const first: GraphFacts = { rows: listed, mailbox: log, recordOf: toldOf, places: known, now, choiceOf: (agent, id) => choices.get(agent, id), stands: questions.stands, asks, hideAfterHours, hidden: hidden.projects, ownRepositories, chosen: placed.projects, takeovers: under, incomplete };
     const rows = whole ? [...listed, ...await newestAmong(older, first)] : listed;
     let records = told;
@@ -600,10 +638,14 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
     // What was handed back since the user wrote now counts.
     if (again.size) records = new Map([...again, ...log ? recordsOf(log, (session) => again.get(session) ?? kept.get(session)) : []]);
     // Unsaved, it is worked out again from the messages at the next read, for as long as the mailbox has them.
-    try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
+    if (!quiet) try { kept.keep(records); } catch { console.warn("How far each change is could not be saved."); }
     const [gone, answeredScript] = [await goneOf(rows), await answeredScripts(rows, known, log)];
     return { facts: { ...first, rows, older, gone, answeredScript, recordOf: (session) => records.get(session) ?? kept.get(session) },
       ...("unavailable" in found ? { notice: found.unavailable } : {}), ...(warning ? { warning } : {}) };
+  }
+  async function graphNow(quiet: boolean): Promise<{ graph: Graph; facts: GraphFacts }> {
+    const { facts, notice, warning } = await factsNow({ whole: true, quiet }), last = absence(), away = last && awayOf(last, hiddenIn(facts.hidden, facts.places));
+    return { facts, graph: { ...graphOf(facts), ...(away ? { away } : {}), ...(notice ? { notice } : {}), ...(facts.incomplete ? { incomplete: true } : {}), ...(warning ? { warning } : {}) } };
   }
   return {
     /** Whether `lead`, an orchestrator, has a change in review now; undefined while the mailbox cannot say. */
@@ -613,9 +655,11 @@ export function createSessionGraph({ listing, mailbox, records: kept, choices, q
       const records = recordsOf(log, (session) => kept.get(session));
       return (log.reports.get(lead)?.reviewing ?? []).some((session) => inReview(log, lead, session, (records.get(session) ?? kept.get(session))?.stage));
     },
-    async read(): Promise<Graph> {
-      const { facts, notice, warning } = await factsNow({ whole: true }), last = absence(), away = last && awayOf(last, hiddenIn(facts.hidden, facts.places));
-      return { ...graphOf(facts), ...(away ? { away } : {}), ...(notice ? { notice } : {}), ...(facts.incomplete ? { incomplete: true } : {}), ...(warning ? { warning } : {}) };
+    read: async (): Promise<Graph> => (await graphNow(false)).graph,
+    /** The graph as `read` has it at that moment, with what it leaves out. Nothing that is seen is saved. */
+    async quietly(): Promise<{ graph: Graph; beside: BesideGraph }> {
+      const { graph, facts } = await graphNow(true);
+      return { graph, beside: besideOf(facts, graph) };
     },
     /** What sessions did while the user was away; undefined while the mailbox cannot say, or an agent not what runs, which
         holds the recap up for LISTING_WAIT at most. */

@@ -846,3 +846,15 @@ test("a followed conversation's watches start in order, report its changes and s
   await following.follow();
   assert.deepEqual([...watching], []);
 });
+
+test("a quiet look keeps nothing of what Claude Code says of a reply, and answers as the others do", async (t) => {
+  const { dir } = await setup(t), id = randomUUID(), kept: string[] = [], questions = { mayAsk: () => true, of: (_: string, __: unknown, { said }: { said?: boolean } = {}) => said ? { asking: true } : {} } as any;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 }); // past an earlier read of the list
+  transcript(dir, "claude", id, claudeLines, Date.now() - 60_000);
+  writeFileSync(claudeAgents.list, JSON.stringify([{ kind: "background", id: id.slice(0, 8), sessionId: id, pid: process.pid, status: "idle", state: "blocked" }]));
+  t.after(() => writeFileSync(claudeAgents.list, "[]"));
+  const claude = createClaudeConversations(claudeAgents.command, join(dir, "data", "claude-attachments"), questions, { get: () => undefined, set: (_, id) => { kept.push(id); } }, { held: () => undefined, watch: () => () => {} }, join(dir, "data", "assistant"));
+  const look = async (quiet: boolean) => [(await claude.words(id, quiet))!.listed, (await (await claude.candidates(quiet)).candidates[0]!.look(() => true))!.row].map(({ activity }) => activity.asking);
+  assert.deepEqual([await look(true), kept.length], [[true, true], 0]);
+  assert.deepEqual([await look(false), kept.length], [[true, true], 2]);
+});

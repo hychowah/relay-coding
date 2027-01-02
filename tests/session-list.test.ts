@@ -69,6 +69,15 @@ test("looks that overlap read a transcript's latest reply once", async (t) => {
   assert.ok(one.replyRevision > 0);
 });
 
+test("listings that overlap share one gathering, and a quiet one only with its like", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "session-list-")), asked: boolean[] = [];
+  t.after(() => rmSync(dir, { recursive: true }));
+  const none = { candidates: async () => ({ candidates: [] }) };
+  const list = createSessionList({ claude: { candidates: async (quiet: boolean) => { asked.push(quiet); return { candidates: [] }; } }, codex: none, antigravity: none, opencode: none } as any, new ConversationPins(dir), new ConversationNames(dir), new SessionCleanup(dir), async () => []);
+  await Promise.all([list.sidebar(), list.all(() => true), list.all(() => true, true), list.all(() => true, true)]);
+  assert.deepEqual(asked, [false, true]);
+});
+
 test("what the listing leaves out comes as older, the newest first, and is read only when asked", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "session-list-")), now = Date.now(), hour = 3_600_000;
   t.after(() => rmSync(dir, { recursive: true }));

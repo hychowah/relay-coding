@@ -67,19 +67,21 @@ export interface OlderConversation extends Conversation { lastWriteAt: number; c
  *
  * `all`: every conversation `wanted` takes, of any age and whatever the sidebar's cuts, and every one that works or
  * needs the user. A finished one says so, also where the sidebar's limits leave it out of Finished. No order. `older` has the
- * rest, the newest write first.
+ * rest, the newest write first. `quiet`: as for the agents' `words`.
  */
 export function createSessionList(agents: Record<Agent, Pick<AgentConversations, "candidates">>, pins: ConversationPins, names: ConversationNames,
   cleanup: SessionCleanup, place: Placement) {
   const rowOf = (agent: Agent, { id, title, sent, folder, lastWriteAt, replyRevision, activity: { running, status, asking, asked, held } }: Listed): Row =>
     ({ agent, id, title: names.get(agent, id) ?? title, ...(sent ? { sent } : {}), folder, running, lastWriteAt, replyRevision, status, asking, asked, ...(held ? { held } : {}), pinned: pins.has(agent, id) });
-  const candidates = () => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
-    .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates() })));
-  // Listings that overlap share one gathering, the costly part of each.
-  let gathering: ReturnType<typeof candidates> | undefined;
-  const gather = () => {
-    if (gathering) return gathering;
-    const own = gathering = candidates().finally(() => { if (gathering === own) gathering = undefined; });
+  const candidates = (quiet: boolean) => Promise.all((Object.entries(agents) as [Agent, Pick<AgentConversations, "candidates">][])
+    .map(async ([agent, conversations]) => ({ agent, ...await conversations.candidates(quiet) })));
+  // Listings that overlap share one gathering, the costly part of each, and a quiet one only with its like.
+  const gathering = new Map<boolean, ReturnType<typeof candidates>>();
+  const gather = (quiet = false) => {
+    const under = gathering.get(quiet);
+    if (under) return under;
+    const own = candidates(quiet).finally(() => { if (gathering.get(quiet) === own) gathering.delete(quiet); });
+    gathering.set(quiet, own);
     return own;
   };
   const warningOf = (answers: { warning?: string }[]) => answers.flatMap(({ warning }) => warning ? [warning] : []).join(" ") || undefined;
@@ -102,8 +104,8 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
         } };
     } };
   }
-  async function all(wanted: (conversation: Conversation & { lastWriteAt: number }) => boolean) {
-    const answers = await gather(), rows: FullRow[] = [], older: OlderConversation[] = [], { of } = finishing();
+  async function all(wanted: (conversation: Conversation & { lastWriteAt: number }) => boolean, quiet = false) {
+    const answers = await gather(quiet), rows: FullRow[] = [], older: OlderConversation[] = [], { of } = finishing();
     // One conversation can have files in two folders; the newest is the one it goes on in.
     const latest = new Map<string, number>();
     for (const { agent, candidates } of answers) for (const { id, lastWriteAt } of candidates) latest.set(`${agent}:${id}`, Math.max(lastWriteAt, latest.get(`${agent}:${id}`) ?? 0));
@@ -171,5 +173,5 @@ export function createSessionList(agents: Record<Agent, Pick<AgentConversations,
   }
   return { sidebar, all,
     /** The user just did something: a listing asked for from now on shows it, so it joins no gathering begun before. */
-    changed() { gathering = undefined; } };
+    changed() { gathering.clear(); } };
 }
